@@ -55,6 +55,16 @@
 #include <leptonica/allheaders.h>
 
 namespace {
+class CaptureTestPanel final : public QWidget
+{
+public:
+    explicit CaptureTestPanel(QColor color)
+        : QWidget(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint), fill(color) {}
+    const QColor fill;
+protected:
+    void paintEvent(QPaintEvent*) override { QPainter(this).fillRect(rect(), fill); }
+};
+
 class TestCursorProvider : public ICursorProvider {
 public:
     QPoint position{80, 80};
@@ -69,6 +79,63 @@ void settle(int milliseconds = 180)
     while (time.elapsed() < milliseconds) {
         QApplication::processEvents();
         QThread::msleep(5);
+    }
+}
+
+// 比较相同选区有无十字线时的像素，覆盖拖动中连续的物理坐标和非整数缩放。
+void checkDragCrosshair(QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.magnifier_enabled = settings.coord_label_enabled = settings.color_label_enabled = false;
+    settings.crosshair_invert = true;
+    for (qreal scale : {1.0, 1.25, 1.5, 1.75, 2.0}) {
+        ScreenShot shot;
+        shot.geometry = QRect(0, 0, 240, 200);
+        shot.devicePixelRatio = scale;
+        shot.pixmap = QPixmap(shot.geometry.size() * scale);
+        shot.pixmap.setDevicePixelRatio(scale);
+        shot.pixmap.fill(Qt::gray);
+        TestCursorProvider cursor;
+        for (int thickness : {1, 3}) {
+            settings.crosshair_thickness = thickness;
+            SnipOverlay overlay(shot, {}, &cursor, &settings);
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(120, 100), QPointF(120, 100),
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(&overlay, &press);
+            auto render = [&](bool guides) {
+                overlay.setAttribute(Qt::WA_UnderMouse, guides);
+                QImage image(shot.pixmap.size(), QImage::Format_RGB32);
+                image.setDevicePixelRatio(scale);
+                overlay.render(&image);
+                return image;
+            };
+            bool intact = true;
+            bool visible = true;
+            for (int dx : {-1, 1}) for (int dy : {-1, 1}) {
+                for (int step = 0; step < 6; ++step) {
+                    cursor.position = QPoint(120 + dx * 68, 100 + dy * 52) * scale + QPoint(dx, dy) * step;
+                    overlay.syncCursorPosition();
+                    const auto base = render(false);
+                    const auto actual = render(true);
+                    if (scale == 1.75 && thickness == 1 && dx == 1 && dy == 1 && step == 0)
+                        actual.save("regression/drag-crosshair.png");
+                    const auto x = cursor.position.x();
+                    const auto y = cursor.position.y();
+                    for (int offset = -5; offset <= 5; ++offset) {
+                        const QPoint edgeX(x + offset, qRound(100 * scale) + dy * 20);
+                        const QPoint edgeY(qRound(120 * scale) + dx * 20, y + offset);
+                        for (auto point : {edgeX, edgeY}) {
+                            if (base.pixel(point) == SnapUi::OverlayColor::selection.rgb() && actual.pixel(point) != base.pixel(point))
+                                intact = false;
+                        }
+                    }
+                    visible &= actual.pixel(x, 8) != base.pixel(x, 8) && actual.pixel(8, y) != base.pixel(8, y);
+                }
+            }
+            const auto context = QString(" (DPR %1, width %2)").arg(scale).arg(thickness);
+            if (!intact) failures << "inverted crosshair recolored the selection border" + context;
+            if (!visible) failures << "crosshair missed its physical pixel" + context;
+        }
     }
 }
 
@@ -191,6 +258,7 @@ int runRegressionChecks(QApplication& app)
     window.grab().save(output + "/settings.png");
     check(window.settingsView()->pageCount() == 8, "settings categories missing");
     checkPopupCapture(window, failures);
+    checkDragCrosshair(failures);
     window.settingsView()->selectCategory("general");
 
     // 使用主窗口同款导航，保留搜索、折叠后跳转与主题视觉回归入口。
@@ -701,13 +769,11 @@ int runRegressionChecks(QApplication& app)
 
     {
         // 比较实际抓屏像素，半透明的退场动画也会令检查失败。
-        QWidget background(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
-        QWidget cover(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        CaptureTestPanel background(QColor(0x1f, 0x57, 0xdd));
+        CaptureTestPanel cover(QColor(0xdd, 0x57, 0x1f));
         const auto center = app.primaryScreen()->availableGeometry().center();
         background.setGeometry(QRect(center - QPoint(100, 80), QSize(200, 160)));
         cover.setGeometry(QRect(center - QPoint(65, 45), QSize(130, 90)));
-        background.setStyleSheet("background-color:#1f57dd");
-        cover.setStyleSheet("background-color:#dd571f");
         background.show();
         cover.show();
         cover.raise();
@@ -718,14 +784,13 @@ int runRegressionChecks(QApplication& app)
             SnipSession session(&options);
             check(session.start(false, &cover), "visibility capture failed");
             check(cover.isVisible() != hide, "capture did not honor window visibility");
-            bool correct = false;
+            QColor sampled;
             for (auto* widget : QApplication::topLevelWidgets()) {
                 auto* overlay = qobject_cast<SnipOverlay*>(widget);
                 if (!overlay || !overlay->isVisible() || overlay->m_shot.screen != app.primaryScreen()) continue;
                 const auto& screenShot = overlay->m_shot;
                 const auto point = screenShot.pixelRect(QRect(center - screenShot.geometry.topLeft(), QSize(1, 1))).center();
-                const auto pixel = screenShot.pixmap.copy(QRect(point, QSize(1, 1))).toImage().pixelColor(0, 0);
-                correct = pixel == QColor(hide ? "#1f57dd" : "#dd571f");
+                sampled = screenShot.pixmap.copy(QRect(point, QSize(1, 1))).toImage().pixelColor(0, 0);
 
                 // 同一进程的两个窗口重叠。单击应选中实际可见的顶层窗口，隐藏后命中下一层。
                 QRect selected;
@@ -740,7 +805,9 @@ int runRegressionChecks(QApplication& app)
                       && selected.contains(expected.adjusted(1, 1, -1, -1)),
                       hide ? "click missed the window beneath hidden SnapLens" : "click missed the visible SnapLens window");
             }
-            check(correct, hide ? "capture retained window or animation" : "visible window absent from capture");
+            const auto expectedColor = (hide ? background : cover).fill;
+            check(sampled == expectedColor, QString("capture visibility (hide=%1): expected %2, got %3")
+                  .arg(hide).arg(expectedColor.name(), sampled.name()));
             session.close();
             check(cover.isVisible(), "capture cancel did not restore window");
             settle(200);
