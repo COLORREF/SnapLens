@@ -1326,10 +1326,6 @@ void SettingsView::buildResetTable() {
             const int idx = m_aiDoSampleCombo->findData(d.ai_do_sample);
             m_aiDoSampleCombo->setCurrentIndex(idx >= 0 ? idx : 0);
         }},
-        {"ai_settings", [this](const Settings& d){
-            const int idx = m_aiThinkingCombo->findData(d.ai_thinking);
-            m_aiThinkingCombo->setCurrentIndex(idx >= 0 ? idx : 0);
-        }},
         {"ai_settings", [this](const Settings& d){ m_aiStopEdit->setPlainText(d.ai_stop); }},
         {"ai_settings", [this](const Settings& d){ setToggle(m_aiStreamUsage, d.ai_stream_usage); }},
         {"ai_settings", [this](const Settings&){ m_aiErrorRow->setVisible(false); }},

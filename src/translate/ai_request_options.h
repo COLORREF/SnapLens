@@ -4,6 +4,14 @@
 
 class Settings;
 
+// 翻译页的即时选择与设置页尚未保存的连接、参数草稿分开存储。
+struct TranslationChoices {
+    QString model;
+    QJsonObject models;
+    static TranslationChoices load(const Settings& settings);
+    bool save(Settings& settings) const;
+};
+
 /** @brief 一次 AI 翻译请求的不可变参数快照。
  * @details 在 GUI 线程构造，随后只由工作线程读取，避免与主线程并发访问
  * Settings（QString 隐式共享的并发读写为未定义行为）。参数按端点和模型隔离，
@@ -25,6 +33,8 @@ struct AiRequestOptions {
     QString enabledParameters;
     QJsonObject modelMetadata;
     QString extraBody;
+    bool overrideThinking = false;
+    bool overrideEffort = false;
     QString thinkingFormat = QStringLiteral("auto");
     QString maxTokensField = QStringLiteral("auto");
     QString doSample = QStringLiteral("auto");

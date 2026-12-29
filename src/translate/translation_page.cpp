@@ -217,25 +217,21 @@ QWidget* TranslationPage::buildTranslatePage()
     command->addStretch();
     m_aiSelector = new AiModelSelector(m_settings, commandCard);
     commandRoot->addWidget(m_aiSelector);
-    auto* actions = new QHBoxLayout();
-    actions->setSpacing(10);
-    actions->addStretch();
-    commandRoot->addLayout(actions);
 
     m_layoutBtn = secondaryButton("上下布局", commandCard);
     m_layoutBtn->setToolTip("在「左右分栏」与「上下分栏」之间切换");
     connect(m_layoutBtn, &QPushButton::clicked, this, &TranslationPage::toggleLayout);
-    actions->addWidget(m_layoutBtn);
+    command->addWidget(m_layoutBtn);
 
     m_resetLayoutBtn = secondaryButton("还原布局", commandCard);
     m_resetLayoutBtn->setToolTip("恢复默认的分栏比例与页签合并状态");
     connect(m_resetLayoutBtn, &QPushButton::clicked, this, &TranslationPage::resetLayout);
-    actions->addWidget(m_resetLayoutBtn);
+    command->addWidget(m_resetLayoutBtn);
 
     m_translateBtn = primaryButton("开始翻译", commandCard);
     m_translateBtn->setToolTip("快捷键 Ctrl+Enter");
     connect(m_translateBtn, &QPushButton::clicked, this, &TranslationPage::onTranslate);
-    actions->addWidget(m_translateBtn);
+    command->addWidget(m_translateBtn);
     root->addWidget(commandCard);
 
     // ── 工作区 ──

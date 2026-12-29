@@ -172,6 +172,7 @@ inline const QVector<SettingDef> SETTING_DEFS = {
     {"ai_thinking_format", "auto"},
     {"ai_max_tokens_field", "auto"},
     {"ai_model_profiles", "{}"},
+    {"ai_translation_choices", "{}"},  // 每个接口上次使用的模型及各模型的思考选择
     {"ai_model_metadata", "{}"},
     {"ai_temperature",      0.1,    validators::clampFloat(0.0, 2.0)},
     {"ai_max_tokens",       4096,   validators::clampInt(1, 2147483647)},
@@ -305,6 +306,7 @@ inline const QVector<SettingDef> SETTING_DEFS = {
     X(QString, ai_extra_body) \
     X(QString, ai_thinking_format) \
     X(QString, ai_max_tokens_field) \
+    X(QString, ai_translation_choices) \
     X(QString, ai_model_profiles) \
     X(QString, ai_model_metadata) \
     X(double, ai_temperature) \

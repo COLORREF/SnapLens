@@ -1,18 +1,12 @@
 #pragma once
 
 #include "ai_request_options.h"
-#include <QHash>
 #include <QWidget>
 
 class QComboBox;
-class QLabel;
 class Settings;
 
-/** Shared quick controls for text and screenshot translation.
- * Selections are local to this workspace, keyed by endpoint/model, and never save
- * global settings. snapshot() loads the selected model's full profile before
- * applying explicit quick overrides, so unrelated models cannot share parameters.
- */
+// 各翻译入口共享同一接口的最近模型以及每个模型的思考偏好。
 class AiModelSelector : public QWidget {
     Q_OBJECT
 public:
@@ -25,25 +19,16 @@ signals:
 
 protected:
     void showEvent(QShowEvent* event) override;
-    bool eventFilter(QObject* watched, QEvent* event) override;
+    bool event(QEvent* event) override;
 
 private:
-    struct Choice {
-        QString thinking = "profile";
-        QString effort = "profile";
-        QString savedThinking;
-        QString savedEffort;
-    };
     void refreshChoices();
-    void rememberChoice();
-    QString effortSelection() const;
+    void rememberChoice(const QString& field = {}, const QString& value = {});
+    void saveEdit(QComboBox* combo);
     Settings* m_settings;
     QComboBox* m_model;
     QComboBox* m_thinking;
     QComboBox* m_effort;
-    QLabel* m_hint;
-    QString m_defaults;
-    QString m_activeModel;
-    QHash<QString, Choice> m_choices;
+    QString m_savedChoices;
     bool m_refreshing = false;
 };

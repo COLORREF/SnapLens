@@ -80,7 +80,7 @@ QWidget* SettingsView::buildAiSettingsTab()
     page->addBlock(customModelsCard);
     customModelsCard->setVisible(m_settings->ai_provider == "custom");
 
-    auto* modelCard = new SettingsCard("模型", "可直接输入，也可从服务商拉取", page);
+    auto* modelCard = new SettingsCard("初始模型", "在这里配置模型参数。翻译页自动记住最近使用的模型、思考模式和档位。", page);
     modelCard->setControlStretch(1);
     auto* modelHost = new QWidget(modelCard);
     auto* modelRow = new QHBoxLayout(modelHost);
@@ -163,34 +163,6 @@ QWidget* SettingsView::buildAiSettingsTab()
     page->addBlock(spinRow("响应空闲超时", "连续未收到响应数据才计时；思考文本和心跳会重置。0 表示不限，适合长推理及非流式请求",
         m_settings->ai_response_idle_timeout, 0, 3600, 30, " 秒", &m_aiResponseIdleTimeout, page));
     m_aiResponseIdleTimeout->setSpecialValueText("不限");
-
-    page->addSection("思考与推理",
-                     "显式设置前请确认当前模型支持；自动表示不发送，未知模型可使用高级 JSON。");
-
-    auto* thinkingCard = new SettingsCard(
-        "思考模式", "开启后模型先推理再作答；自动表示不发送该字段", page);
-    m_aiThinkingCombo = new ElaComboBox(thinkingCard);
-    m_aiThinkingCombo->setObjectName(QStringLiteral("aiThinkingCombo"));
-    m_aiThinkingCombo->addItem("自动（不发送）", "auto");
-    m_aiThinkingCombo->addItem("开启思考", "on");
-    m_aiThinkingCombo->addItem("关闭思考", "off");
-    m_aiThinkingCombo->setMinimumWidth(200);
-    {
-        const int idx = m_aiThinkingCombo->findData(m_settings->ai_thinking);
-        if (idx >= 0) m_aiThinkingCombo->setCurrentIndex(idx);
-    }
-    thinkingCard->addControl(m_aiThinkingCombo);
-    page->addBlock(thinkingCard);
-    m_aiThinkingCard = thinkingCard;
-
-    auto* effortCard = new SettingsCard(
-        "推理强度", "优先显示上游声明的档位；无资料时显示通用候选，可手动输入", page);
-    m_aiEffortCombo = new ElaComboBox(effortCard);
-    m_aiEffortCombo->setObjectName(QStringLiteral("aiEffortCombo"));
-    m_aiEffortCombo->setMinimumWidth(200);
-    effortCard->addControl(m_aiEffortCombo);
-    page->addBlock(effortCard);
-    m_aiEffortCard = effortCard;
 
     // 高级设置：采样、惩罚项、种子、停止序列等细粒度参数默认收起，
     // 普通用户无需关心；留「自动」即不发送，交给服务商默认值。
@@ -301,7 +273,7 @@ QWidget* SettingsView::buildAiSettingsTab()
     m_aiOutputField->addItem("max_completion_tokens", "max_completion_tokens");
     outputFieldCard->addControl(m_aiOutputField);
     m_aiAdvanced->addRow(outputFieldCard);
-    auto* thinkingFormatCard = new SettingsCard("思考开关字段", "其他形式请留思考模式为自动，在下方填写 JSON", m_aiAdvanced);
+    auto* thinkingFormatCard = new SettingsCard("思考开关字段", "指定翻译页开关使用的请求字段。其他格式可在下方填写 JSON。", m_aiAdvanced);
     m_aiThinkingFormat = new ElaComboBox(thinkingFormatCard);
     m_aiThinkingFormat->addItem("自动（上游声明 → 预设）", "auto");
     m_aiThinkingFormat->addItem("thinking.type", "thinking");
@@ -309,12 +281,8 @@ QWidget* SettingsView::buildAiSettingsTab()
     thinkingFormatCard->addControl(m_aiThinkingFormat);
     m_aiAdvanced->addRow(thinkingFormatCard);
 
-    m_aiEffortCombo->setEditable(true);
-    for (const QString& value : {"auto", "none", "minimal", "low", "medium", "high", "xhigh", "max"})
-        m_aiEffortCombo->addItem(value, value);
-    m_aiEffortCombo->setToolTip("auto 表示不发送。其他值为常见示例，不代表当前模型支持；可直接输入。");
     auto* extraCard = new PanelCard("自定义请求参数（当前模型）",
-        "JSON 对象覆盖上述字段；嵌套对象整体替换；顶层 null 删除字段。不能覆盖 model/messages/stream。不要填写密钥。",
+        "顶层 null 删除字段，嵌套对象整体替换。思考和档位以翻译页选择为准。不能覆盖 model/messages/stream。不要填写密钥。",
         m_aiAdvanced);
     m_aiExtraBody = new ElaPlainTextEdit(extraCard);
     m_aiExtraBody->setObjectName("aiExtraBody");
@@ -347,7 +315,7 @@ QWidget* SettingsView::buildAiSettingsTab()
     connect(previewButton, &QPushButton::clicked, this, &SettingsView::previewAiRequest);
     for (auto* slider : {m_aiTemperature, m_aiTopP, m_aiFrequencyPenalty, m_aiPresencePenalty})
         connect(slider, &QSlider::valueChanged, m_aiRequestPreview, &QPlainTextEdit::clear);
-    for (auto* combo : {m_aiThinkingCombo, m_aiDoSampleCombo, m_aiEffortCombo, m_aiThinkingFormat, m_aiOutputField})
+    for (auto* combo : {m_aiDoSampleCombo, m_aiThinkingFormat, m_aiOutputField})
         connect(combo, &QComboBox::currentTextChanged, m_aiRequestPreview, &QPlainTextEdit::clear);
     for (auto* check : m_aiParameterChecks)
         connect(check, &QCheckBox::toggled, m_aiRequestPreview, &QPlainTextEdit::clear);
@@ -417,9 +385,7 @@ void SettingsView::refreshAiPage()
         : !*caps.imageInput ? "\n图片输入：接口声明不支持。"
         : caps.imageSource == ModelCapabilities::Source::Upstream ? "\n图片输入：接口声明支持。" : "\n图片输入：官方模型文档支持。";
     const bool upstreamEfforts = caps.effortSource == ModelCapabilities::Source::Upstream;
-    const bool upstreamThinkingModes = caps.thinkingSource == ModelCapabilities::Source::Upstream;
     const bool documentedEfforts = caps.effortSource == ModelCapabilities::Source::Documentation;
-    const bool documentedThinkingModes = caps.thinkingSource == ModelCapabilities::Source::Documentation;
     if (m_aiMetadataPreview) m_aiMetadataPreview->setPlainText(info.isEmpty()
         ? QStringLiteral("尚未获取该端点/模型的资料，可点击“获取模型与能力”。")
         : QStringLiteral("获取时间：%1\n来源：%2\n\n%3").arg(
@@ -435,47 +401,9 @@ void SettingsView::refreshAiPage()
         : (documentedEfforts ? QStringLiteral("GLM 模型作者文档候选（列表接口未返回档位）")
         : (caps.reasoning && !*caps.reasoning ? QStringLiteral("上游声明不支持推理")
                                             : QStringLiteral("通用候选（当前模型未声明档位）")));
-    if (m_aiEffortCombo) {
-        const QSignalBlocker blocker(m_aiEffortCombo);
-        const QString selected = m_aiEffortCombo->currentText().trimmed();
-        m_aiEffortCombo->clear();
-        m_aiEffortCombo->addItem("auto", "auto");
-        for (const auto& effort : caps.effortChoices())
-            if (effort != "auto") m_aiEffortCombo->addItem(effort, effort);
-        // Refresh suggestions without converting, discarding or activating a saved choice.
-        if (!selected.isEmpty() && m_aiEffortCombo->findText(selected) < 0)
-            m_aiEffortCombo->addItem(selected, selected);
-        m_aiEffortCombo->setCurrentText(selected.isEmpty() ? QStringLiteral("auto") : selected);
-        m_aiEffortCombo->setToolTip(effortSource + "。auto 不发送；其他值按 reasoning_effort 原样发送。"
-            "目录中的内部档位 ID 不一定是 API 取值；不同字段或关闭语义请使用高级 JSON。"
-            + (caps.defaultEffort.isEmpty() ? QString{} : (upstreamEfforts ? " 上游声明的默认档位：" : " 文档给出的默认档位：") + caps.defaultEffort));
-        if (caps.efforts && selected != "auto" && !selected.isEmpty() && !caps.efforts->contains(selected))
-            hint += upstreamEfforts ? "\n当前档位不在上游声明中，已保留你的设置；请确认该通道支持此值。"
-                : "\n当前档位不在文档候选中，已保留你的设置；请确认该通道支持此值。";
-    }
-    if (m_aiThinkingCombo) {
-        const QSignalBlocker blocker(m_aiThinkingCombo);
-        const QString selected = m_aiThinkingCombo->currentData().toString();
-        const QStringList modes = caps.thinkingModes.value_or(
-            caps.reasoning && !*caps.reasoning ? QStringList{} : QStringList{"on", "off"});
-        m_aiThinkingCombo->clear();
-        m_aiThinkingCombo->addItem("自动（不发送）", "auto");
-        for (const auto& mode : modes)
-            m_aiThinkingCombo->addItem(mode == "on" ? "开启思考" : "关闭思考", mode);
-        if (!selected.isEmpty() && m_aiThinkingCombo->findData(selected) < 0)
-            m_aiThinkingCombo->addItem(selected == "on" ? "开启思考（已保存）" : "关闭思考（已保存）", selected);
-        m_aiThinkingCombo->setCurrentIndex(qMax(0, m_aiThinkingCombo->findData(selected)));
-        m_aiThinkingCombo->setToolTip(upstreamThinkingModes ? "选项来自上游明确声明的开关形式。"
-            : documentedThinkingModes ? "选项来自 GLM 模型作者文档，非模型列表接口声明；此模型不能关闭思考。"
-            : "上游未声明可用的开关形式。通用选项是否可用取决于模型；可在高级设置指定字段。易混淆：支持思考不代表允许关闭思考。");
-        if (documentedThinkingModes && selected == "off")
-            hint += "\n该 GLM 模型文档不支持关闭思考；已保留你的旧设置，发送前请改为自动或开启。";
-    }
     hint += "\n推理档位来源：" + effortSource;
     if (!caps.defaultEffort.isEmpty()) hint += (upstreamEfforts ? "；声明的默认值：" : "；文档默认值：")
         + caps.defaultEffort + "（不会自动发送）";
-    if (caps.reasoning && !*caps.reasoning)
-        hint += "\n上游声明不支持推理；如仍需发送，请手动设置并确认该通道的实际支持情况。";
     if (caps.maxOutputTokens > 0 && m_aiParameterChecks.value("max_tokens")
         && m_aiParameterChecks.value("max_tokens")->isChecked() && m_aiMaxTokens->value() > caps.maxOutputTokens)
         hint += "\n当前输出预算超过缓存声明的上限，已保留你的设置；请核对上限或刷新模型资料。";
@@ -485,6 +413,9 @@ void SettingsView::refreshAiPage()
 
 QJsonObject SettingsView::captureAiProfile() const
 {
+    // 升级前的模型参数作为首次选择的初值，保存其他设置时原样保留。
+    const auto saved = m_aiProfiles.isEmpty() && m_aiProfileKey == aiModelProfileKey(m_settings->ai_api_base, m_settings->ai_model)
+        ? m_settings->toDict() : m_aiProfiles.value(m_aiProfileKey).toObject();
     QStringList enabled;
     for (auto it = m_aiParameterChecks.begin(); it != m_aiParameterChecks.end(); ++it)
         if (it.value()->isChecked()) enabled.append(it.key());
@@ -497,8 +428,8 @@ QJsonObject SettingsView::captureAiProfile() const
         {"ai_max_tokens", m_aiMaxTokens->value()},
         {"ai_seed", m_aiSeedEdit->text()},
         {"ai_do_sample", m_aiDoSampleCombo->currentData().toString()},
-        {"ai_thinking", m_aiThinkingCombo->currentData().toString()},
-        {"ai_reasoning_effort", m_aiEffortCombo->currentText().trimmed()},
+        {"ai_thinking", saved.value("ai_thinking").toString("auto")},
+        {"ai_reasoning_effort", saved.value("ai_reasoning_effort").toString("auto")},
         {"ai_thinking_format", m_aiThinkingFormat->currentData().toString()},
         {"ai_max_tokens_field", m_aiOutputField->currentData().toString()},
         {"ai_stop", m_aiStopEdit->toPlainText()},
@@ -521,10 +452,6 @@ void SettingsView::applyAiProfile(const QJsonObject& profile)
     m_aiSeedEdit->setText(profile.value("ai_seed").isString()
         ? profile.value("ai_seed").toString() : QString::number(s.ai_seed));
     m_aiDoSampleCombo->setCurrentIndex(qMax(0, m_aiDoSampleCombo->findData(s.ai_do_sample)));
-    if (m_aiThinkingCombo->findData(s.ai_thinking) < 0)
-        m_aiThinkingCombo->addItem(s.ai_thinking == "on" ? "开启思考" : "关闭思考", s.ai_thinking);
-    m_aiThinkingCombo->setCurrentIndex(qMax(0, m_aiThinkingCombo->findData(s.ai_thinking)));
-    m_aiEffortCombo->setCurrentText(s.ai_reasoning_effort);
     m_aiThinkingFormat->setCurrentIndex(qMax(0, m_aiThinkingFormat->findData(s.ai_thinking_format)));
     m_aiOutputField->setCurrentIndex(qMax(0, m_aiOutputField->findData(s.ai_max_tokens_field)));
     m_aiStopEdit->setPlainText(s.ai_stop);
@@ -551,10 +478,13 @@ void SettingsView::switchAiProfile()
 
 QJsonObject SettingsView::buildAiPreview(const QJsonObject& profile, QString& error) const
 {
-    auto p = AiRequestOptions::fromSettings(Settings(profile)).toChatParams({});
-    p.provider = m_aiProviderCombo->currentData().toString();
-    p.model = m_aiModelCombo->currentText().trimmed();
-    p.modelMetadata = ModelCapabilities::cachedModel(m_aiMetadata, m_aiApiBaseEdit->text(), p.model);
+    Settings preview(profile);
+    preview.ai_provider = m_aiProviderCombo->currentData().toString();
+    preview.ai_api_base = m_aiApiBaseEdit->text().trimmed();
+    preview.ai_model = m_aiModelCombo->currentText().trimmed();
+    preview.ai_model_metadata = QString::fromUtf8(QJsonDocument(m_aiMetadata).toJson(QJsonDocument::Compact));
+    preview.ai_translation_choices = m_settings->ai_translation_choices;
+    auto p = AiRequestOptions::fromSettings(preview, preview.ai_model).toChatParams({});
     p.messages = QJsonArray{QJsonObject{{"role", "user"}, {"content", "（示例消息）"}}};
     return ApiClient::buildRequestBody(p, m_aiStreamThinking->getIsToggled(), &error);
 }

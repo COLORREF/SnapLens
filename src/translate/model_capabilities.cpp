@@ -179,6 +179,15 @@ QJsonObject ModelCapabilities::cachedModel(const QJsonObject& cache, const QStri
         .value(model.trimmed()).toObject();
 }
 
+QStringList ModelCapabilities::thinkingChoices(const QString& provider, const QString& format) const
+{
+    // 只有能编码为请求字段的开关才可选，推理档位可以独立使用。
+    const bool known = !thinkingFormat.isEmpty() || getProviderConfig(provider).thinkingStyle != ThinkingStyle::None
+        || format == "thinking" || format == "enable_thinking";
+    if (!known || reasoning == false) return {};
+    return thinkingModes.value_or(QStringList{"on", "off"});
+}
+
 QStringList ModelCapabilities::effortChoices() const
 {
     // A negative capability is useful advice, but callers retain explicit user values.

@@ -238,8 +238,6 @@ private:
     QSlider*           m_aiPresencePenalty = nullptr;
     QLineEdit*         m_aiSeedEdit        = nullptr;
     QComboBox*         m_aiDoSampleCombo   = nullptr;
-    QComboBox*         m_aiThinkingCombo   = nullptr;
-    QComboBox*         m_aiEffortCombo     = nullptr;
     QComboBox*         m_aiThinkingFormat = nullptr;
     QComboBox*         m_aiOutputField = nullptr;
     QPlainTextEdit*    m_aiExtraBody = nullptr;
@@ -262,8 +260,6 @@ private:
     QList<QWidget*>    m_aiTemperatureRows;   // temperature / top_p
     QList<QWidget*>    m_aiPenaltyRows;       // frequency_penalty / presence_penalty
     QList<QWidget*>    m_aiSeedRows;
-    QWidget*           m_aiThinkingCard    = nullptr;   // 思考开关行
-    QWidget*           m_aiEffortCard      = nullptr;   // 推理强度行
     QList<QWidget*>    m_aiStopRows;
     QList<QWidget*>    m_aiStreamUsageRows;
 

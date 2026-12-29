@@ -34,6 +34,7 @@ struct ModelCapabilities {
                                                                const QString& model);
     static QJsonObject cachedModel(const QJsonObject& cache, const QString& apiBase,
                                    const QString& model);
+    QStringList thinkingChoices(const QString& provider, const QString& format) const;
     QStringList effortChoices() const;
 };
 

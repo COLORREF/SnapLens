@@ -279,7 +279,7 @@ int runRegressionChecks(QApplication& app)
         check(apiBase->text().endsWith("/v1/") && model->currentText() == "local-b",
               "custom AI values were lost when switching providers");
 
-        // 新增的 AI 参数（思考 / 推理强度 / 停止序列 / 流式用量）应能保存
+        // 停止序列和流式用量保留在设置中，思考和档位由翻译页管理。
         // 并按服务商能力显隐。显隐判断需要 AI 页处于当前页，否则整页被判定为隐藏。
         window.settingsView()->selectCategory("ai");
         // 细粒度参数收在「高级设置」折叠区里，显隐断言前先展开。
@@ -356,40 +356,34 @@ int runRegressionChecks(QApplication& app)
         auto* effort = window.settingsView()->findChild<QComboBox*>("aiEffortCombo");
         auto* stop = window.settingsView()->findChild<QPlainTextEdit*>("aiStopEdit");
         auto* streamUsage = window.settingsView()->findChild<ElaToggleSwitch*>("aiStreamUsageToggle");
-        check(doSample && thinking && effort && stop && streamUsage, "new AI parameter controls missing");
-        if (doSample && thinking && effort && stop && streamUsage) {
-            // DeepSeek 同时支持思考与推理强度，用它验证保存链路。
+        check(!thinking && !effort, "settings still expose duplicate thinking controls");
+        check(doSample && stop && streamUsage, "AI parameter controls missing");
+        if (doSample && stop && streamUsage) {
             provider->setCurrentIndex(provider->findData("deepseek"));
-            thinking->setCurrentIndex(thinking->findData("on"));
-            effort->setCurrentIndex(effort->findData("high"));
             stop->setPlainText("END\n###\n\nSTOP");
             streamUsage->setIsToggled(false);
             QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
-            check(settings.ai_thinking == "on" && settings.ai_reasoning_effort == "high",
-                  "thinking / reasoning effort were not saved");
             check(settings.ai_stop == "END\n###\nSTOP",
                   "stop sequences should be normalized (trim/blank dropped): " + settings.ai_stop);
             check(!settings.ai_stream_usage, "stream usage toggle was not saved");
 
-            // 新模型默认自动；同一端点/模型恢复自己的参数，不把档位映射到相邻值。
+            // 新模型默认自动；同一端点/模型恢复自己的高级参数。
             auto* sendTemp = window.settingsView()->findChild<QCheckBox*>("aiSend_temperature");
             auto* extra = window.settingsView()->findChild<QPlainTextEdit*>("aiExtraBody");
             check(sendTemp && extra, "optional parameter controls missing");
             if (sendTemp && extra) {
                 sendTemp->setChecked(true);
                 extra->setPlainText(R"({"provider_extension":{"mode":"custom"}})");
-                effort->setCurrentText("vendor-ultra");
                 const QString firstModel = model->currentText();
                 model->setCurrentText("unlisted-model");
-                check(!sendTemp->isChecked() && extra->toPlainText().isEmpty()
-                      && effort->currentText() == "auto", "new model inherited parameters");
+                check(!sendTemp->isChecked() && extra->toPlainText().isEmpty(), "new model inherited parameters");
                 model->setCurrentText(firstModel);
-                check(sendTemp->isChecked() && effort->currentText() == "vendor-ultra"
+                check(sendTemp->isChecked()
                       && extra->toPlainText().contains("provider_extension"),
                       "model profile did not restore explicit options");
                 QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
                 QMetaObject::invokeMethod(window.settingsView(), "onRevert", Qt::DirectConnection);
-                check(sendTemp->isChecked() && effort->currentText() == "vendor-ultra",
+                check(sendTemp->isChecked(),
                       "model profile did not survive save/reload");
                 check(AiRequestOptions::fromSettings(settings).enabledParameters.contains("temperature"),
                       "runtime snapshot did not use saved profile");
@@ -1060,27 +1054,37 @@ int runRegressionChecks(QApplication& app)
             view->findChild<QLineEdit*>("aiApiBaseEdit")->setText(base);
             view->findChild<QLineEdit*>("aiApiKeyEdit")->setText("local-test-key");
             view->findChild<QComboBox*>("aiModelCombo")->setCurrentText("deepseek-flash");
-            auto* mode = view->findChild<QComboBox*>("aiThinkingCombo");
-            auto* level = view->findChild<QComboBox*>("aiEffortCombo");
-            mode->setCurrentIndex(mode->findData("on"));
-            level->setCurrentText("high");
             QMetaObject::invokeMethod(view, "onSave", Qt::DirectConnection);
             settle(1000);
-            check(initial.ai_thinking == "on" && initial.ai_reasoning_effort == "high",
-                  "first save reset the new endpoint profile");
+            auto* mode = page->findChild<QComboBox*>("translationThinking");
+            auto* level = page->findChild<QComboBox*>("translationEffort");
+            mode->setCurrentIndex(mode->findData("on"));
+            level->setCurrentText("high");
+            const auto firstChoice = AiRequestOptions::fromSettings(initial);
+            check(firstChoice.thinking == "on" && firstChoice.reasoningEffort == "high",
+                  "translation controls did not persist the first selection");
             check(page->isVisible() && page->input()->image().cacheKey() == textImage.cacheKey()
                   && lastRequest.isEmpty(), "saving AI did not return to original unsent image");
-            const auto checkInherited = [&](QWidget* host, const QString& state, const QString& effortName) {
+            const auto checkSelection = [&](QWidget* host, const QString& state, const QString& effortName) {
                 auto* quick = host->findChild<AiModelSelector*>();
                 const auto* thinking = quick->findChild<QComboBox*>("translationThinking");
                 const auto* effort = quick->findChild<QComboBox*>("translationEffort");
-                check(thinking->currentData() == "profile" && thinking->currentText().contains(state)
-                      && effort->currentText().contains(effortName), "inherited thinking/effort display stale");
+                check(thinking->currentData() == state
+                      && effort->currentText() == effortName, "shared thinking/effort display stale");
             };
-            checkInherited(page, "开启", "high");
-            checkInherited(firstRun.findChild<TranslationPage*>(), "开启", "high");
+            checkSelection(page, "on", "high");
+            auto* textPage = firstRun.findChild<TranslationPage*>();
+            firstRun.navigation(firstRun.property("tool.translate").toString());
+            settle(800);
+            auto* toolbar = textPage->findChild<AiModelSelector*>()->parentWidget();
+            check(textPage->isVisible() && toolbar->height() < 120, "text translation toolbar is not compact");
+            checkSelection(textPage, "on", "high");
+            firstRun.grab(QRect(toolbar->mapTo(&firstRun, QPoint()), toolbar->size()))
+                .save(output + "/translation-toolbar.png");
+            firstRun.navigation(firstRun.property("tool.imageTranslate").toString());
+            settle(800);
             TranslateWindow popup(textImage, &initial, false);
-            checkInherited(&popup, "开启", "high");
+            checkSelection(&popup, "on", "high");
             if (initial.ai_api_base == base) start->click();
             deadline.restart();
             while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
@@ -1092,14 +1096,16 @@ int runRegressionChecks(QApplication& app)
             firstRun.grab(QRect(controls->mapTo(&firstRun, QPoint()), controls->size()))
                 .save(output + "/first-ai-controls.png");
             firstRun.grab().save(output + "/first-ai-translation.png");
-            page->findChild<QComboBox*>("translationEffort")->setCurrentText("max");
             mode->setCurrentIndex(mode->findData("off"));
             level->setCurrentText("low");
+            QEvent activate(QEvent::WindowActivate);
+            QApplication::sendEvent(popup.findChild<AiModelSelector*>(), &activate);
+            checkSelection(&popup, "off", "low");
             QMetaObject::invokeMethod(view, "onSave", Qt::DirectConnection);
             popup.refreshSettings();
-            checkInherited(page, "关闭", "low");
-            checkInherited(&popup, "关闭", "low");
-            checkInherited(firstRun.findChild<TranslationPage*>(), "关闭", "low");
+            checkSelection(page, "off", "low");
+            checkSelection(&popup, "off", "low");
+            checkSelection(firstRun.findChild<TranslationPage*>(), "off", "low");
             lastRequest.clear();
             if (initial.ai_api_base == base) start->click();
             deadline.restart();
@@ -1148,7 +1154,7 @@ int runRegressionChecks(QApplication& app)
                 const auto body = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4)).object();
                 check(body["enable_thinking"].toBool() && body["model"] == "vision"
                       && lastRequest.contains("image_url"), "image or thinking flag missing from quick translation");
-                check(settings.ai_thinking == local.ai_thinking, "page thinking override leaked into settings");
+                check(AiRequestOptions::fromSettings(settings).thinking == "on", "page thinking choice was not saved");
                 window.grab().save(output + "/image-translation.png");
                 selected->setCurrentText("text-only");
                 check(method->currentIndex() == 0 && !thinking->isEnabled() &&
@@ -1330,6 +1336,7 @@ int runRegressionChecks(QApplication& app)
 
     {
         Settings localSettings(Settings::defaultsDict());
+        localSettings.setPersistenceEnabled(false);
         localSettings.ai_provider = "custom";
         localSettings.ai_api_base = base;
         localSettings.ai_model = "model-a";
@@ -1363,7 +1370,52 @@ int runRegressionChecks(QApplication& app)
                   "switching quick model leaked another model's advanced parameters");
             quickModel->setCurrentText("model-a");
             check(selector.snapshot().reasoningEffort == "low", "returning to model lost workspace selection");
-            check(localSettings.toDict() == before, "quick translation settings modified global preferences");
+            quickModel->setCurrentText("model-b");
+            quickEffort->setCurrentText("vendor-deep");
+            Settings reloaded(localSettings.toDict());
+            reloaded.setPersistenceEnabled(false);
+            AiModelSelector restored(&reloaded);
+            const auto last = restored.snapshot();
+            check(last.model == "model-b" && last.reasoningEffort == "vendor-deep",
+                  "model and effort were not restored after settings reload");
+            check(reloaded.ai_model_profiles == before["ai_model_profiles"].toString()
+                  && reloaded.ai_model == "model-a", "quick choices changed the advanced profile");
+            reloaded.ai_api_base += '/';
+            check(AiRequestOptions::fromSettings(reloaded).model == "model-b", "trailing slash lost selection");
+            reloaded.ai_api_base = "http://other.invalid/v1";
+            const auto other = AiRequestOptions::fromSettings(reloaded);
+            check(other.model == "model-a" && other.reasoningEffort == "auto", "choice leaked across endpoints");
+            reloaded.ai_api_base = base;
+            restored.refresh();
+            restored.findChild<QComboBox*>("translationModel")->setCurrentText("model-a");
+            body = ApiClient::buildRequestBody(restored.snapshot().toChatParams(messages), false, &quickError);
+            check(!body.contains("thinking") && body["reasoning_effort"] == "low" && body["vendor_flag"].toBool(),
+                  "explicit auto and effort did not survive reload");
+            auto* mode = restored.findChild<QComboBox*>("translationThinking");
+            mode->setCurrentIndex(mode->findData("json"));
+            body = ApiClient::buildRequestBody(restored.snapshot().toChatParams(messages), false, &quickError);
+            check(body["thinking"].toObject()["type"] == "enabled" && body["reasoning_effort"] == "low",
+                  "failed to reselect advanced JSON thinking independently");
+            reloaded.ai_model_metadata = QString::fromUtf8(QJsonDocument(QJsonObject{
+                {providerEndpoint(base, "models").toString(), QJsonObject{{"models", QJsonObject{
+                    {"model-a", QJsonObject{{"supports_reasoning", false}}}}}}}
+            }).toJson());
+            body = ApiClient::buildRequestBody(restored.snapshot().toChatParams(messages), false, &quickError);
+            check(!mode->isEnabled() && !body.contains("thinking") && !body.contains("reasoning_effort")
+                  && body["vendor_flag"].toBool(), "unsupported thinking leaked through saved options or JSON");
+
+            auto* editor = quickModel->lineEdit();
+            editor->selectAll();
+            editor->insert("my-");
+            editor->insert("model");
+            check(TranslationChoices::load(localSettings).model == "model-b",
+                  "partial hand-typed model was saved before editing finished");
+            QMetaObject::invokeMethod(editor, "editingFinished", Qt::DirectConnection);
+            const auto manual = TranslationChoices::load(localSettings);
+            check(manual.model == "my-model" && !manual.models.contains("my-")
+                  && quickModel->findText("my-model") >= 0, "manual model commit or history is wrong");
+            quickModel->clearEditText();
+            check(!selector.snapshot().isConfigured(), "clearing the model reused a previous recipient");
         }
     }
 
@@ -1375,8 +1427,11 @@ int runRegressionChecks(QApplication& app)
         provider->setCurrentIndex(provider->findData("custom"));
         apiBase->setText(base);
         model->setCurrentText("local-model");
-        auto* effort = window.settingsView()->findChild<QComboBox*>("aiEffortCombo");
-        auto* thinking = window.settingsView()->findChild<QComboBox*>("aiThinkingCombo");
+        QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
+        AiModelSelector selector(&settings);
+        auto* selected = selector.findChild<QComboBox*>("translationModel");
+        auto* effort = selector.findChild<QComboBox*>("translationEffort");
+        auto* thinking = selector.findChild<QComboBox*>("translationThinking");
         payload = QJsonDocument(QJsonObject{{"data", QJsonArray{richMetadata,
             QJsonObject{{"id", "plain"}, {"supports_reasoning", false}}}}}).toJson();
         auto fetch = [&] {
@@ -1384,16 +1439,18 @@ int runRegressionChecks(QApplication& app)
             QMetaObject::invokeMethod(window.settingsView(), "onFetchModels", Qt::DirectConnection);
             settle(350);
             check(lastRequest.startsWith("GET /v1/models"), "settings discovery did not reach the fixture");
+            QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
+            selector.refresh();
         };
         if (effort && thinking) {
             effort->setCurrentText("custom-retained");
             fetch();
             check(effort->findText("vendor-deep") >= 0 && effort->findText("high") < 0
                   && effort->currentText() == "custom-retained", "discovery failed to update suggestions or replaced explicit effort");
-            model->setCurrentText("plain");
-            check(effort->count() == 1 && effort->currentText() == "auto" && thinking->count() == 1,
+            selected->setCurrentText("plain");
+            check(!effort->isEnabled() && effort->currentText() == "自动" && !thinking->isEnabled(),
                   "negative capability did not update suggestions for another model");
-            model->setCurrentText("local-model");
+            selected->setCurrentText("local-model");
             check(effort->currentText() == "custom-retained", "switching models lost saved custom effort");
             status = 503;
             payload = R"({"error":{"message":"fixture discovery unavailable"}})";
@@ -1405,13 +1462,14 @@ int runRegressionChecks(QApplication& app)
             const auto options = AiRequestOptions::fromSettings(settings);
             check(options.modelMetadata == richMetadata, "runtime did not receive the exact model metadata snapshot");
             for (auto* scroll : window.settingsView()->findChildren<QScrollArea*>()) {
-                if (!scroll->isAncestorOf(effort)) continue;
-                scroll->ensureWidgetVisible(effort);
+                if (!scroll->isAncestorOf(model)) continue;
+                scroll->ensureWidgetVisible(model);
                 settle();
                 window.grab().save(output + "/ai-capabilities.png");
                 break;
             }
             QMetaObject::invokeMethod(window.settingsView(), "onRevert", Qt::DirectConnection);
+            selector.refresh();
             check(effort->findText("vendor-deep") >= 0 && effort->currentText() == "custom-retained",
                   "capability cache and explicit effort did not survive settings reload");
         }

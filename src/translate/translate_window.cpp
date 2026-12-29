@@ -144,7 +144,7 @@ ImageTranslationPage::ImageTranslationPage(Settings* settings, NotifyManager* no
     commandRoot->addWidget(m_aiSelector);
     connect(m_aiSelector, &AiModelSelector::modelChanged, this, &ImageTranslationPage::updateInput);
     connect(m_input, &QComboBox::currentIndexChanged, m_aiSelector, &AiModelSelector::refresh);
-    updateInput(m_settings->ai_model);
+    updateInput(TranslationChoices::load(*m_settings).model);
     root->addWidget(commandCard);
 
     // ── 工作区：左图右文 ──
