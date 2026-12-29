@@ -1,7 +1,7 @@
 #include "snip_session.h"
 #include "screen_capture.h"
 #include "overlay.h"
-#include <QGuiApplication>
+#include <QApplication>
 #include <QClipboard>
 #include <QWidget>
 #include "settings.h"
@@ -51,12 +51,17 @@ bool SnipSession::start(bool pickImage, QWidget* toolbox)
     m_windowProvider->enumWindows();
     const QVector<WindowInfo> &windows = m_windowProvider->items();
 
+    // 先保留菜单画面和窗口边界，再释放 Qt 弹出菜单对鼠标和键盘的独占。
+    while (auto* popup = QApplication::activePopupWidget()) popup->hide();
+
     // 光标坐标（供 overlay 放大镜/坐标标签使用）
     m_cursorProvider = createCursorProvider(this);
 
-    // 每屏一个覆盖层
+    // 应用模态弹窗会阻止无关窗口的输入。各屏的 Qt::Tool 覆盖层共用当前弹窗作为所有者。
+    auto* modal = QApplication::activeModalWidget();
+    if (modal) connect(modal, &QObject::destroyed, this, &SnipSession::close);
     for (const auto &shot : m_desktop->shots) {
-        auto *overlay = new SnipOverlay(shot, windows, m_cursorProvider, m_settings);
+        auto *overlay = new SnipOverlay(shot, windows, m_cursorProvider, m_settings, modal);
         overlay->setPickImage(pickImage);
         connect(overlay, &SnipOverlay::selectionStarted,
                 this, &SnipSession::onSelectionStarted);
@@ -67,7 +72,7 @@ bool SnipSession::start(bool pickImage, QWidget* toolbox)
         connect(overlay, &SnipOverlay::actionChosen,
                 this, &SnipSession::onAction);
         connect(overlay, &SnipOverlay::copyColorRequested, this, [](const QString& text) {
-            QGuiApplication::clipboard()->setText(text);
+            QApplication::clipboard()->setText(text);
         });
         m_overlays.append(overlay);
         connect(overlay, &SnipOverlay::cursorNudged, this, [this] {
