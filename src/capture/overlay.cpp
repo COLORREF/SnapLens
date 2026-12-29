@@ -1,5 +1,6 @@
 #include "overlay.h"
 #include "toolbar.h"
+#include "ui/theme/theme.h"
 
 #include <QPainter>
 #include <QPen>
@@ -16,9 +17,6 @@
 // ============================================================================
 // 常量
 // ============================================================================
-
-static const QColor SELECTION_COLOR(0, 120, 215);
-static const QColor MASK_COLOR(0, 0, 0, 110);
 
 // ============================================================================
 // 构造 / 析构
@@ -431,7 +429,7 @@ void SnipOverlay::paintEvent(QPaintEvent * /*event*/)
 void SnipOverlay::drawBackground(QPainter &painter)
 {
     painter.drawPixmap(rect(), m_shot.pixmap);
-    painter.fillRect(rect(), MASK_COLOR);
+    painter.fillRect(rect(), SnapUi::OverlayColor::mask);
 }
 
 // ============================================================================
@@ -448,7 +446,7 @@ void SnipOverlay::drawSelectionHover(QPainter &painter)
         QRectF src(sel.x() * d, sel.y() * d,
                    sel.width() * d, sel.height() * d);
         painter.drawPixmap(sel, pixmap, src);
-        painter.setPen(QPen(SELECTION_COLOR, 1.5));
+        painter.setPen(QPen(SnapUi::OverlayColor::selection, 1.5));
         painter.drawRect(sel);
         drawSizeLabel(painter, sel);
     } else if (m_state == Idle && !m_hover.isNull()) {
@@ -456,7 +454,7 @@ void SnipOverlay::drawSelectionHover(QPainter &painter)
         QRectF src(r.x() * d, r.y() * d,
                    r.width() * d, r.height() * d);
         painter.drawPixmap(r, pixmap, src);
-        painter.setPen(QPen(SELECTION_COLOR, 1.5));
+        painter.setPen(QPen(SnapUi::OverlayColor::selection, 1.5));
         painter.drawRect(r);
     }
 }
@@ -671,7 +669,7 @@ void SnipOverlay::drawMgOverlays(QPainter &painter, const MgFrame &f)
     painter.setRenderHint(QPainter::Antialiasing, true);
 
     // Border
-    painter.setPen(QPen(SELECTION_COLOR, 1));
+    painter.setPen(QPen(SnapUi::OverlayColor::selection, 1));
     painter.drawRect(QRectF(f.mgX, f.mgY, f.dispW, f.dispH));
 }
 

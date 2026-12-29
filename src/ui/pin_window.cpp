@@ -15,7 +15,7 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
-#include <QToolButton>
+#include "widgets/pin_close_button.h"
 #include <QGuiApplication>
 #include <QScreen>
 #include <QTimer>
@@ -34,31 +34,7 @@ PinWindow::PinWindow(const QPixmap& pixmap, const QString& saveDir, QWidget* par
     m_baseSize = QSizeF(pixmap.width() / dpr, pixmap.height() / dpr);
     resize(m_baseSize.toSize());
 
-    m_closeBtn = new QToolButton(this);
-    m_closeBtn->setText(QString::fromUtf8("\u00d7"));
-    m_closeBtn->setFixedSize(24, 24);
-    m_closeBtn->setCursor(Qt::ArrowCursor);
-    // 默认：半透明深色底 + 白色 ×，不遮挡图片内容；
-    // hover：Windows 语义的关闭红 + 白色 ×，明确可点击反馈。
-    m_closeBtn->setStyleSheet(
-        "QToolButton {"
-        "  background: rgba(32, 32, 32, 150);"
-        "  color: #F2F2F2;"
-        "  border: 1px solid rgba(255, 255, 255, 40);"
-        "  border-radius: 6px;"
-        "  font-size: 15px;"
-        "  font-weight: bold;"
-        "  padding-bottom: 2px;"
-        "}"
-        "QToolButton:hover {"
-        "  background: rgba(196, 43, 28, 235);"
-        "  border-color: rgba(255, 255, 255, 70);"
-        "  color: white;"
-        "}"
-        "QToolButton:pressed {"
-        "  background: rgba(160, 32, 20, 245);"
-        "}"
-    );
+    m_closeBtn = new SnapUi::PinCloseButton(this);
     connect(m_closeBtn, &QToolButton::clicked, this, &QWidget::close);
 
     // 关闭按钮默认隐藏，鼠标移入钉图区域时显示，避免常驻遮挡下层内容。

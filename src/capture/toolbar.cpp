@@ -1,6 +1,8 @@
 #include "toolbar.h"
 
-#include <QFrame>
+#include "ui/widgets/surfaces.h"
+#include "ui/theme/theme.h"
+#include "ui/theme/metrics.h"
 #include <QGraphicsDropShadowEffect>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
@@ -9,20 +11,6 @@
 #include <QSize>
 
 #include "log/log_manager.h"
-
-namespace {
-
-constexpr int  ICON_SIZE      = 19;
-constexpr int  BUTTON_SIZE    = 34;
-constexpr int  TOOLBAR_RADIUS = 8;
-
-// 浮动操作条是深色面板（覆盖在用户截取的画面上），因此颜色不跟随应用主题。
-const QColor PANEL_BG      (32, 32, 32, 236);
-const QColor PANEL_BORDER  (255, 255, 255, 30);
-const QColor BUTTON_HOVER  (255, 255, 255, 32);
-const QColor ACCENT        (0, 103, 192);
-
-} // namespace
 
 SnipToolbar::SnipToolbar(double opacity, QWidget *parent, bool pickImage)
     : QWidget(parent)
@@ -70,11 +58,8 @@ void SnipToolbar::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event)
     QPainter painter(this);
-    painter.setRenderHints(QPainter::Antialiasing);
-    painter.setPen(QPen(PANEL_BORDER, 1));
-    painter.setBrush(PANEL_BG);
-    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
-                            TOOLBAR_RADIUS, TOOLBAR_RADIUS);
+    SnapUi::paintPanel(painter, rect(), SnapUi::Dim::ToolbarRadius,
+                       SnapUi::OverlayColor::panel, SnapUi::OverlayColor::border);
 }
 
 ElaIconButton *SnipToolbar::makeButton(ElaIconType::IconName icon,
@@ -82,14 +67,14 @@ ElaIconButton *SnipToolbar::makeButton(ElaIconType::IconName icon,
                                      const QString &tooltip,
                                      bool accent)
 {
-    auto *btn = new ElaIconButton(icon, ICON_SIZE, BUTTON_SIZE, BUTTON_SIZE, this);
+    auto *btn = new ElaIconButton(icon, SnapUi::Dim::ToolbarIcon, SnapUi::Dim::ToolbarButton, SnapUi::Dim::ToolbarButton, this);
     btn->setBorderRadius(6);
     btn->setLightIconColor(Qt::white);
     btn->setDarkIconColor(Qt::white);
     btn->setLightHoverIconColor(Qt::white);
     btn->setDarkHoverIconColor(Qt::white);
-    btn->setLightHoverColor(accent ? ACCENT : BUTTON_HOVER);
-    btn->setDarkHoverColor(accent ? ACCENT : BUTTON_HOVER);
+    btn->setLightHoverColor(accent ? SnapUi::OverlayColor::accent : SnapUi::OverlayColor::hover);
+    btn->setDarkHoverColor(accent ? SnapUi::OverlayColor::accent : SnapUi::OverlayColor::hover);
     btn->setIsSelected(accent);
     btn->setToolTip(tooltip);
     btn->setFocusPolicy(Qt::NoFocus);
@@ -103,10 +88,8 @@ ElaIconButton *SnipToolbar::makeButton(ElaIconType::IconName icon,
 
 QWidget *SnipToolbar::makeSeparator()
 {
-    auto *line = new QFrame(this);
-    line->setFixedSize(1, 22);
-    line->setStyleSheet(QStringLiteral(
-        "QFrame { background: rgba(255, 255, 255, 40); border: none; }"));
+    auto* line = new SnapUi::Separator(Qt::Vertical, this, SnapUi::OverlayColor::separator);
+    line->setFixedHeight(22);
     auto *host = new QWidget(this);
     auto *layout = new QHBoxLayout(host);
     layout->setContentsMargins(5, 0, 5, 0);
