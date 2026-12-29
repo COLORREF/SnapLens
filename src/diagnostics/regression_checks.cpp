@@ -43,6 +43,8 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QScrollArea>
+#include <QStyleOptionSlider>
+#include <QSlider>
 #include "../translate/translation_page.h"
 #include <leptonica/allheaders.h>
 
@@ -193,6 +195,33 @@ int runRegressionChecks(QApplication& app)
                 check(advanced->isExpanded(), "clicking the header should expand the section");
             }
             advanced->setExpanded(true);
+            settle(180);
+            auto sliders = advanced->findChildren<QSlider*>();
+            check(sliders.size() == 4, "missing advanced sampling sliders");
+            int lastBottom = -1;
+            for (auto* slider : sliders) {
+                QStyleOptionSlider option;
+                option.initFrom(slider);
+                option.orientation = Qt::Horizontal;
+                option.minimum = slider->minimum();
+                option.maximum = slider->maximum();
+                for (int value : {option.minimum, (option.minimum + option.maximum) / 2, option.maximum}) {
+                    option.sliderPosition = value;
+                    auto rect = [&](QStyle::SubControl part) {
+                        return slider->style()->subControlRect(QStyle::CC_Slider, &option, part, slider);
+                    };
+                    auto handle = rect(QStyle::SC_SliderHandle);
+                    check(handle.center().y() == rect(QStyle::SC_SliderGroove).center().y()
+                          && slider->rect().contains(handle), "slider thumb misaligned or clipped");
+                }
+                auto* row = slider->parentWidget();
+                while (row && !qobject_cast<SnapUi::SettingsCard*>(row)) row = row->parentWidget();
+                if (row && row->isVisible()) {
+                    check(lastBottom < 0 || row->y() - lastBottom >= 5, "advanced cards touch");
+                    lastBottom = row->geometry().bottom();
+                }
+            }
+            advanced->grab(QRect(0, 0, advanced->width(), 470)).save(output + "/advanced-sliders.png");
         }
         auto* doSample = window.settingsView()->findChild<QComboBox*>("aiDoSampleCombo");
         auto* thinking = window.settingsView()->findChild<QComboBox*>("aiThinkingCombo");

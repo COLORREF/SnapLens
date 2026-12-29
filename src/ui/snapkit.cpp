@@ -15,6 +15,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QSlider>
+#include <QProxyStyle>
 #include <QSpinBox>
 #include <QStyleHints>
 #include <QStyle>
@@ -632,7 +633,65 @@ SettingsCard* toggleRow(const QString& title, const QString& description,
     return card;
 }
 
-// 滑块行内的控件：ElaSlider 占满剩余宽度 + 右侧定宽数值读数。
+// 轨道、手柄绘制和 QSlider 的命中测试必须使用同一套逻辑坐标。
+class SettingsSliderStyle final : public QProxyStyle
+{
+public:
+    QRect subControlRect(ComplexControl cc, const QStyleOptionComplex* opt,
+                         SubControl part, const QWidget* widget) const override
+    {
+        const auto* slider = qstyleoption_cast<const QStyleOptionSlider*>(opt);
+        if (cc != CC_Slider || !slider)
+            return QProxyStyle::subControlRect(cc, opt, part, widget);
+        const QRect r = slider->rect;
+        const int mid = r.y() + r.height() / 2;
+        if (part == SC_SliderGroove) return {r.x(), mid - 2, r.width(), 4};
+        if (part == SC_SliderHandle) {
+            constexpr int size = 20;
+            int offset = sliderPositionFromValue(slider->minimum, slider->maximum,
+                                                slider->sliderPosition, r.width() - size, slider->upsideDown);
+            return {r.x() + offset, mid - size / 2, size, size};
+        }
+        return QProxyStyle::subControlRect(cc, opt, part, widget);
+    }
+
+    int styleHint(StyleHint hint, const QStyleOption* opt, const QWidget* widget,
+                  QStyleHintReturn* data) const override
+    {
+        return hint == SH_Slider_AbsoluteSetButtons ? int(Qt::LeftButton)
+            : QProxyStyle::styleHint(hint, opt, widget, data);
+    }
+
+    void drawComplexControl(ComplexControl cc, const QStyleOptionComplex* opt,
+                            QPainter* painter, const QWidget* widget) const override
+    {
+        if (cc != CC_Slider) return QProxyStyle::drawComplexControl(cc, opt, painter, widget);
+        const auto* slider = static_cast<const QStyleOptionSlider*>(opt);
+        const QRectF handle = subControlRect(cc, opt, SC_SliderHandle, widget);
+        const auto center = handle.center();
+        QRectF rail = subControlRect(cc, opt, SC_SliderGroove, widget);
+        rail.adjust(handle.width() / 2, 0, -handle.width() / 2, 0);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        if (!(opt->state & State_Enabled)) painter->setOpacity(0.55);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(ElaThemeColor(mode(), BasicIndicator));
+        painter->drawRoundedRect(rail, 2, 2);
+        if (slider->upsideDown) rail.setLeft(center.x());
+        else rail.setRight(center.x());
+        painter->setBrush(colorPrimary());
+        painter->drawRoundedRect(rail, 2, 2);
+        painter->setPen(opt->state & State_HasFocus ? colorPrimary() : colorBorder());
+        painter->setBrush(ElaThemeColor(mode(), BasicSolid));
+        painter->drawEllipse(center, 9, 9);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(colorPrimary());
+        const int radius = opt->state & State_Sunken ? 4 : opt->state & State_MouseOver ? 6 : 5;
+        painter->drawEllipse(center, radius, radius);
+        painter->restore();
+    }
+};
+
 static QWidget* makeSliderControl(int value, int lo, int hi, const QString& suffix,
                                   QSlider** sliderOut, int decimals, double scale)
 {
@@ -641,13 +700,15 @@ static QWidget* makeSliderControl(int value, int lo, int hi, const QString& suff
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(10);
 
-    auto* slider = new ElaSlider(Qt::Horizontal, host);
+    auto* slider = new QSlider(Qt::Horizontal, host);
+    auto* style = new SettingsSliderStyle;
+    style->setParent(slider);
+    slider->setStyle(style);
     slider->setRange(lo, hi);
     slider->setValue(value);
-    slider->setMinimumWidth(170);
-    // ElaSliderStyle 的圆形手柄按原生 style 的槽位计算；24px 高度会
-    // 使手柄在卡片里贴近上沿。使用示例控件接近的自然高度。
-    slider->setFixedHeight(32);
+    slider->setMinimumWidth(108);
+    slider->setFixedHeight(28);
+    bindTheme(slider, [slider] { slider->update(); });
 
     auto* readout = new ElaText(host);
     readout->setTextPixelSize(12);
@@ -688,7 +749,7 @@ SettingsCard* decimalSliderRow(const QString& title, const QString& description,
     const int mult = static_cast<int>(std::pow(10.0, decimals));
     auto* card = new SettingsCard(title, description, parent);
     card->setControlStretch(1);
-    card->addControl(makeSliderControl(static_cast<int>(value * mult),
+    card->addControl(makeSliderControl(qRound(value * mult),
                                        static_cast<int>(lo * mult),
                                        static_cast<int>(hi * mult),
                                        suffix, sliderOut, decimals,
@@ -1053,7 +1114,7 @@ AdvancedSection::AdvancedSection(const QString& title, const QString& descriptio
     m_body = new QWidget(this);
     m_bodyLayout = new QVBoxLayout(m_body);
     m_bodyLayout->setContentsMargins(0, 0, 0, 0);
-    m_bodyLayout->setSpacing(0);
+    m_bodyLayout->setSpacing(8);
     m_body->setVisible(false);
     root->addWidget(m_body);
 
