@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SnapLens VERSION 0.3.0 DESCRIPTION "Windows 多功能工具箱" LANGUAGES CXX)
+project(SnapLens VERSION 0.4.0 DESCRIPTION "Windows 多功能工具箱" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
