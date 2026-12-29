@@ -17,23 +17,45 @@ snaplens_find_qt()
 include(cmake/SnapLensLogging.cmake)
 include(cmake/SnapLensEla.cmake)
 
-# 新增 src 下的 .cpp/.h 时，CONFIGURE_DEPENDS 自动更新目标源文件。
-file(GLOB_RECURSE SNAPLENS_SOURCES CONFIGURE_DEPENDS
-    "${PROJECT_SOURCE_DIR}/src/*.cpp" "${PROJECT_SOURCE_DIR}/src/*.h")
-list(FILTER SNAPLENS_SOURCES EXCLUDE REGEX "/src/log/.*")
-list(FILTER SNAPLENS_SOURCES EXCLUDE REGEX "/src/translate/(ai_client|model_capabilities|reply_waiter)\\.(cpp|h)$")
+include(cmake/SnapLensOcr.cmake)
 add_subdirectory(src/translate)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "${SNAPLENS_MSVC_RUNTIME}$<$<CONFIG:Debug>:Debug>")
+add_library(SnapLensOcr STATIC
+    src/ocr/ocr_engine.cpp src/ocr/ocr_engine.h
+    src/ocr/language_packs.cpp src/ocr/language_packs.h)
+add_library(SnapLens::Ocr ALIAS SnapLensOcr)
+target_link_libraries(SnapLensOcr PUBLIC Qt6::Gui PRIVATE SnapLensLogging)
+snaplens_link_ocr(SnapLensOcr)
+
+file(GLOB SNAPLENS_PLATFORM CONFIGURE_DEPENDS src/platform/*.cpp src/platform/*.h)
+add_library(SnapLensPlatform STATIC ${SNAPLENS_PLATFORM})
+add_library(SnapLens::Platform ALIAS SnapLensPlatform)
+target_link_libraries(SnapLensPlatform PUBLIC Qt6::Gui PRIVATE SnapLensLogging dwmapi user32)
+if(MSVC)
+    foreach(module IN ITEMS SnapLensOcr SnapLensPlatform)
+        target_compile_options(${module} PRIVATE /utf-8 /W4 /permissive-)
+        target_compile_definitions(${module} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endforeach()
+endif()
+
+file(GLOB SNAPLENS_SOURCES CONFIGURE_DEPENDS
+    src/*.cpp src/*.h src/capture/*.cpp src/capture/*.h
+    src/ui/*.cpp src/ui/*.h src/notify/*.cpp src/notify/*.h
+    src/diagnostics/*.cpp src/diagnostics/*.h)
 qt_add_executable(SnapLens WIN32
     ${SNAPLENS_SOURCES}
+    src/ocr/ocr_window.cpp src/ocr/ocr_window.h
+    src/translate/ai_request_options.cpp src/translate/ai_model_selector.cpp
+    src/translate/translate_window.cpp src/translate/translation_page.cpp
+    src/translate/translator.cpp
     "${PROJECT_SOURCE_DIR}/resources/resources.qrc"
 )
 
 include(cmake/SnapLensTarget.cmake)
-include(cmake/SnapLensOcr.cmake)
 snaplens_configure_target(SnapLens)
-target_link_libraries(SnapLens PRIVATE SnapLensLogging SnapLens::Ai)
+target_link_libraries(SnapLens PRIVATE SnapLensLogging SnapLens::Ai SnapLens::Ocr SnapLens::Platform)
 snaplens_link_qt(SnapLens)
-snaplens_link_ocr(SnapLens)
+target_include_directories(SnapLens PRIVATE "${TESSERACT_INCLUDE_DIR}") # JPEG 互操作测试
 
 # 仅双静态组合会把两份 libjpeg 链进同一 EXE；详见模块及 docs/static-build.md。
 if(SNAPLENS_QT_LINKAGE STREQUAL "STATIC" AND SNAPLENS_OCR_LINKAGE STREQUAL "STATIC")
