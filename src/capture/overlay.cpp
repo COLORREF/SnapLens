@@ -910,26 +910,28 @@ void SnipOverlay::drawCrosshairLines(QPainter &painter, qreal cx, qreal cy)
     if (!m_crosshairEnabled)
         return;
 
-    qreal d = dpr();
-    double lineW = m_crosshairThickness / d;
-    double gap = lineW;
+    // 用物理像素定位三段互不重叠的线，避免分数缩放时偏移或交点被反色两次。
+    const auto d = dpr();
+    const qreal thickness = m_crosshairThickness / d;
+    const qreal x = (qRound(cx * d) - m_crosshairThickness / 2) / d;
+    const qreal y = (qRound(cy * d) - m_crosshairThickness / 2) / d;
 
-    if (m_crosshairInvert) {
-        painter.save();
-        painter.setCompositionMode(QPainter::CompositionMode_Difference);
-        painter.setPen(QPen(QColor(255, 255, 255), lineW));
-        painter.drawLine(QPointF(0, cy + 0.5), QPointF(width(), cy + 0.5));
-        painter.drawLine(QPointF(cx + 0.5, 0), QPointF(cx + 0.5, cy + 0.5 - gap));
-        painter.drawLine(QPointF(cx + 0.5, cy + 0.5 + gap), QPointF(cx + 0.5, height()));
-        painter.restore();
-    } else {
-        QColor c(m_crosshairColorStr);
-        c.setAlphaF(m_crosshairAlpha / 100.0);
-        painter.setPen(QPen(c, lineW));
-        painter.drawLine(QPointF(0, cy + 0.5), QPointF(width(), cy + 0.5));
-        painter.drawLine(QPointF(cx + 0.5, 0), QPointF(cx + 0.5, cy + 0.5 - gap));
-        painter.drawLine(QPointF(cx + 0.5, cy + 0.5 + gap), QPointF(cx + 0.5, height()));
+    painter.save();
+    if (m_state == Dragging && !m_selection.isEmpty()) {
+        // 边框以选区边界为中心绘制，外扩 1 个逻辑像素覆盖 1.5 像素宽的描边。
+        painter.setClipRegion(QRegion(rect()) - m_selection.adjusted(-1, -1, 1, 1), Qt::IntersectClip);
     }
+    QColor color = Qt::white;
+    if (m_crosshairInvert) {
+        painter.setCompositionMode(QPainter::CompositionMode_Difference);
+    } else {
+        color = QColor(m_crosshairColorStr);
+        color.setAlphaF(m_crosshairAlpha / 100.0);
+    }
+    painter.fillRect(QRectF(0, y, width(), thickness), color);
+    painter.fillRect(QRectF(x, 0, thickness, y), color);
+    painter.fillRect(QRectF(x, y + thickness, thickness, height() - y - thickness), color);
+    painter.restore();
 }
 
 // ============================================================================
