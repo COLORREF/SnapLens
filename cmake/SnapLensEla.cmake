@@ -6,6 +6,7 @@ file(GLOB_RECURSE _ela_files CONFIGURE_DEPENDS RELATIVE "${ELA_WIDGETTOOLS_DIR}"
     "${ELA_WIDGETTOOLS_DIR}/Font/*" "${ELA_WIDGETTOOLS_DIR}/Image/*"
     "${ELA_WIDGETTOOLS_DIR}/ElaWidgetTools.qrc")
 # 上游的 STATIC 选项仍保留 dllimport/dllexport。仅在构建副本中取消导出。
+include("${CMAKE_CURRENT_LIST_DIR}/ElaNativePainting.cmake")
 set(_ela_sources)
 foreach(_file IN LISTS _ela_files)
     if(_file STREQUAL "ElaWidgetToolsExport.h")
@@ -15,6 +16,7 @@ foreach(_file IN LISTS _ela_files)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ELA_WIDGETTOOLS_DIR}/${_file}")
         file(READ "${ELA_WIDGETTOOLS_DIR}/${_file}" _source)
         string(REGEX REPLACE "QChar\\(([^()']+(\\(\\))?)\\)" "QChar(ushort(\\1))" _source "${_source}")
+        snaplens_ela_native_painting()
         file(CONFIGURE OUTPUT "${_ela}/${_file}" CONTENT "@_source@" @ONLY)
     else()
         configure_file("${ELA_WIDGETTOOLS_DIR}/${_file}" "${_ela}/${_file}" COPYONLY)
