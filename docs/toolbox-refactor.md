@@ -12,8 +12,8 @@
 - `src/ui/tool_definition.h`：内置工具的稳定 ID、标题、描述、图标、页面工厂；首页与侧栏使用同一份描述。
 - `src/translate/translation_page.*`：文本翻译页面、分栏、提示词、异步任务；配置需求通过信号交给窗口处理。
 - `src/application.*`：托盘、快捷键、截图结果分发、功能前置配置、统一退出。
-- `src/ui/settings_view.*`：应用 / 共享服务 / 截图 / 翻译分类树、分类搜索与稳定 ID 定位；保留已有配置字段与重置机制。
-- `src/ui/ai_settings.cpp` 管理模型清单、参数预览及分模型配置。`src/ui/ocr_lang_manager.*` 管理语言勾选、扩展包下载与删除。
+- `src/ui/settings/settings_view.*`：应用 / 共享服务 / 截图 / 翻译分类树、分类搜索与稳定 ID 定位；保留已有配置字段与重置机制。
+- `src/ui/settings/ai_settings.cpp` 管理模型清单、参数预览及分模型配置。`src/ui/settings/ocr_lang_manager.*` 管理语言勾选、扩展包下载与删除。
 - `src/ocr/language_packs.*` 统一查找内置资源和外部语言包。`src/translate/translator.*` 根据输入方式生成文字或图片消息，并管理进度和取消。
 - `src/ocr/ocr_engine.*`：每个识别任务使用独立引擎，配置不会被另一任务重置。
 - `src/diagnostics/regression_checks.*`：离线回归入口，不持久化用户设置、不发送真实 AI 请求。

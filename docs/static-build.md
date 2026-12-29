@@ -26,12 +26,12 @@ Qt 也可通过环境变量 `QT_ROOT` 或配置参数 `-DQT_ROOT=...` 指定。�
 
 - `SnapLens::Platform` 封装 Windows 热键、窗口枚举、光标读取与约束。`SnipSession` 管理每个屏幕的覆盖层，按设置抑制主窗口隐藏动画，等待桌面合成后抓屏。普通截图交给应用控制器处理，页面选区只返回对应的图片输入组件。
 - `SnapLens::Ocr` 提供语言包定位、校验和识别。`OcrPage` 和截图翻译共用该入口，快捷键弹窗也复用主页的工具页面。默认目录优先读取磁盘上已有的同名模型，其余由 Tesseract 的 FileReader 从资源读取。显式设置其他目录时以该目录为准。
-- `SnapLens::Ai` 负责接口、参数和模型能力解析。`TranslationService` 管理进度与取消，文本和截图任务分别组装消息。AI 设置和 OCR 语言包管理分别在 `src/ui/ai_settings.cpp` 和 `src/ui/ocr_lang_manager.cpp`。
-- `Ela::WidgetTools` 由 [SnapLensEla.cmake](../cmake/SnapLensEla.cmake) 静态编译。只在构建副本中移除 DLL 导入导出标记并适配新 Qt 的 QChar 构造方式。应用通过 `src/ui/ela_widgets.h` 引用组件。上游源码和旧版 SDK 保持独立。
+- `SnapLens::Ai` 负责接口、参数和模型能力解析。`TranslationService` 管理进度与取消，文本和截图任务分别组装消息。AI 设置和 OCR 语言包管理分别在 `src/ui/settings/ai_settings.cpp` 和 `src/ui/settings/ocr_lang_manager.cpp`。
+- `Ela::WidgetTools` 由 [SnapLensEla.cmake](../cmake/SnapLensEla.cmake) 静态编译。构建副本中会移除 DLL 导出标记、适配 QChar 构造方式，并由 [ElaNativePainting.cmake](../cmake/ElaNativePainting.cmake) 将透明背景、边框和文字内边距转为 Qt 局部属性。SDK 目录保持原样。详见[界面绘制说明](ui-painting.md)。
 
 ## 回归范围
 
-CTest 包含 `logging`、`regression`、`dialogs` 和 `snapshots`。需要可交互的 Windows 桌面。回归检查实际抓屏、四方向拖选、合成的负坐标和缩放布局、取色、钉图、JPEG 互读、四种模型加载、中英文识别、模拟 AI 的 JSON 和流式响应、取消、直传确认及逐像素还原。测试只向本机模拟接口提交合成内容。报告在 `build/release/regression/results.txt`，界面快照在 `build/release/ui-snapshots`。线上服务、实体多屏和不同 Windows 版本需分别验证。
+CTest 包含 `logging`、`ui_painting`、`regression`、`dialogs` 和 `snapshots`。需要可交互的 Windows 桌面。回归检查实际抓屏、四方向拖选、合成的负坐标和缩放布局、取色、钉图、JPEG 互读、四种模型加载、中英文识别、模拟 AI 的 JSON 和流式响应、取消、直传确认及逐像素还原。测试只向本机模拟接口提交合成内容。报告在 `build/release/regression/results.txt`，界面快照在 `build/release/ui-snapshots`。线上服务、实体多屏和不同 Windows 版本需分别验证。
 
 ## 冲突的准确位置
 

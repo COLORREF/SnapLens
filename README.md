@@ -90,11 +90,12 @@ ctest --test-dir build/release --output-on-failure
 
 上述命令将程序输出到 `dist/SnapLens.exe`。若静态 Qt 位于其他目录，在配置命令中添加 `-DQT_ROOT=安装根目录`。切换 SDK 后请使用新的构建目录。
 
-四组测试覆盖日志、功能回归、弹窗与界面快照。需要可交互的 Windows 桌面。AI 测试使用本机模拟服务，不需要真实密钥。回归报告和快照位于 `build/release/regression/` 与 `build/release/ui-snapshots/`。
+五组测试覆盖日志、界面样式检查、功能回归、弹窗与界面快照。需要可交互的 Windows 桌面。AI 测试使用本机模拟服务，不需要真实密钥。回归报告和快照位于 `build/release/regression/` 与 `build/release/ui-snapshots/`。
 
 ## 开发与贡献
 
 - [构建选项和依赖路径](docs/build-config.md)
 - [模块职责和工具扩展](docs/toolbox-refactor.md)
+- [界面控件与绘制规范](docs/ui-painting.md)
 - [复用 AI 客户端](docs/ai-reuse.md)
 - [提交信息规范](commit-message.md)
