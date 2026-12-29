@@ -44,6 +44,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStyleOptionSlider>
 #include <QSlider>
 #include "../translate/translation_page.h"
@@ -227,6 +228,22 @@ int runRegressionChecks(QApplication& app)
                     check(handle.center().y() == rect(QStyle::SC_SliderGroove).center().y()
                           && slider->rect().contains(handle), "slider thumb misaligned or clipped");
                 }
+                const int prior = slider->value();
+                const bool enabled = slider->isEnabled();
+                slider->setEnabled(true);
+                slider->setValue(option.minimum);
+                const auto middle = slider->rect().center();
+                QMouseEvent click(QEvent::MouseButtonPress, middle, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent up(QEvent::MouseButtonRelease, middle, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(slider, &click);
+                QApplication::sendEvent(slider, &up);
+                option.sliderPosition = slider->value();
+                const auto actual = slider->style()->subControlRect(QStyle::CC_Slider, &option,
+                                                                    QStyle::SC_SliderHandle, slider);
+                check(qAbs(actual.center().x() - middle.x()) <= 1,
+                      "slider thumb did not land at the clicked pixel");
+                slider->setValue(prior);
+                slider->setEnabled(enabled);
                 auto* row = slider->parentWidget();
                 while (row && !qobject_cast<SnapUi::SettingsCard*>(row)) row = row->parentWidget();
                 if (row && row->isVisible()) {
@@ -234,7 +251,16 @@ int runRegressionChecks(QApplication& app)
                     lastBottom = row->geometry().bottom();
                 }
             }
-            advanced->grab(QRect(0, 0, advanced->width(), 470)).save(output + "/advanced-sliders.png");
+            for (auto* scroll : window.settingsView()->findChildren<QScrollArea*>()) {
+                if (!scroll->isAncestorOf(advanced)) continue;
+                auto* bar = scroll->verticalScrollBar();
+                bar->setValue(advanced->mapTo(scroll->widget(), QPoint()).y());
+                settle(3200); // 等待前面连续保存设置的提示消失，避免挡住滑块快照。
+                const auto origin = advanced->mapTo(&window, QPoint());
+                window.grab(QRect(origin, QSize(advanced->width(), 470))).save(output + "/advanced-sliders.png");
+                bar->setValue(0);
+                break;
+            }
         }
         auto* doSample = window.settingsView()->findChild<QComboBox*>("aiDoSampleCombo");
         auto* thinking = window.settingsView()->findChild<QComboBox*>("aiThinkingCombo");

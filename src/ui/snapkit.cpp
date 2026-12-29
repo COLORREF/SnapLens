@@ -581,6 +581,7 @@ static ElaIconType::IconName iconForTitle(const QString& title)
         {"超时",     ElaIconType::ClockRotateLeft},
         {"Token",    ElaIconType::Text},
         {"温度",     ElaIconType::TemperatureArrowUp},
+        {"Top P",    ElaIconType::Sliders},
         {"惩罚",     ElaIconType::Sliders},
         {"种子",     ElaIconType::Wand},
         {"提示词",   ElaIconType::Comment},
@@ -645,9 +646,10 @@ public:
             return QProxyStyle::subControlRect(cc, opt, part, widget);
         const QRect r = slider->rect;
         const int mid = r.y() + r.height() / 2;
-        if (part == SC_SliderGroove) return {r.x(), mid - 2, r.width(), 4};
+        if (part == SC_SliderGroove) return {r.x(), mid - 2, r.width(), 5};
         if (part == SC_SliderHandle) {
-            constexpr int size = 20;
+            // QSlider 用整数 QRect::center() 计算按下时的偏移，奇数宽度提供唯一中心点。
+            constexpr int size = 21;
             int offset = sliderPositionFromValue(slider->minimum, slider->maximum,
                                                 slider->sliderPosition, r.width() - size, slider->upsideDown);
             return {r.x() + offset, mid - size / 2, size, size};
