@@ -104,34 +104,11 @@ qreal SnipOverlay::dpr() const
     return m_shot.dpr();
 }
 
-void SnipOverlay::localToPhys(qreal lx, qreal ly, double &px, double &py) const
+QPoint SnipOverlay::samplePixel() const
 {
-    qreal d = dpr();
-    QPointF origin = m_shot.physicalOrigin();
-    px = origin.x() + lx * d;
-    py = origin.y() + ly * d;
-}
-
-void SnipOverlay::cursorPixmapPos(int &px, int &py) const
-{
-    qreal d = dpr();
     const QPixmap &pm = m_shot.pixmap;
-    QPointF pixel = m_cursor * d;
-    if (m_cursorProvider) {
-        int x, y;
-        m_cursorProvider->getPos(x, y);
-        pixel = QPointF(x, y) - m_shot.physicalOrigin();
-    }
-    px = qBound(0, qRound(pixel.x()), pm.width() - 1);
-    py = qBound(0, qRound(pixel.y()), pm.height() - 1);
-}
-
-QRectF SnipOverlay::physToLocal(int left, int top, int right, int bottom) const
-{
-    qreal d = dpr();
-    QPointF origin = m_shot.physicalOrigin();
-    return QRectF((left - origin.x()) / d, (top - origin.y()) / d,
-                  (right - left) / d, (bottom - top) / d);
+    return {qBound(0, m_cursorPixel.x(), pm.width() - 1),
+            qBound(0, m_cursorPixel.y(), pm.height() - 1)};
 }
 
 // ============================================================================
@@ -209,8 +186,8 @@ void SnipOverlay::mousePressEvent(QMouseEvent *event)
     emit selectionStarted(this);
     removeToolbar();
     m_state = Dragging;
-    m_anchor = event->pos();
-    m_cursor = event->position();
+    m_anchor = event->position();
+    m_cursorPixel = (m_anchor * dpr()).toPoint();
     updateHover();
     m_selection = QRect();
     update();
@@ -218,7 +195,7 @@ void SnipOverlay::mousePressEvent(QMouseEvent *event)
 
 void SnipOverlay::mouseMoveEvent(QMouseEvent *event)
 {
-    m_cursor = event->position();
+    if (!m_cursorProvider) m_cursorPixel = (event->position() * dpr()).toPoint();
     if (m_state == Idle && isVisible() && keyboardGrabber() != this) grabKeyboard();
     syncCursorPosition();
 }
@@ -235,10 +212,11 @@ void SnipOverlay::syncCursorPosition()
     if (m_cursorProvider) {
         int x, y;
         m_cursorProvider->getPos(x, y);
-        m_cursor = (QPointF(x, y) - m_shot.physicalOrigin()) / dpr();
+        m_cursorPixel = QPoint(x, y) - m_shot.physicalOrigin().toPoint();
     }
     if (m_state == Dragging) {
-        m_selection = dragBounds(m_anchor, m_cursor.toPoint()).intersected(rect());
+        const auto local = QPointF(m_cursorPixel) / dpr();
+        m_selection = dragBounds(m_anchor.toPoint(), local.toPoint()).intersected(rect());
     } else if (m_state == Idle) {
         updateHover();
     }
@@ -251,7 +229,7 @@ void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
         return;
 
     QPoint pt = event->pos();
-    if ((pt - m_anchor).manhattanLength() < MIN_DRAG) {
+    if ((pt - m_anchor.toPoint()).manhattanLength() < MIN_DRAG) {
         // 单击：优先取悬停窗口，否则整屏
         if (!m_hover.isNull() && !m_hover.isEmpty()) {
             enterSelected(m_hover.toAlignedRect());
@@ -260,7 +238,7 @@ void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
         }
     } else {
         // 快速拖拽时，松开前的最后一次 move 可能被系统合并。
-        m_selection = dragBounds(m_anchor, pt).intersected(rect());
+        m_selection = dragBounds(m_anchor.toPoint(), pt).intersected(rect());
         if (m_selection.isEmpty()) {
             m_state = Idle;
             update();
@@ -293,24 +271,13 @@ void SnipOverlay::wheelEvent(QWheelEvent *event)
 
 void SnipOverlay::updateHover()
 {
-    double px, py;
-    localToPhys(m_cursor.x(), m_cursor.y(), px, py);
+    const auto origin = m_shot.physicalOrigin().toPoint();
     m_hover = QRectF();
-
     for (const auto &win : m_windows) {
-        const QRect &wr = win.rect;
-        // QRect 为闭区间语义：命中检测需包含 right()/bottom()（最右/最下一像素）
-        if (wr.left() <= px && px <= wr.right()
-            && wr.top() <= py && py <= wr.bottom()) {
-            // physToLocal 期望 RECT 排他边界（right/bottom 为"最后一个像素+1"），
-            // QRect 的 right()/bottom() 已闭区间化（-1），需 +1 恢复排他值，
-            // 否则高亮框宽度/高度少 1 物理像素。
-            QRectF r = physToLocal(wr.left(), wr.top(), wr.right() + 1, wr.bottom() + 1)
-                           .intersected(QRectF(rect()));
-            if (!r.isEmpty())
-                m_hover = r;
-            break;
-        }
+        if (!win.rect.contains(origin + m_cursorPixel)) continue;
+        const auto pixels = win.rect.translated(-origin).intersected(m_shot.pixmap.rect());
+        m_hover = QRectF(QPointF(pixels.topLeft()) / dpr(), QSizeF(pixels.size()) / dpr());
+        break;
     }
 }
 
@@ -383,9 +350,7 @@ void SnipOverlay::keyPressEvent(QKeyEvent *event)
                && m_colorLabelEnabled
                && matchCopyColorKey(event)) {
         // 复制像素颜色到剪贴板
-        int px, py;
-        cursorPixmapPos(px, py);
-        QColor c = pixelColor(px, py);
+        const QColor c = cursorColor();
         emit copyColorRequested(formatColorCopy(c.red(), c.green(), c.blue()));
     } else if (m_state == Selected) {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
@@ -468,9 +433,10 @@ void SnipOverlay::drawIdleOverlays(QPainter &painter)
     if (m_state == Selected || !underMouse())
         return;
 
-    const qreal cx = m_cursor.x();
-    const qreal cy = m_cursor.y();
-    drawCrosshairLines(painter, m_cursor.x(), m_cursor.y());
+    const auto local = QPointF(m_cursorPixel) / dpr();
+    const qreal cx = local.x();
+    const qreal cy = local.y();
+    drawCrosshairLines(painter, cx, cy);
 
     if (m_magnifierEnabled)
         drawMagnifierInline(painter, cx, cy);
@@ -488,7 +454,9 @@ SnipOverlay::MgFrame SnipOverlay::prepareMgFrame(qreal cx, qreal cy)
     f.zoom = m_magnifierZoom;
     f.half = m_magnifierSize;
 
-    cursorPixmapPos(f.physCx, f.physCy);
+    const auto pixel = samplePixel();
+    f.physCx = pixel.x();
+    f.physCy = pixel.y();
     const auto& pm = m_shot.pixmap;
     const int pmW = pm.width(), pmH = pm.height();
 
@@ -981,18 +949,15 @@ QString SnipOverlay::coordText() const
 {
     if (!m_coordLabelEnabled)
         return {};
-    int px, py;
-    if (m_cursorProvider) m_cursorProvider->getPos(px, py); else { px = 0; py = 0; }
-    return QStringLiteral("坐标：%1, %2").arg(px).arg(py);
+    const auto pos = m_shot.physicalOrigin().toPoint() + m_cursorPixel;
+    return QStringLiteral("坐标：%1, %2").arg(pos.x()).arg(pos.y());
 }
 
 QString SnipOverlay::colorText() const
 {
     if (!m_colorLabelEnabled)
         return {};
-    int px, py;
-    cursorPixmapPos(px, py);
-    QColor c = pixelColor(px, py);
+    const QColor c = cursorColor();
     return QStringLiteral("色值：%1").arg(formatColorText(c.red(), c.green(), c.blue()));
 }
 
@@ -1015,10 +980,9 @@ QSizeF SnipOverlay::colorLabelSize(const QFontMetrics& metrics, const QString& c
                       + (m_colorSwatchEnabled ? metrics.height() + 6 : 0), rowHeight);
 }
 
-QColor SnipOverlay::pixelColor(int px, int py) const
+QColor SnipOverlay::cursorColor() const
 {
-    QImage img = m_shot.pixmap.toImage();
-    return img.pixelColor(px, py);
+    return m_shot.pixmap.toImage().pixelColor(samplePixel());
 }
 
 QString SnipOverlay::formatColorText(int r, int g, int b) const
@@ -1103,11 +1067,9 @@ void SnipOverlay::drawInfoLabelRects(QPainter &painter,
         painter.setPen(textC);
         const qreal rowHeight = painter.fontMetrics().height() + 8;
         const qreal swatchSize = painter.fontMetrics().height();
-        int px, py;
-        cursorPixmapPos(px, py);
         const QRectF swatch(colorPos.x() + 6, colorPos.y() + 4, swatchSize, swatchSize);
         if (m_colorSwatchEnabled) {
-            QColor sample = pixelColor(px, py);
+            QColor sample = cursorColor();
             sample.setAlpha(255);
             painter.fillRect(swatch, sample);
             painter.drawRect(swatch);

@@ -60,9 +60,7 @@ protected:
 private:
     // ---- 坐标换算 ----
     qreal dpr() const;
-    void  localToPhys(qreal lx, qreal ly, double &px, double &py) const;
-    void  cursorPixmapPos(int &px, int &py) const;
-    QRectF physToLocal(int left, int top, int right, int bottom) const;
+    QPoint samplePixel() const;
 
     // ---- 状态管理 ----
     void enterSelected(const QRect &rect);
@@ -90,7 +88,7 @@ private:
     QString colorText() const;
     QString colorShortcutText() const;
     QSizeF colorLabelSize(const QFontMetrics& metrics, const QString& color) const;
-    QColor pixelColor(int px, int py) const;
+    QColor cursorColor() const;
     QString formatColorText(int r, int g, int b) const;
     QString formatColorCopy(int r, int g, int b) const;
     bool matchCopyColorKey(QKeyEvent *event) const;
@@ -131,8 +129,8 @@ private:
 
     // ---- 状态 ----
     State  m_state = Idle;
-    QPoint m_anchor;
-    QPointF m_cursor;
+    QPointF m_anchor;
+    QPoint m_cursorPixel;  // 相对于本屏截图的物理像素，同一帧的所有图层共用
     QRect  m_selection;
     QRectF m_hover;
     bool m_pickImage = false;

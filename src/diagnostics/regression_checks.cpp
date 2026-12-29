@@ -68,7 +68,8 @@ protected:
 class TestCursorProvider : public ICursorProvider {
 public:
     QPoint position{80, 80};
-    void getPos(int& x, int& y) override { x = position.x(); y = position.y(); }
+    int reads = 0;
+    void getPos(int& x, int& y) override { ++reads; x = position.x(); y = position.y(); }
     bool setPos(int x, int y) override { position = QPoint(x, y); return true; }
 };
 
@@ -633,6 +634,12 @@ int runRegressionChecks(QApplication& app)
                 const int right = mode == "wasd" ? Qt::Key_D : Qt::Key_Right;
                 press(right);
                 check(cursor.position == QPoint(81, 80), "cursor did not move one physical pixel");
+                const int reads = cursor.reads;
+                overlay.setAttribute(Qt::WA_UnderMouse);
+                QImage frame(pixels.size(), QImage::Format_RGB32);
+                frame.setDevicePixelRatio(scale);
+                overlay.render(&frame);
+                check(cursor.reads == reads, "painting queried the cursor again instead of using one position");
                 if (scale == 1.5 && mode == "both") {
                     QString copiedColor;
                     QObject::connect(&overlay, &SnipOverlay::copyColorRequested, &overlay,
