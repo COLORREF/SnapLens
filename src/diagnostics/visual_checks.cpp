@@ -2,6 +2,7 @@
 #include "settings.h"
 #include "notify/notify_manager.h"
 #include "ui/main_window.h"
+#include "ui/ocr_lang_manager.h"
 #include "translate/translation_page.h"
 #include "ui/settings_view.h"
 #include "ui/setup_wizard.h"
@@ -14,7 +15,10 @@
 #include <QFile>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QScreen>
+#include <QTemporaryDir>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSystemTrayIcon>
@@ -34,6 +38,49 @@ void settle(QWidget* widget, int millis = 120)
         QThread::msleep(5);
         if (widget) widget->repaint();
     }
+}
+
+// 使用真实语言包按钮打开弹窗，只检查选择和链接激活，不修改剪贴板或启动浏览器。
+void checkDownloadDialog(QWidget* modal, const QString& path, QStringList& failures)
+{
+    const bool dark = eTheme->getThemeMode() == ElaThemeType::Dark;
+    modal->grab().save(dark ? "regression/download-dark.png" : "regression/download-light.png");
+    if (modal->findChild<QScrollArea*>() || modal->width() > modal->screen()->availableGeometry().width())
+        failures << "下载确认框出现滚动区或超出屏幕";
+
+    const QString url = "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main/chi_tra.traineddata";
+    const auto fields = modal->findChildren<ElaLineEdit*>();
+    if (fields.size() != 2) failures << "下载地址和保存位置未分行展示";
+    for (auto* field : fields) {
+        const auto expected = field->accessibleName() == "下载地址" ? url : path;
+        QKeyEvent select(QEvent::KeyPress, Qt::Key_Right, Qt::ShiftModifier);
+        QApplication::sendEvent(field, &select);
+        if (!field->isReadOnly() || field->text() != expected || field->selectedText() != expected.left(1))
+            failures << "地址或路径不完整，或不能手动选取部分文字";
+        QKeyEvent end(QEvent::KeyPress, Qt::Key_End, Qt::NoModifier);
+        QApplication::sendEvent(field, &end);
+        if (field->cursorPosition() != expected.size()) failures << "无法横向查看末尾";
+    }
+
+    const QString repo = "https://github.com/tesseract-ocr/tessdata_fast";
+    QString activated;
+    for (auto* link : modal->findChildren<ElaText*>()) {
+        if (!link->openExternalLinks()) continue;
+        link->setOpenExternalLinks(false);
+        const auto connection = QObject::connect(link, &QLabel::linkActivated, link,
+            [&](const QString& address) { activated = address; });
+        const QPoint pos(14, link->height() / 2);
+        for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent event(type, pos, link->mapToGlobal(pos), Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(link, &event);
+        }
+        QObject::disconnect(connection);
+        link->setSelection(0, repo.size());
+        if (!link->textInteractionFlags().testFlag(Qt::TextSelectableByMouse) || link->selectedText() != repo)
+            failures << "源仓库未显示完整可选地址";
+    }
+    if (activated != repo) failures << "GitHub 仓库链接未指向语言包源仓库";
 }
 
 } // namespace
@@ -72,8 +119,8 @@ std::optional<int> runUiChecks(QApplication& app)
                 }
             }
             QDir().mkpath("regression");
-            auto clickModal = [&app, &ok, &failures](const QString& choice, bool remember = false) {
-                QTimer::singleShot(90, &app, [choice, remember, &ok, &failures] {
+            auto clickModal = [&app, &ok, &failures](const QString& choice, bool remember = false, QString path = {}) {
+                QTimer::singleShot(90, &app, [choice, remember, path, &ok, &failures] {
                     auto* modal = QApplication::activeModalWidget();
                     if (!modal) { ok = false; failures << "没有活动确认弹窗"; return; }
                     if (auto* close = qobject_cast<CloseDialog*>(modal)) {
@@ -87,12 +134,15 @@ std::optional<int> runUiChecks(QApplication& app)
                         }
                         const bool dark = eTheme->getThemeMode() == ElaThemeType::Dark;
                         modal->grab().save(dark ? "regression/exit-dark.png" : "regression/exit-light.png");
-                    } else if (modal->windowTitle() == QStringLiteral("确认下载")) {
+                    } else if (!path.isEmpty()) {
+                        checkDownloadDialog(modal, path, failures);
+                        if (!failures.isEmpty()) ok = false;
+                    } else if (modal->windowTitle() == QStringLiteral("长提示")) {
                         auto* scroll = modal->findChild<QScrollArea*>();
                         if (!scroll || scroll->verticalScrollBar()->maximum() == 0) {
                             ok = false; failures << "长提示文字没有可滚动区域";
                         }
-                        modal->grab().save("regression/download-confirm.png");
+                        modal->grab().save("regression/long-confirm.png");
                     }
                     for (auto* button : modal->findChildren<ElaPushButton*>()) {
                         if (button->text() == choice && button->isVisible() && button->isEnabled()) {
@@ -151,17 +201,35 @@ std::optional<int> runUiChecks(QApplication& app)
             }
             if (!foundReset) { ok = false; failureCode |= 8; failures << "未找到本页重置按钮"; }
 
-            const QString longMessage = QStringLiteral("OCR 语言包下载地址：\n")
-                + QStringLiteral("https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main/ara.traineddata\n\n")
-                + QStringLiteral("安全提示：文件来自第三方 CDN。\n").repeated(24);
+            QTemporaryDir temp;
+            for (const auto theme : {SnapUi::ThemeMode::Dark, SnapUi::ThemeMode::Light}) {
+                SnapUi::applyThemeMode(theme);
+                const auto dir = theme == SnapUi::ThemeMode::Dark ? temp.filePath("tessdata")
+                    : temp.filePath(QStringLiteral("扩展目录/").repeated(16) + "tessdata");
+                OcrLangManager languages({}, dir, testNotify, window);
+                bool opened = false;
+                for (auto* button : languages.findChildren<ElaPushButton*>()) {
+                    if (button->accessibleName() != "下载中文繁体语言包") continue;
+                    clickModal("取消", false, QDir::toNativeSeparators(dir + "/chi_tra.traineddata"));
+                    button->click();
+                    opened = true;
+                    break;
+                }
+                if (!opened || QDir(dir).exists()) {
+                    ok = false; failures << "未找到语言包按钮或取消后仍创建了下载目录";
+                }
+            }
+
+            // 其他通用长消息仍然需要滚动兜底。
+            const auto longMessage = QStringLiteral("需要完整展示的长提示文字。\n").repeated(24);
             clickModal("取消");
-            if (testNotify->confirm("确认下载", longMessage, window)) {
-                ok = false; failures << "下载取消返回确定";
+            if (testNotify->confirm("长提示", longMessage, window)) {
+                ok = false; failures << "长提示取消返回确定";
                 failureCode |= 16;
             }
             clickModal("确定");
-            if (!testNotify->confirm("确认下载", longMessage, window)) {
-                ok = false; failures << "下载确定返回取消";
+            if (!testNotify->confirm("长提示", longMessage, window)) {
+                ok = false; failures << "长提示确定返回取消";
                 failureCode |= 32;
             }
             if (!failures.isEmpty()) qWarning().noquote() << failures.join("; ");
