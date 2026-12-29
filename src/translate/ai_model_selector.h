@@ -28,7 +28,12 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    struct Choice { QString thinking = "profile"; QString effort = "profile"; };
+    struct Choice {
+        QString thinking = "profile";
+        QString effort = "profile";
+        QString savedThinking;
+        QString savedEffort;
+    };
     void refreshChoices();
     void rememberChoice();
     QString effortSelection() const;

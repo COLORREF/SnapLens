@@ -357,7 +357,12 @@ QWidget* SettingsView::buildAiSettingsTab()
     connect(m_aiMaxTokens, &QSpinBox::valueChanged, m_aiRequestPreview, &QPlainTextEdit::clear);
     connect(m_aiStreamUsage, &ElaToggleSwitch::toggled, m_aiRequestPreview, &QPlainTextEdit::clear);
     connect(m_aiModelCombo, &QComboBox::currentTextChanged, this, [this] { switchAiProfile(); });
-    connect(m_aiApiBaseEdit, &QLineEdit::editingFinished, this, [this] { ++m_fetchGen; switchAiProfile(); });
+    // setText 不触发 editingFinished。地址自动回填后立即定位配置，不能等到保存时再切换。
+    connect(m_aiApiBaseEdit, &QLineEdit::textChanged, this, [this] {
+        ++m_fetchGen;
+        if (!m_aiApiBaseEdit->isModified()) switchAiProfile();
+    });
+    connect(m_aiApiBaseEdit, &QLineEdit::editingFinished, this, &SettingsView::switchAiProfile);
     m_aiProfiles = QJsonDocument::fromJson(m_settings->ai_model_profiles.toUtf8()).object();
     m_aiMetadata = QJsonDocument::fromJson(m_settings->ai_model_metadata.toUtf8()).object();
     applyAiProfile(m_settings->toDict());
@@ -371,6 +376,7 @@ QWidget* SettingsView::buildAiSettingsTab()
 void SettingsView::onProviderChanged(int)
 {
     const QSignalBlocker modelBlocker(m_aiModelCombo);
+    const QSignalBlocker baseBlocker(m_aiApiBaseEdit);
     ++m_fetchGen;
     QString newPid = m_aiProviderCombo->currentData().toString();
     auto cfg = getProviderConfig(newPid);

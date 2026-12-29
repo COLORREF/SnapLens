@@ -971,6 +971,82 @@ int runRegressionChecks(QApplication& app)
             window.grab().save(output + "/ocr-page.png");
         }
 
+        // 首次没有可用服务时从截图翻译跳到设置。用 DeepSeek 的字段形式和本机端点验证实际发送值。
+        {
+            Settings initial(Settings::defaultsDict());
+            initial.setPersistenceEnabled(false);
+            initial.ai_provider = "custom";
+            initial.ai_api_base.clear();
+            initial.ai_model.clear();
+            initial.ai_ocr_langs = "eng";
+            initial.ai_stream_thinking = false;
+            MainWindow firstRun(&initial);
+            firstRun.show();
+            firstRun.navigation(firstRun.property("tool.imageTranslate").toString());
+            settle(800);
+            auto* page = firstRun.findChild<ImageTranslationPage*>();
+            auto* view = firstRun.settingsView();
+            auto* start = page->findChild<QPushButton*>("screenshotTranslate");
+            lastRequest.clear();
+            page->input()->setImage(textImage);
+            start->click();
+            settle(800);
+            check(view->isVisible() && lastRequest.isEmpty(), "missing configuration did not open settings");
+            auto* service = view->findChild<QComboBox*>("aiProviderCombo");
+            service->setCurrentIndex(service->findData("deepseek"));
+            view->findChild<QLineEdit*>("aiApiBaseEdit")->setText(base);
+            view->findChild<QLineEdit*>("aiApiKeyEdit")->setText("local-test-key");
+            view->findChild<QComboBox*>("aiModelCombo")->setCurrentText("deepseek-flash");
+            auto* mode = view->findChild<QComboBox*>("aiThinkingCombo");
+            auto* level = view->findChild<QComboBox*>("aiEffortCombo");
+            mode->setCurrentIndex(mode->findData("on"));
+            level->setCurrentText("high");
+            QMetaObject::invokeMethod(view, "onSave", Qt::DirectConnection);
+            settle(1000);
+            check(initial.ai_thinking == "on" && initial.ai_reasoning_effort == "high",
+                  "first save reset the new endpoint profile");
+            check(page->isVisible() && page->input()->image().cacheKey() == textImage.cacheKey()
+                  && lastRequest.isEmpty(), "saving AI did not return to original unsent image");
+            const auto checkInherited = [&](QWidget* host, const QString& state, const QString& effortName) {
+                auto* quick = host->findChild<AiModelSelector*>();
+                const auto* thinking = quick->findChild<QComboBox*>("translationThinking");
+                const auto* effort = quick->findChild<QComboBox*>("translationEffort");
+                check(thinking->currentData() == "profile" && thinking->currentText().contains(state)
+                      && effort->currentText().contains(effortName), "inherited thinking/effort display stale");
+            };
+            checkInherited(page, "开启", "high");
+            checkInherited(firstRun.findChild<TranslationPage*>(), "开启", "high");
+            TranslateWindow popup(textImage, &initial, false);
+            checkInherited(&popup, "开启", "high");
+            if (initial.ai_api_base == base) start->click();
+            deadline.restart();
+            while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
+            const auto sent = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4)).object();
+            check(sent["thinking"].toObject()["type"] == "enabled" && sent["reasoning_effort"] == "high"
+                  && sent["model"] == "deepseek-flash", "first translation did not send saved thinking settings");
+            settle(1600);
+            auto* controls = page->findChild<AiModelSelector*>();
+            firstRun.grab(QRect(controls->mapTo(&firstRun, QPoint()), controls->size()))
+                .save(output + "/first-ai-controls.png");
+            firstRun.grab().save(output + "/first-ai-translation.png");
+            page->findChild<QComboBox*>("translationEffort")->setCurrentText("max");
+            mode->setCurrentIndex(mode->findData("off"));
+            level->setCurrentText("low");
+            QMetaObject::invokeMethod(view, "onSave", Qt::DirectConnection);
+            popup.refreshSettings();
+            checkInherited(page, "关闭", "low");
+            checkInherited(&popup, "关闭", "low");
+            checkInherited(firstRun.findChild<TranslationPage*>(), "关闭", "low");
+            lastRequest.clear();
+            if (initial.ai_api_base == base) start->click();
+            deadline.restart();
+            while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
+            const auto updated = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4)).object();
+            check(updated["thinking"].toObject()["type"] == "disabled" && updated["reasoning_effort"] == "low",
+                  "second translation still used an earlier thinking profile");
+            firstRun.hide();
+        }
+
         const auto previousSettings = settings;
         settings = local;
         settings.ai_model = "vision";
@@ -1210,7 +1286,9 @@ int runRegressionChecks(QApplication& app)
         if (quickModel && quickEffort && quickThinking) {
             QString quickError;
             auto body = ApiClient::buildRequestBody(selector.snapshot().toChatParams(messages), false, &quickError);
-            check(quickError.isEmpty() && body["reasoning_effort"] == "max", "inherited quick selection lost advanced model profile");
+            check(quickError.isEmpty() && body["reasoning_effort"] == "max"
+                  && quickEffort->currentText().contains("max") && quickThinking->currentText().contains("开启"),
+                  "advanced JSON differs from inherited values shown by selector");
             quickEffort->setCurrentText("low");
             quickThinking->setCurrentIndex(quickThinking->findData("auto"));
             body = ApiClient::buildRequestBody(selector.snapshot().toChatParams(messages), false, &quickError);

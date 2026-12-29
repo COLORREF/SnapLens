@@ -13,6 +13,26 @@
 #include <QShowEvent>
 #include <QVBoxLayout>
 
+namespace {
+// 从请求构建器读取合并高级 JSON 后的实际参数，避免把服务商候选值当作已发送值。
+QString thinkingLabel(const QJsonObject& body)
+{
+    if (body.contains("enable_thinking") && body.contains("thinking")) return "自定义";
+    if (body.contains("enable_thinking")) {
+        const auto flag = body.value("enable_thinking");
+        if (!flag.isBool()) return "自定义";
+        return flag.toBool() ? "开启" : "关闭";
+    }
+    if (body.contains("thinking")) {
+        const auto type = body.value("thinking").toObject().value("type").toString();
+        if (type == "enabled") return "开启";
+        if (type == "disabled") return "关闭";
+        return "自定义";
+    }
+    return "自动";
+}
+}
+
 AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
     : QWidget(parent), m_settings(settings)
 {
@@ -90,49 +110,58 @@ void AiModelSelector::refreshChoices()
         || provider.thinkingStyle != ThinkingStyle::None
         || options.thinkingFormat == "thinking" || options.thinkingFormat == "enable_thinking";
     if (caps.reasoning == false) m_choices.remove(m_activeModel);
-    auto choice = m_choices.value(m_activeModel);
+    const auto body = ApiClient::buildRequestBody(options.toChatParams({}), false);
+    const auto thinking = thinkingLabel(body);
+    const auto effortValue = body.value("reasoning_effort");
+    const auto effort = effortValue.isUndefined() ? QStringLiteral("自动") : effortValue.toString("自定义");
+    auto& choice = m_choices[m_activeModel];
+    // 仅撤销被新配置替换的临时选择，保存截图等无关设置不应重置翻译页。
+    if (choice.savedThinking != thinking) choice.thinking = "profile";
+    if (choice.savedEffort != effort) choice.effort = "profile";
+    choice.savedThinking = thinking;
+    choice.savedEffort = effort;
     m_thinking->setEnabled(caps.reasoning != false);
     m_effort->setEnabled(caps.reasoning != false);
     m_thinking->clear();
-    m_thinking->addItem("按模型设置", "profile");
+    m_thinking->addItem(thinking + "（继承）", "profile");
     m_thinking->addItem("自动（不发送）", "auto");
     if (switchKnown && caps.reasoning != false) {
         for (const auto& mode : caps.thinkingModes.value_or(QStringList{"on", "off"}))
             m_thinking->addItem(mode == "on" ? "开启" : "关闭", mode);
     }
-    if (m_thinking->findData(choice.thinking) < 0) {
-        choice.thinking = "profile";
-        m_choices[m_activeModel] = choice;
-    }
+    if (m_thinking->findData(choice.thinking) < 0) choice.thinking = "profile";
     m_thinking->setCurrentIndex(m_thinking->findData(choice.thinking));
     m_effort->clear();
-    m_effort->addItem("按模型设置", "profile");
+    m_effort->addItem(effort + "（继承）", "profile");
     m_effort->addItem("auto");
-    for (const auto& effort : caps.effortChoices())
-        if (m_effort->findText(effort) < 0) m_effort->addItem(effort);
-    m_effort->setCurrentText(choice.effort == "profile" ? QStringLiteral("按模型设置") : choice.effort);
+    for (const auto& level : caps.effortChoices())
+        if (m_effort->findText(level) < 0) m_effort->addItem(level);
+    if (choice.effort != "profile") m_effort->setCurrentText(choice.effort);
     const QString source = caps.effortSource == ModelCapabilities::Source::Upstream ? "接口声明"
         : caps.effortSource == ModelCapabilities::Source::Documentation ? "模型文档候选" : "通用候选，支持情况未知";
     const QString status = caps.reasoning == false ? "模型不支持深度思考"
         : !switchKnown ? "开关格式未知，可选档位或在 AI 设置中指定字段"
         : "思考档位参考" + source;
-    m_hint->setText(QString("%1 · %2 · 仅对当前页面生效").arg(provider.label, status));
-    m_effort->setToolTip(QString("模型配置档位：%1。按模型设置保留高级 JSON；其他选择覆盖其 reasoning_effort。auto 不发送。")
-        .arg(options.reasoningEffort));
-    m_thinking->setToolTip("按模型设置保留思考配置（含高级 JSON）；其他选择覆盖本次请求的思考字段。低档位不等于关闭思考。");
+    m_hint->setText(QString("%1 · %2 · 临时选择仅对本页生效").arg(provider.label, status));
+    m_effort->setToolTip(QString("继承模型档位 %1（含高级 JSON）。临时选择覆盖 reasoning_effort，auto 不发送。")
+        .arg(effort));
+    m_thinking->setToolTip("继承模型的思考配置（含高级 JSON）。临时选择覆盖本次请求的思考字段。低档位不等于关闭思考。");
     m_refreshing = false;
     emit modelChanged(m_activeModel);
 }
 
 QString AiModelSelector::effortSelection() const
 {
-    return m_effort->currentIndex() == 0 && m_effort->currentText() == m_effort->itemText(0)
+    return m_effort->currentText() == m_effort->itemText(0)
         ? QStringLiteral("profile") : m_effort->currentText().trimmed();
 }
 
 void AiModelSelector::rememberChoice()
 {
-    if (!m_refreshing) m_choices[m_activeModel] = {m_thinking->currentData().toString(), effortSelection()};
+    if (m_refreshing) return;
+    auto& choice = m_choices[m_activeModel];
+    choice.thinking = m_thinking->currentData().toString();
+    choice.effort = effortSelection();
 }
 
 AiRequestOptions AiModelSelector::snapshot()

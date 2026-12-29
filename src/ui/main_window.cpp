@@ -137,6 +137,9 @@ void MainWindow::buildUi()
                 m_imageTranslationPage = new ImageTranslationPage(m_settings, m_notifyManager, m_captureOptions, this);
                 connect(m_imageTranslationPage->input(), &ImageInput::captureRequested, this, &MainWindow::imageCaptureRequested);
                 connect(m_imageTranslationPage, &ImageTranslationPage::settingsRequested, this, &MainWindow::showSettings);
+                connect(m_imageTranslationPage, &ImageTranslationPage::configurationReady, this, [this] {
+                    if (m_settingsView->isVisible()) navigation(property("tool.imageTranslate").toString());
+                });
                 connect(this, &MainWindow::settingsSaved, m_imageTranslationPage, &ImageTranslationPage::refreshSettings);
                 return m_imageTranslationPage;
             }},

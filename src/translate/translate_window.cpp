@@ -159,6 +159,7 @@ ImageTranslationPage::ImageTranslationPage(Settings* settings, NotifyManager* no
     m_imageInput = new ImageInput(options, workspace);
     splitter->addWidget(m_imageInput);
     connect(m_imageInput, &ImageInput::imageChanged, this, [this] {
+        m_waitingForAi = false;
         clearResults();
         m_transEdit->setPlaceholderText("核对输入方式和目标语言后点击翻译");
         m_statusLabel->setText("图片已就绪，尚未发送");
@@ -235,6 +236,11 @@ void ImageTranslationPage::refreshSettings()
         m_input->setCurrentIndex(m_preferImage ? 1 : 0);
     }
     m_aiSelector->refresh();
+    if (m_waitingForAi && m_aiSelector->snapshot().isConfigured()) {
+        m_waitingForAi = false;
+        m_statusLabel->setText("AI 服务已配置，请核对模型和输入方式后点击翻译");
+        emit configurationReady();
+    }
 }
 
 void ImageTranslationPage::clearResults()
@@ -296,7 +302,8 @@ void ImageTranslationPage::launchService()
         m_statusLabel->setText("模型或接口已更改，请核对接收方和输入方式后重新点击翻译");
         return;
     }
-    if (!ai.isConfigured()) {
+    m_waitingForAi = !ai.isConfigured();
+    if (m_waitingForAi) {
         m_statusLabel->setText("请配置 AI 接口和模型，保存后回到本页继续翻译");
         emit settingsRequested("ai");
         return;

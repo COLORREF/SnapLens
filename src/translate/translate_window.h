@@ -34,6 +34,7 @@ public:
 
 signals:
     void settingsRequested(const QString& category);
+    void configurationReady();
 
 private slots:
     void onTranslated(const QString& text);
@@ -76,6 +77,7 @@ private:
     QPointer<TranslateService> m_service;
     bool m_translating = false;
     bool m_refreshPending = false;
+    bool m_waitingForAi = false;
     QString m_ocrText;
 };
 
@@ -88,6 +90,7 @@ public:
                              bool autoTranslate = true, NotifyManager* notifyManager = nullptr,
                              QWidget* parent = nullptr);
     bool isBusy() const { return m_page->isBusy(); }
+    void refreshSettings() { m_page->refreshSettings(); }
 
 signals:
     void closed();

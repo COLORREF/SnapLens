@@ -223,6 +223,7 @@ void AppController::openSettings()
 
 void AppController::applySettingsAfterSave()
 {
+    if (m_translateWin) m_translateWin->refreshSettings();
     if (!m_pendingTranslation.isNull()) {
         const QPixmap pending = m_pendingTranslation;
         onTranslate(pending);
