@@ -678,12 +678,16 @@ QWidget* SettingsView::buildTranslateTab()
     langCard->addControl(m_aiTargetLangCombo);
     page->addBlock(langCard);
 
+    page->addBlock(toggleRow("截图翻译优先选择直接发图",
+                             "跳过本地 OCR。每次需在翻译窗口点击发送，完整选区将交给当前模型。",
+                             m_settings->ai_prefer_image, &m_aiPreferImage, page));
+    m_aiPreferImage->setObjectName("aiPreferImage");
     page->addBlock(toggleRow("翻译前先确认目标语言",
                              "开启后截图翻译窗口不会自动开始，需要手动点击「开始翻译」",
                              m_settings->ai_confirm_before_translate,
                              &m_aiConfirmBefore, page));
-    page->addBlock(toggleRow("流式显示 AI 思考过程",
-                             "实时推送模型的思考内容到「AI 思考」页签",
+    page->addBlock(toggleRow("流式显示译文与思考过程",
+                             "生成过程中更新译文，模型返回的推理内容会显示在「AI 思考」页签",
                              m_settings->ai_stream_thinking,
                              &m_aiStreamThinking, page));
     connect(m_aiStreamThinking, &ElaToggleSwitch::toggled, m_aiRequestPreview, &QPlainTextEdit::clear);
@@ -992,6 +996,7 @@ bool SettingsView::saveToSettings()
     m_settings->ai_model_metadata = QString::fromUtf8(QJsonDocument(m_aiMetadata).toJson(QJsonDocument::Compact));
 
     m_settings->ai_target_lang = m_aiTargetLangCombo->currentText();
+    m_settings->ai_prefer_image = m_aiPreferImage->getIsToggled();
     m_settings->ai_confirm_before_translate = m_aiConfirmBefore->getIsToggled();
     m_settings->ai_stream_thinking = m_aiStreamThinking->getIsToggled();
     m_settings->ai_translation_prompt = m_aiPromptEdit->toPlainText().trimmed();
@@ -1139,6 +1144,7 @@ void SettingsView::loadFromSettings()
     const int tli = m_aiTargetLangCombo->findText(s.ai_target_lang);
     if (tli >= 0) m_aiTargetLangCombo->setCurrentIndex(tli);
     else m_aiTargetLangCombo->setCurrentText(s.ai_target_lang);
+    setToggle(m_aiPreferImage, s.ai_prefer_image);
     setToggle(m_aiConfirmBefore, s.ai_confirm_before_translate);
     setToggle(m_aiStreamThinking, s.ai_stream_thinking);
     m_aiPromptEdit->setPlainText(s.ai_translation_prompt);
@@ -1338,6 +1344,7 @@ void SettingsView::buildResetTable() {
             int idx = m_aiTargetLangCombo->findText(d.ai_target_lang);
             if (idx >= 0) m_aiTargetLangCombo->setCurrentIndex(idx);
         }},
+        {"translate", [this](const Settings& d){ setToggle(m_aiPreferImage, d.ai_prefer_image); }},
         {"translate", [this](const Settings& d){ setToggle(m_aiConfirmBefore, d.ai_confirm_before_translate); }},
         {"translate", [this](const Settings& d){ setToggle(m_aiStreamThinking, d.ai_stream_thinking); }},
         {"translate", [this](const Settings& d){ m_aiPromptEdit->setPlainText(d.ai_translation_prompt); }},

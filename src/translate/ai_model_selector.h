@@ -20,6 +20,9 @@ public:
     void refresh();
     AiRequestOptions snapshot();
 
+signals:
+    void modelChanged(const QString& model);
+
 protected:
     void showEvent(QShowEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;

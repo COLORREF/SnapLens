@@ -1,5 +1,9 @@
 #include "translate_window.h"
 #include "translator.h"
+#include "model_capabilities.h"
+#include "ocr/language_packs.h"
+#include <QStandardItemModel>
+#include <QUrl>
 #include "ai_model_selector.h"
 #include "translation_task.h"
 #include "../settings.h"
@@ -48,14 +52,14 @@ TranslateWindow::TranslateWindow(const QPixmap& pixmap, Settings* settings,
 
     buildUi();
 
-    if (m_autoTranslate) {
+    const bool ready = LanguagePacks::ready(LanguagePacks::directory(m_settings->ocr_tessdata_dir),
+                                             m_settings->ai_ocr_langs);
+    if (m_autoTranslate && !m_settings->ai_prefer_image && ready) {
         launchService();
     } else {
-        m_transEdit->setPlaceholderText("请选择目标语言后点击「开始翻译」");
-        m_translateBtn->setText("开始翻译");
-        m_translateBtn->setEnabled(true);
-        m_statusLabel->setText("就绪 · 请选择目标语言后开始");
-        m_progressRing->setVisible(false);
+        setBusy(false);
+        m_transEdit->setPlaceholderText("请选择输入方式和目标语言，再点击翻译");
+        m_statusLabel->setText(ready ? "就绪" : "本地 OCR 未配置，可直接发图或配置语言包");
     }
     polishPopup(this);
 }
@@ -116,14 +120,17 @@ void TranslateWindow::buildUi()
     if (idx >= 0) m_langCombo->setCurrentIndex(idx);
     else m_langCombo->setCurrentText(targetLang);
     m_langCombo->setMinimumWidth(140);
-    m_langCombo->setToolTip("切换语言会立即重新翻译当前截图");
-    // Auto-translate when language changes (matching Python behavior)
-    connect(m_langCombo, &QComboBox::currentTextChanged, this, [this](const QString&) {
-        if (m_autoTranslate && !m_translating) {
-            startTranslation();
-        }
+    connect(m_langCombo, &QComboBox::activated, this, [this] {
+        if (m_autoTranslate && !m_translating && m_input->currentIndex() == 0) startTranslation();
     });
     toolbar->addWidget(m_langCombo);
+    toolbar->addWidget(detailText("输入方式", commandCard));
+    m_input = new ElaComboBox(commandCard);
+    m_input->setObjectName("screenshotInput");
+    m_input->addItems({"本地 OCR 文字", "直接发送截图"});
+    m_input->setMinimumWidth(156);
+    m_input->setCurrentIndex(m_settings->ai_prefer_image ? 1 : 0);
+    toolbar->addWidget(m_input);
     toolbar->addStretch();
 
     m_translateBtn = primaryButton("重新翻译", commandCard);
@@ -131,7 +138,14 @@ void TranslateWindow::buildUi()
     connect(m_translateBtn, &QPushButton::clicked, this, &TranslateWindow::startTranslation);
     toolbar->addWidget(m_translateBtn);
     m_aiSelector = new AiModelSelector(m_settings, commandCard);
+    m_translateBtn->setObjectName("screenshotTranslate");
+    m_inputHint = caption({}, commandCard);
+    m_inputHint->setWordWrap(true);
+    commandRoot->addWidget(m_inputHint);
     commandRoot->addWidget(m_aiSelector);
+    connect(m_aiSelector, &AiModelSelector::modelChanged, this, &TranslateWindow::updateInput);
+    connect(m_input, &QComboBox::currentIndexChanged, m_aiSelector, &AiModelSelector::refresh);
+    updateInput(m_settings->ai_model);
     root->addWidget(commandCard);
 
     // ── 工作区：左图右文 ──
@@ -205,23 +219,74 @@ void TranslateWindow::buildUi()
     setCurrentStackIndex(1);
 }
 
+void TranslateWindow::updateInput(const QString& model)
+{
+    const auto ai = AiRequestOptions::fromSettings(*m_settings, model);
+    const auto caps = ModelCapabilities::suggestions(ai.modelMetadata, ai.apiBase, model);
+    auto* choices = qobject_cast<QStandardItemModel*>(m_input->model());
+    if (choices) choices->item(1)->setEnabled(caps.imageInput != false);
+    if (m_input->currentIndex() == 1 && caps.imageInput == false) m_input->setCurrentIndex(0);
+    const bool image = m_input->currentIndex() == 1;
+    const QString support = caps.imageInput == false ? "模型声明不支持图片"
+        : !caps.imageInput ? "图片能力未知，请确认模型支持视觉输入"
+        : caps.imageSource == ModelCapabilities::Source::Upstream ? "接口声明支持图片" : "模型文档支持图片";
+    m_imageRecipient = ai.apiBase + '\n' + model;
+    const auto destination = QUrl(ai.apiBase).toString(QUrl::RemoveUserInfo | QUrl::RemovePath
+                                                      | QUrl::RemoveQuery | QUrl::RemoveFragment);
+    m_inputHint->setText(image ? QString("将把完整选区发送到 %1，跳过 OCR · %2").arg(destination, support)
+                               : QString("只发送本地识别出的文字 · %1").arg(support));
+    if (!m_translating) m_translateBtn->setText(image ? "发送截图并翻译" : "开始翻译");
+}
+
+void TranslateWindow::setBusy(bool busy)
+{
+    m_translating = busy;
+    m_progressRing->setVisible(busy);
+    m_progressRing->setIsBusying(busy);
+    m_langCombo->setEnabled(!busy);
+    m_input->setEnabled(!busy);
+    m_aiSelector->setEnabled(!busy);
+    m_translateBtn->setEnabled(true);
+    m_translateBtn->setText(busy ? "停止翻译" : m_input->currentIndex() == 1 ? "发送截图并翻译" : "开始翻译");
+}
+
 void TranslateWindow::launchService()
 {
-    QString lang = m_langCombo->currentText().trimmed();
-    if (lang.isEmpty()) lang = "简体中文";
-
-    m_translating = true;
-    m_progressRing->setVisible(true);
-    m_progressRing->setIsBusying(true);
-    m_translateBtn->setText("停止翻译");
-    m_translateBtn->setEnabled(true);
-    m_langCombo->setEnabled(false);
-
-    // Convert QPixmap to QImage on the main thread (QPixmap is NOT thread-safe)
-    QImage image = m_pixmap.toImage().convertToFormat(QImage::Format_RGB888);
-
+    const bool image = m_input->currentIndex() == 1;
+    const auto previousRecipient = m_imageRecipient;
     const auto ai = m_aiSelector->snapshot();
-    m_service = new TranslateService(image, lang, m_settings, nullptr, &ai);
+    if (image && (previousRecipient != m_imageRecipient || m_input->currentIndex() != 1)) {
+        m_statusLabel->setText("模型或接口已更改，请核对接收方和输入方式后重新点击翻译");
+        return;
+    }
+    if (!image && !LanguagePacks::ready(LanguagePacks::directory(m_settings->ocr_tessdata_dir),
+                                        m_settings->ai_ocr_langs)) {
+        m_statusLabel->setText("请在设置中启用 OCR 语言包，保存后可重新翻译");
+        emit ocrSettingsRequested();
+        return;
+    }
+    const auto lang = m_langCombo->currentText().trimmed();
+    if (lang.isEmpty()) {
+        m_statusLabel->setText("请填写目标语言");
+        return;
+    }
+    m_copyTransBtn->setEnabled(false);
+    m_copyOcrBtn->setEnabled(false);
+    m_ocrText.clear();
+    m_transEdit->clear();
+    m_ocrEdit->clear();
+    m_thinkEdit->clear();
+    m_transEdit->setPlaceholderText("正在翻译中，请稍候…");
+    setBusy(true);
+    m_statusLabel->setText(image ? "正在发送截图…" : "正在识别截图…");
+    m_ocrEdit->setPlaceholderText(image ? "本次直接发送截图，未运行 OCR" : "识别到的原文将显示在此处…");
+    m_service = new TranslateService(m_pixmap.toImage(), lang, *m_settings, ai,
+                                    image ? ScreenshotInput::Image : ScreenshotInput::OcrText);
+    connect(m_service, &TranslateService::progress, this, [this](const QString& text) {
+        if (!m_service || sender() != m_service.data()) return;
+        m_transEdit->setPlainText(text);
+        m_statusLabel->setText("正在翻译…");
+    });
     connect(m_service, &TranslateService::translated, this, &TranslateWindow::onTranslated);
     connect(m_service, &TranslateService::ocrText, this, &TranslateWindow::onOcrText);
     connect(m_service, &TranslateService::thinking, this, &TranslateWindow::onThinking);
@@ -234,22 +299,12 @@ void TranslateWindow::startTranslation()
 {
     if (m_translating) {
         releaseTranslationTask(m_service, this);
-        m_translating = false;
-        m_translateBtn->setText("重新翻译");
-        m_translateBtn->setEnabled(true);
-        m_langCombo->setEnabled(true);
-        m_progressRing->setVisible(false);
+        setBusy(false);
+        m_transEdit->setPlaceholderText("已停止翻译");
         m_statusLabel->setText("已停止翻译");
         return;
     }
     releaseTranslationTask(m_service, this);
-
-    m_transEdit->clear();
-    m_ocrEdit->clear();
-    m_thinkEdit->clear();
-    m_transEdit->setPlaceholderText("正在翻译中，请稍候…");
-    m_translateBtn->setEnabled(false);
-    m_statusLabel->setText("正在翻译…");
 
     launchService();
 }
@@ -258,15 +313,11 @@ void TranslateWindow::onTranslated(const QString& text)
 {
     // disconnect 不能撤销已排队的信号，丢弃旧任务的回写。
     if (!m_service || sender() != m_service.data()) return;
-    m_translating = false;
+    setBusy(false);
     m_transEdit->setPlainText(text);
     m_copyTransBtn->setEnabled(!text.isEmpty());
-    m_translateBtn->setEnabled(true);
-    m_translateBtn->setText("重新翻译");
-    m_langCombo->setEnabled(true);
     m_statusLabel->setText(
         QString("翻译完成 · 目标语言：%1").arg(m_langCombo->currentText().trimmed()));
-    m_progressRing->setVisible(false);
     if (m_notifyManager) {
         m_notifyManager->notify("translate_success", "AI 翻译",
             QString("翻译完成（%1）").arg(m_langCombo->currentText().trimmed()));
@@ -294,13 +345,9 @@ void TranslateWindow::onError(const QString& msg)
 {
     // disconnect 不能撤销已排队的信号，丢弃旧任务的回写。
     if (!m_service || sender() != m_service.data()) return;
-    m_translating = false;
+    setBusy(false);
     m_transEdit->setPlainText(QString("[翻译失败]\n%1").arg(msg));
-    m_translateBtn->setEnabled(true);
-    m_translateBtn->setText("重新翻译");
-    m_langCombo->setEnabled(true);
     m_statusLabel->setText("翻译失败");
-    m_progressRing->setVisible(false);
     ElaMessageBar::error(ElaMessageBarType::TopRight,
                          "截图翻译失败", msg, 4200, this);
     if (m_notifyManager) {

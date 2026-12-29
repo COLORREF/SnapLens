@@ -53,6 +53,7 @@ public:
     ~TranslationPage() override;
     bool isBusy() const;
     void prepareForQuit();
+    void refreshSettings();
 signals:
     void settingsRequested(const QString& category);
 private slots:

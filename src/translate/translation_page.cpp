@@ -316,6 +316,12 @@ void TranslationPage::applyOrientation(bool horizontal)
     }
 }
 
+void TranslationPage::refreshSettings()
+{
+    m_aiSelector->refresh();
+    if (!m_promptEdit->document()->isModified()) refreshPromptPreview();
+}
+
 void TranslationPage::refreshPromptPreview()
 {
     if (!m_settings) return;
@@ -346,10 +352,7 @@ void TranslationPage::onTranslate()
         return;
     }
 
-    if (!m_settings || (providerNeedsApiKey(ai.provider)
-                        && ai.apiKey.trimmed().isEmpty())
-                    || ai.apiBase.trimmed().isEmpty()
-                    || ai.model.trimmed().isEmpty()) {
+    if (!ai.isConfigured()) {
         emit settingsRequested("ai");
         m_statusLabel->setText("需要配置 AI 服务");
         // 提示属于整个主窗口，切换到设置页后仍需保持可见。
@@ -379,6 +382,11 @@ void TranslationPage::onTranslate()
         fullPrompt,
         ai);
 
+    connect(m_service, &TextTranslateService::progress, this, [this](const QString& text) {
+        if (!m_service || sender() != m_service.data()) return;
+        m_targetEdit->setPlainText(text);
+        m_statusLabel->setText("正在翻译…");
+    });
     connect(m_service, &TextTranslateService::translated, this, &TranslationPage::onTranslated);
     connect(m_service, &TextTranslateService::thinking, this, &TranslationPage::onThinking);
     connect(m_service, &TextTranslateService::error, this, &TranslationPage::onError);

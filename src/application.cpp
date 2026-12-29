@@ -17,6 +17,7 @@
 #include "translate/translate_window.h"
 #include "ui/main_window.h"
 #include "ocr/language_packs.h"
+#include "translate/ai_request_options.h"
 #include "ocr/ocr_window.h"
 #include "platform/platform_base.h"
 #include "platform/platform_factory.h"
@@ -172,34 +173,23 @@ void AppController::onCopy(const QPixmap& pixmap)
 
 void AppController::onTranslate(const QPixmap& pixmap)
 {
-    if (!ensureOcrReady()) { m_pendingTranslation = pixmap; return; }
-    if (_settings->ai_api_key.trimmed().isEmpty() || _settings->ai_model.trimmed().isEmpty()) {
+    if (!AiRequestOptions::fromSettings(*_settings).isConfigured()) {
         m_pendingTranslation = pixmap;
         showMainWindow();
         m_mainWindow->showSettings("ai");
-        _notifyManager->info("配置 AI 服务", "填写 API Key 与模型并保存后，再使用截图翻译。保存后将继续处理本次截图。", m_mainWindow);
+        _notifyManager->info("配置 AI 服务", "请配置接口地址和模型，预设服务还需要 API Key。保存后将继续处理本次截图。", m_mainWindow);
         return;
     }
     m_pendingTranslation = {};
-    bool autoTranslate = !_settings->ai_confirm_before_translate;
-
-    // 安全替换窗口（防御 close() 同步触发 closed 信号的重入副作用）：
-    // 1. 先取出旧指针并将成员置空 —— close() 会同步 emit closed()，
-    //    其 lambda 会将成员置空；若先 close 后 deleteLater，
-    //    则会对空指针调用 deleteLater()（未定义行为）。
-    // 2. 断开旧窗口到本对象的全部信号连接，关闭期间不再重入本对象。
-    // 3. close() + deleteLater() 均在局部指针上进行，确保非空、可追踪。
-    TranslateWindow* old = m_translateWin;
-    m_translateWin = nullptr;
-    if (old) {
-        disconnect(old, nullptr, this, nullptr);
-        old->close();
-        old->deleteLater();
-    }
-
+    const bool autoTranslate = !_settings->ai_confirm_before_translate;
+    if (m_translateWin) m_translateWin->close();
     m_translateWin = new TranslateWindow(pixmap, _settings, autoTranslate, _notifyManager);
     connect(m_translateWin, &TranslateWindow::closed, this, [this]() {
         m_translateWin = nullptr;
+    });
+    connect(m_translateWin, &TranslateWindow::ocrSettingsRequested, this, [this] {
+        showMainWindow();
+        m_mainWindow->showSettings("ocr");
     });
     m_translateWin->show();
 }

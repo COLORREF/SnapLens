@@ -109,6 +109,7 @@ void AiModelSelector::refreshChoices()
         .arg(options.reasoningEffort));
     m_thinking->setToolTip("按模型设置保留思考配置（含高级 JSON）；其他选择覆盖本次请求的思考字段。低档位不等于关闭思考。");
     m_refreshing = false;
+    emit modelChanged(m_activeModel);
 }
 
 QString AiModelSelector::effortSelection() const

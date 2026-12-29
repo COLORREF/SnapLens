@@ -115,6 +115,7 @@ void MainWindow::buildUi()
             [this] {
                 m_translationPage = new TranslationPage(m_settings, m_notifyManager, this);
                 connect(m_translationPage, &TranslationPage::settingsRequested, this, &MainWindow::showSettings);
+                connect(this, &MainWindow::settingsSaved, m_translationPage, &TranslationPage::refreshSettings);
                 return m_translationPage;
             }},
         {"capture", "截图与识别", "截图、贴图、取色、OCR 与截图翻译",
@@ -254,7 +255,7 @@ QWidget* MainWindow::buildCapturePage()
              "保存  ·  存为 PNG / JPG / BMP，目录与格式可在设置中调整",
              "钉图  ·  生成置顶窗口，可拖动、滚轮缩放、右键另存",
              "OCR  ·  Tesseract 进程内识别，支持多语言语言包",
-             "AI 翻译  ·  识别文字后交给 AI，附带译文与思考过程",
+             "AI 翻译  ·  发送本地 OCR 文字，或确认后将选区直接发送给视觉模型",
              "确认  ·  复制到剪贴板并退出截图",
          }) {
         tipsLayout->addWidget(detailText(line, tips));

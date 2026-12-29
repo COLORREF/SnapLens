@@ -41,6 +41,12 @@ AiRequestOptions AiRequestOptions::fromSettings(const Settings& s, const QString
     return o;
 }
 
+bool AiRequestOptions::isConfigured() const
+{
+    return !model.trimmed().isEmpty() && !providerEndpoint(apiBase, "chat/completions").isEmpty()
+        && (!providerNeedsApiKey(provider) || !apiKey.trimmed().isEmpty());
+}
+
 QStringList AiRequestOptions::parseStop(const QString& raw)
 {
     QStringList result;

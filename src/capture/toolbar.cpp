@@ -48,7 +48,7 @@ SnipToolbar::SnipToolbar(double opacity, QWidget *parent)
                                  QStringLiteral("钉图置顶")));
     layout->addWidget(makeButton(ElaIconType::Language,
                                  QStringLiteral("translate"),
-                                 QStringLiteral("OCR + AI 翻译图片文字")));
+                                 QStringLiteral("截图翻译（OCR 或直接发图）")));
     layout->addWidget(makeButton(ElaIconType::Text,
                                  QStringLiteral("ocr"),
                                  QStringLiteral("OCR 识别文字")));

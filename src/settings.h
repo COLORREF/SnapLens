@@ -191,6 +191,7 @@ inline const QVector<SettingDef> SETTING_DEFS = {
     {"ai_translation_prompt", QString::fromUtf8(DEFAULT_TRANSLATION_PROMPT)},
     {"ai_ocr_langs",        "chi_sim+eng+jpn+kor"},
     {"ai_confirm_before_translate", false},
+    {"ai_prefer_image", false},
     {"ai_stream_thinking",  true},  // 流式推送 AI 思考过程
     // ---- OCR 路径 ----
     // 空字符串 = 自动检测；设置后优先使用自定义路径
@@ -317,6 +318,7 @@ inline const QVector<SettingDef> SETTING_DEFS = {
     X(bool, ai_stream_usage) \
     X(QString, ai_translation_prompt) \
     X(QString, ai_ocr_langs) \
+    X(bool, ai_prefer_image) \
     X(bool, ai_confirm_before_translate) \
     X(bool, ai_stream_thinking) \
     X(QString, ocr_tessdata_dir) \

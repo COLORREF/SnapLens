@@ -35,6 +35,7 @@ struct AiRequestOptions {
     bool    streamThinking = false;  // 流式输出 + 思考过程实时推送
 
     /// 从配置快照提取 AI 请求参数（仅构造线程调用）。
+    bool isConfigured() const;
     static AiRequestOptions fromSettings(const Settings& s, const QString& model = {});
     ApiClient::ChatParams toChatParams(const QJsonArray& messages, std::atomic<int>* cancelFlag = nullptr) const;
     /// 在当前工作线程执行；两种传输模式使用相同的累计内容/final 回调契约。

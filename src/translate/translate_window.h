@@ -36,6 +36,7 @@ public:
 
 signals:
     void closed();
+    void ocrSettingsRequested();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -52,6 +53,8 @@ private slots:
 private:
     void buildUi();
     void launchService();
+    void updateInput(const QString& model);
+    void setBusy(bool busy);
 
     AiModelSelector* m_aiSelector = nullptr;
     QPixmap         m_pixmap;
@@ -59,6 +62,9 @@ private:
     bool            m_autoTranslate;
     NotifyManager*  m_notifyManager;
 
+    QComboBox*      m_input = nullptr;
+    QLabel*         m_inputHint = nullptr;
+    QString         m_imageRecipient;
     QComboBox*      m_langCombo = nullptr;
     QPushButton*    m_translateBtn = nullptr;
     QPushButton*    m_copyTransBtn = nullptr;

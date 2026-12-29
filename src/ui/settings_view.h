@@ -274,6 +274,7 @@ private:
 
     // ---- 翻译页 ----
     QComboBox*         m_aiTargetLangCombo = nullptr;
+    ElaToggleSwitch*   m_aiPreferImage = nullptr;
     ElaToggleSwitch*   m_aiConfirmBefore   = nullptr;
     ElaToggleSwitch*   m_aiStreamThinking  = nullptr;
     QPlainTextEdit*    m_aiPromptEdit      = nullptr;
