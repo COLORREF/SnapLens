@@ -3,6 +3,10 @@
 #include "overlay.h"
 #include <QGuiApplication>
 #include <QClipboard>
+#include <QWidget>
+#include "settings.h"
+#include <windows.h>
+#include <dwmapi.h>
 
 #include "platform/platform_base.h"
 #include "platform/platform_factory.h"
@@ -22,9 +26,20 @@ SnipSession::~SnipSession()
 // start
 // ============================================================================
 
-bool SnipSession::start(bool pickImage)
+bool SnipSession::start(bool pickImage, QWidget* toolbox)
 {
     if (m_closed || m_desktop) return false;
+    if (toolbox && m_settings->hide_main_on_capture && toolbox->isVisible() && !toolbox->isMinimized()) {
+        // 隐藏动画可能跨越多帧。仅本次隐藏禁用过渡，等待合成完成后再读屏。
+        const HWND hwnd = reinterpret_cast<HWND>(toolbox->winId());
+        BOOL disabled = TRUE;
+        DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
+        toolbox->hide();
+        DwmFlush();
+        disabled = FALSE;
+        DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
+        connect(this, &SnipSession::finished, toolbox, &QWidget::show);
+    }
     m_desktop = std::make_unique<CapturedDesktop>();
     if (m_desktop->shots.isEmpty()) {
         close();

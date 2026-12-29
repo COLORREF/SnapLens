@@ -142,6 +142,7 @@ private:
 
     // ---- 截图页 ----
     QKeySequenceEdit*  m_hotkeyEdit        = nullptr;
+    ElaToggleSwitch*   m_hideMainOnCapture = nullptr;
     QSlider*           m_toolbarOpacity    = nullptr;
     ColorPickerButton* m_crosshairColor    = nullptr;
     QSlider*           m_crosshairAlpha    = nullptr;

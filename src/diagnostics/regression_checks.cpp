@@ -144,6 +144,18 @@ int runRegressionChecks(QApplication& app)
     }
 
     QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
+    auto* hideMain = window.settingsView()->findChild<ElaToggleSwitch*>("hideMainOnCapture");
+    check(hideMain && hideMain->getIsToggled(), "capture window visibility preference missing");
+    if (hideMain) {
+        hideMain->setIsToggled(false);
+        QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
+        check(!Settings(settings.toDict()).hide_main_on_capture, "capture visibility not saved");
+        hideMain->setIsToggled(true);
+        QMetaObject::invokeMethod(window.settingsView(), "onRevert", Qt::DirectConnection);
+        check(!hideMain->getIsToggled(), "capture visibility not restored");
+        hideMain->setIsToggled(true);
+        QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
+    }
     check(settings.app_mode == "translate", "saving settings lost startup mode data");
     check(settings.ai_ocr_langs.contains("eng"), "saving unrelated settings lost OCR language selection");
     for (auto* combo : window.settingsView()->findChildren<QComboBox*>()) {
@@ -571,6 +583,47 @@ int runRegressionChecks(QApplication& app)
             check(mode->currentIndex() == 1 && formatEdit->keySequence() == QKeySequence("F2"),
                   "custom color shortcut was not restored");
         }
+    }
+
+    {
+        // 比较实际抓屏像素，半透明的退场动画也会令检查失败。
+        QWidget background(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        QWidget cover(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        const auto center = app.primaryScreen()->availableGeometry().center();
+        background.setGeometry(QRect(center - QPoint(100, 80), QSize(200, 160)));
+        cover.setGeometry(QRect(center - QPoint(65, 45), QSize(130, 90)));
+        background.setStyleSheet("background-color:#1f57dd");
+        cover.setStyleSheet("background-color:#dd571f");
+        background.show();
+        cover.show();
+        cover.raise();
+        settle(300);
+        Settings options(Settings::defaultsDict());
+        for (bool hide : {false, true}) {
+            options.hide_main_on_capture = hide;
+            SnipSession session(&options);
+            check(session.start(false, &cover), "visibility capture failed");
+            check(cover.isVisible() != hide, "capture did not honor window visibility");
+            bool correct = false;
+            for (auto* widget : QApplication::topLevelWidgets()) {
+                auto* overlay = qobject_cast<SnipOverlay*>(widget);
+                if (!overlay || !overlay->isVisible() || overlay->m_shot.screen != app.primaryScreen()) continue;
+                const auto& screenShot = overlay->m_shot;
+                const auto point = screenShot.pixelRect(QRect(center - screenShot.geometry.topLeft(), QSize(1, 1))).center();
+                const auto pixel = screenShot.pixmap.copy(QRect(point, QSize(1, 1))).toImage().pixelColor(0, 0);
+                correct = pixel == QColor(hide ? "#1f57dd" : "#dd571f");
+            }
+            check(correct, hide ? "capture retained window or animation" : "visible window absent from capture");
+            session.close();
+            check(cover.isVisible(), "capture cancel did not restore window");
+            settle(200);
+        }
+        cover.hide();
+        SnipSession session(&options);
+        session.start(false, &cover);
+        session.close();
+        check(!cover.isVisible(), "capture unexpectedly showed hidden window");
+        settle();
     }
 
     for (bool pick : {false, true}) {

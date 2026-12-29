@@ -30,7 +30,6 @@
 #include <QStandardPaths>
 #include <QDateTime>
 #include <QFileInfo>
-#include <QTimer>
 
 // ============================================================================
 // AppController
@@ -63,9 +62,9 @@ void AppController::createMainWindowIfNeeded()
     m_mainWindow = new MainWindow(_settings, _notifyManager, _settings->app_mode);
     connect(m_mainWindow, &MainWindow::settingsSaved,
             this, &AppController::applySettingsAfterSave);
-    connect(m_mainWindow, &MainWindow::snipRequested, this, [this] { startSnip(true); });
+    connect(m_mainWindow, &MainWindow::snipRequested, this, [this] { startSnip(); });
     connect(m_mainWindow, &MainWindow::imageCaptureRequested, this, [this](ImageInput* target) {
-        startSnip(true, target);
+        startSnip(target);
     });
     connect(m_mainWindow, &MainWindow::quitRequested, this, &AppController::shutdown);
     _notifyManager->setDefaultParent(m_mainWindow);
@@ -91,7 +90,7 @@ void AppController::initAfterSettings()
     m_tray->show();
     _notifyManager->setTray(m_tray);
 
-    connect(m_tray, &TrayIcon::snipRequested, this, [this] { startSnip(false); });
+    connect(m_tray, &TrayIcon::snipRequested, this, [this] { startSnip(); });
     connect(m_tray, &TrayIcon::settingsRequested, this, &AppController::openSettings);
     connect(m_tray, &TrayIcon::quitRequested, this, &AppController::quitApp);
     connect(m_tray, &TrayIcon::modeSwitchRequested, this, &AppController::switchMode);
@@ -102,7 +101,7 @@ void AppController::initAfterSettings()
 
     // Register hotkey
     m_hotkey = createHotkeyProvider(this);
-    connect(m_hotkey, &IHotkeyProvider::triggered, this, [this] { startSnip(false); }, Qt::QueuedConnection);
+    connect(m_hotkey, &IHotkeyProvider::triggered, this, [this] { startSnip(); }, Qt::QueuedConnection);
     applySettingsAfterSave();
 
     // A missing tray must never leave a running app without an entry point.
@@ -111,7 +110,7 @@ void AppController::initAfterSettings()
     }
 }
 
-void AppController::startSnip(bool hideToolbox, ImageInput* target)
+void AppController::startSnip(ImageInput* target)
 {
     if (_session || m_shuttingDown) {
         SNAP_LOG_DEBUG("startSnip: session already active, ignoring");
@@ -128,22 +127,12 @@ void AppController::startSnip(bool hideToolbox, ImageInput* target)
     connect(session, &SnipSession::copyRequested, this, &AppController::onCopy);
     connect(session, &SnipSession::translateRequested, this, &AppController::onTranslate);
     connect(session, &SnipSession::ocrRequested, this, &AppController::onOcr);
-    connect(session, &SnipSession::finished, this, [this, session, hideToolbox] {
+    connect(session, &SnipSession::finished, this, [this, session] {
         _session = nullptr;
         session->deleteLater();
-        if (hideToolbox && !m_shuttingDown) m_mainWindow->show();
     });
-    auto capture = [this, session, pickImage = target != nullptr] {
-        if (!session->start(pickImage))
-            _notifyManager->notify("capture_fail", "SnapLens", "屏幕抓取失败，请重试。");
-    };
-    if (hideToolbox) {
-        m_mainWindow->hide();
-        // 留出一帧让桌面合成器刷新，热键和托盘截图不改变窗口状态。
-        QTimer::singleShot(80, session, capture);
-    } else {
-        capture();
-    }
+    if (!session->start(target != nullptr, m_mainWindow))
+        _notifyManager->notify("capture_fail", "SnapLens", "屏幕抓取失败，请重试。");
 }
 
 void AppController::onSave(const QPixmap& pixmap)

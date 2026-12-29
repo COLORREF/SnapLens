@@ -87,6 +87,7 @@ inline const int SETTINGS_VERSION = 2;
 inline const QVector<SettingDef> SETTING_DEFS = {
     // ---- 截图 ----
     {"hotkey",             "Ctrl+Shift+Z"},
+    {"hide_main_on_capture", true},
     {"toolbar_opacity",    100,       validators::clampInt(1, 100)},
     {"crosshair_color",    "#FFFFFF"},
     {"crosshair_alpha",    47,        validators::clampInt(10, 100)},
@@ -230,6 +231,7 @@ inline const QVector<SettingDef> SETTING_DEFS = {
 
 #define SETTING_LIST(X) \
     X(QString, hotkey) \
+    X(bool, hide_main_on_capture) \
     X(int, toolbar_opacity) \
     X(QString, crosshair_color) \
     X(int, crosshair_alpha) \

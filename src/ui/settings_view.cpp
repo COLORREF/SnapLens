@@ -311,6 +311,10 @@ QWidget* SettingsView::buildScreenshotTab()
     m_hotkeyEdit = nullptr;
     page->addBlock(row("截图快捷键", "任意程序前台时均可触发",
                        makeHotkeyField(m_settings->hotkey, &m_hotkeyEdit, page), page));
+    page->addBlock(toggleRow("截图时隐藏主窗口",
+                             "对页面、快捷键和托盘截图生效。关闭后可截取 SnapLens 主窗口。",
+                             m_settings->hide_main_on_capture, &m_hideMainOnCapture, page));
+    m_hideMainOnCapture->setObjectName("hideMainOnCapture");
     page->addBlock(sliderRow("工具条不透明度", "浮动工具条的不透明度",
                              m_settings->toolbar_opacity, 1, 100, "%",
                              &m_toolbarOpacity, page));
@@ -928,6 +932,7 @@ bool SettingsView::saveToSettings()
     }
 
     m_settings->hotkey = m_hotkeyEdit->keySequence().toString(QKeySequence::PortableText);
+    m_settings->hide_main_on_capture = m_hideMainOnCapture->getIsToggled();
     m_settings->toolbar_opacity = m_toolbarOpacity->value();
     m_settings->crosshair_color = m_crosshairColor->color();
     m_settings->crosshair_alpha = m_crosshairAlpha->value();
@@ -1037,6 +1042,7 @@ void SettingsView::loadFromSettings()
 
     // 截图
     m_hotkeyEdit->setKeySequence(QKeySequence(s.hotkey));
+    setToggle(m_hideMainOnCapture, s.hide_main_on_capture);
     m_toolbarOpacity->setValue(s.toolbar_opacity);
     m_crosshairColor->setColor(s.crosshair_color);
     m_crosshairAlpha->setValue(s.crosshair_alpha);
@@ -1237,6 +1243,7 @@ void SettingsView::buildResetTable() {
     m_resetItems = {
         // ---- 截图 ----
         {"screenshot", [this](const Settings& d){ m_hotkeyEdit->setKeySequence(QKeySequence(d.hotkey)); }},
+        {"screenshot", [this](const Settings& d){ setToggle(m_hideMainOnCapture, d.hide_main_on_capture); }},
         {"screenshot", [this](const Settings& d){ m_toolbarOpacity->setValue(d.toolbar_opacity); }},
         {"screenshot", [this](const Settings& d){ m_crosshairColor->setColor(d.crosshair_color); }},
         {"screenshot", [this](const Settings& d){ m_crosshairAlpha->setValue(d.crosshair_alpha); }},
