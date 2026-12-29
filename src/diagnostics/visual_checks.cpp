@@ -7,8 +7,9 @@
 #include "ui/setup_wizard.h"
 #include "ui/snapkit.h"
 #include "capture/toolbar.h"
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 
+#include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QElapsedTimer>
@@ -63,7 +64,7 @@ std::optional<int> runUiChecks(QApplication& app)
             if (panel) {
                 const bool wasMerged = panel->isMerged();
                 auto* tabs = panel->findChild<ElaTabWidget*>();
-                if (tabs) QMetaObject::invokeMethod(tabs, "tabBarDoubleClicked",
+                if (tabs) QMetaObject::invokeMethod(tabs->getTabBar(), "tabBarDoubleClicked",
                                                     Q_ARG(int, 0));
                 if (panel->isMerged() == wasMerged) {
                     ok = false; failures << "页签双击未切换合并状态";
@@ -196,7 +197,8 @@ std::optional<int> runUiChecks(QApplication& app)
             previewWindow->grab().save(QDir(outputDir).filePath("settings-0-light.png"));
 
             SnapUi::applyThemeMode(SnapUi::ThemeMode::System);
-            QApplication::quit();
+            previewWindow->hide();
+            QCoreApplication::exit(0);
         });
         return app.exec();
     }

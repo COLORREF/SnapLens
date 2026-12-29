@@ -1,6 +1,6 @@
 #include "color_picker.h"
 
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 
 #include <QColor>
 

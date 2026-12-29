@@ -1,5 +1,5 @@
 #pragma once
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 #include <QPointer>
 class Settings;
 class AiModelSelector;

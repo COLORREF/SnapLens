@@ -25,6 +25,9 @@ function(snaplens_configure_deploy target)
                 "${_tessdata}" "${SNAPLENS_DIST_DIR}/sdk/tesseract/tessdata")
     endif()
 
+    qt_add_resources(${target} "ela_license" PREFIX "/licenses/ElaWidgetTools"
+        BASE "${ELA_WIDGETTOOLS_DIR}/.." FILES "${ELA_WIDGETTOOLS_DIR}/../LICENSE")
+
     if(SNAPLENS_QT_LINKAGE STREQUAL "SHARED")
         get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)
         get_filename_component(_qt_bin "${_qmake}" DIRECTORY)

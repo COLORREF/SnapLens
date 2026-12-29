@@ -265,7 +265,14 @@ int runRegressionChecks(QApplication& app)
     cancelTimer.start(30);
     auto* bar = window.findChild<ElaAppBar*>(QString(), Qt::FindDirectChildrenOnly);
     check(bar != nullptr, "main app bar missing");
-    if (bar) QMetaObject::invokeMethod(bar, "onCloseButtonClicked", Qt::DirectConnection);
+    if (bar) {
+        for (auto* button : bar->findChildren<ElaIconButton*>()) {
+            if (button->getAwesome() == ElaIconType::Xmark) {
+                button->click();
+                break;
+            }
+        }
+    }
     settle(500);
     check(dialogs == 1, "titlebar cancel must show exactly one dialog");
     check(window.isVisible(), "cancel hid the main window");

@@ -15,6 +15,7 @@ include(cmake/SnapLensOptions.cmake)
 include(cmake/SnapLensQt.cmake)
 snaplens_find_qt()
 include(cmake/SnapLensLogging.cmake)
+include(cmake/SnapLensEla.cmake)
 
 # 新增 src 下的 .cpp/.h 时，CONFIGURE_DEPENDS 自动更新目标源文件。
 file(GLOB_RECURSE SNAPLENS_SOURCES CONFIGURE_DEPENDS
@@ -22,12 +23,10 @@ file(GLOB_RECURSE SNAPLENS_SOURCES CONFIGURE_DEPENDS
 list(FILTER SNAPLENS_SOURCES EXCLUDE REGEX "/src/log/.*")
 list(FILTER SNAPLENS_SOURCES EXCLUDE REGEX "/src/translate/(ai_client|model_capabilities|reply_waiter)\\.(cpp|h)$")
 add_subdirectory(src/translate)
-qt_add_executable(SnapLens
+qt_add_executable(SnapLens WIN32
     ${SNAPLENS_SOURCES}
     "${PROJECT_SOURCE_DIR}/resources/resources.qrc"
-    "${ELA_WIDGETTOOLS_DIR}/ElaWidgetTools.hpp"
-    "${ELA_WIDGETTOOLS_DIR}/ElaWidgetTools.cpp"
-    "${ELA_WIDGETTOOLS_DIR}/ElaWidgetTools.qrc")
+)
 
 include(cmake/SnapLensTarget.cmake)
 include(cmake/SnapLensOcr.cmake)

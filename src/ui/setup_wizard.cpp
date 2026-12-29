@@ -3,6 +3,7 @@
 #include "../settings.h"
 #include "../notify/notify_manager.h"
 #include "../ocr/ocr_engine.h"
+#include <QPainter>
 #include "../translate/providers.h"
 #include "../translate/ai_client.h"
 #include "../log/log_manager.h"

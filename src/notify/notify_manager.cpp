@@ -7,7 +7,7 @@
 #include <QApplication>
 #include <QVBoxLayout>
 
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 #include <QDialog>
 #include <QWidget>
 #include <QScrollArea>

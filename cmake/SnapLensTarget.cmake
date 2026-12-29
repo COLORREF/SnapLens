@@ -1,8 +1,7 @@
 # 应用目标的共通编译设置。此模块不选择静态/动态库。
 function(snaplens_configure_target target)
     target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src")
-    # 消费方不重复显示单文件 Ela 头的第三方警告；ElaWidgetTools.cpp 仍正常编译。
-    target_include_directories(${target} SYSTEM PRIVATE "${ELA_WIDGETTOOLS_DIR}")
+    target_link_libraries(${target} PRIVATE Ela::WidgetTools)
 
     if(WIN32)
         target_link_libraries(${target} PRIVATE

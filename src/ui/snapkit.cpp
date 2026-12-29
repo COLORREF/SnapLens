@@ -36,7 +36,7 @@ static ElaThemeType::ThemeMode mode()
 QColor colorPrimary()      { return ElaThemeColor(mode(), PrimaryNormal); }
 QColor colorPrimaryHover() { return ElaThemeColor(mode(), PrimaryHover); }
 QColor colorText()         { return ElaThemeColor(mode(), BasicText); }
-QColor colorTextSecondary(){ return ElaThemeColor(mode(), BasicDetailsText); }
+QColor colorTextSecondary(){ return ElaThemeColor(mode(), BasicTextNoFocus); }
 QColor colorTextTertiary() { return ElaThemeColor(mode(), BasicTextNoFocus); }
 QColor colorBorder()       { return ElaThemeColor(mode(), BasicBorder); }
 QColor colorSurface()      { return ElaThemeColor(mode(), BasicBase); }

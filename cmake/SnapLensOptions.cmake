@@ -5,12 +5,16 @@ set_property(CACHE SNAPLENS_QT_LINKAGE PROPERTY STRINGS STATIC SHARED)
 set(SNAPLENS_OCR_LINKAGE "STATIC" CACHE STRING "Tesseract/Leptonica 链接方式：STATIC 或 SHARED")
 set_property(CACHE SNAPLENS_OCR_LINKAGE PROPERTY STRINGS STATIC SHARED)
 
-set(QT_ROOT "${PROJECT_SOURCE_DIR}/sdk/qt-6.11.2-static"
+set(_qt_default "$ENV{QT_ROOT}")
+if(NOT _qt_default)
+    set(_qt_default "${PROJECT_SOURCE_DIR}/sdk/qt-6.11.2-static")
+endif()
+set(QT_ROOT "${_qt_default}"
     CACHE PATH "Qt 安装根目录（包含 lib/cmake/Qt6）")
 set(TESSERACT_SDK_DIR "${PROJECT_SOURCE_DIR}/sdk/tesseract"
     CACHE PATH "OCR SDK 根目录（包含 include 和 lib）")
-set(ELA_WIDGETTOOLS_DIR "${PROJECT_SOURCE_DIR}/sdk/ElaWidgetTools"
-    CACHE PATH "ElaWidgetTools 单文件源码目录")
+set(ELA_WIDGETTOOLS_DIR "${PROJECT_SOURCE_DIR}/sdk/ElaWidgetTools-upstream/ElaWidgetTools"
+    CACHE PATH "ElaWidgetTools 上游源码目录（含 ElaWindow.cpp）")
 if(SNAPLENS_QT_LINKAGE STREQUAL "STATIC" AND SNAPLENS_OCR_LINKAGE STREQUAL "STATIC")
     set(_default_dist "${PROJECT_SOURCE_DIR}/dist-static")
 else()
@@ -36,8 +40,8 @@ endforeach()
 if(NOT EXISTS "${QT_ROOT}/lib/cmake/Qt6/Qt6Config.cmake")
     message(FATAL_ERROR "找不到 Qt 配置：${QT_ROOT}/lib/cmake/Qt6/Qt6Config.cmake；请设置 QT_ROOT。")
 endif()
-if(NOT EXISTS "${ELA_WIDGETTOOLS_DIR}/ElaWidgetTools.hpp"
-   OR NOT EXISTS "${ELA_WIDGETTOOLS_DIR}/ElaWidgetTools.cpp"
+if(NOT EXISTS "${ELA_WIDGETTOOLS_DIR}/ElaWidgetToolsExport.h"
+   OR NOT EXISTS "${ELA_WIDGETTOOLS_DIR}/ElaWindow.cpp"
    OR NOT EXISTS "${ELA_WIDGETTOOLS_DIR}/ElaWidgetTools.qrc")
     message(FATAL_ERROR "ElaWidgetTools 源码不完整：${ELA_WIDGETTOOLS_DIR}；请设置 ELA_WIDGETTOOLS_DIR。")
 endif()

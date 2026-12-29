@@ -1,7 +1,7 @@
 #ifndef SNAPLENS_OCR_OCR_WINDOW_H
 #define SNAPLENS_OCR_OCR_WINDOW_H
 
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 
 #include <QImage>
 #include <QPixmap>

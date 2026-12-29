@@ -2,7 +2,7 @@
 #define SNAPLENS_CAPTURE_TOOLBAR_H
 
 #include <QWidget>
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 
 class QPaintEvent;
 

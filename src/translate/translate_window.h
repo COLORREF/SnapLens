@@ -1,7 +1,7 @@
 #ifndef SNAPLENS_TRANSLATE_TRANSLATE_WINDOW_H
 #define SNAPLENS_TRANSLATE_TRANSLATE_WINDOW_H
 
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 
 #include <QPixmap>
 #include <QString>

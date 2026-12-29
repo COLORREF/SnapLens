@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 #include <QString>
 #include <functional>
 

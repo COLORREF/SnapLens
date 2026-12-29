@@ -3,7 +3,7 @@
 #include "diagnostics/visual_checks.h"
 #include "log/log_manager.h"
 #include "ui/snapkit.h"
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 #include <QDir>
 #include <QScreen>
 

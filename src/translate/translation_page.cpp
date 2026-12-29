@@ -1,4 +1,5 @@
 #include "translation_page.h"
+#include <QClipboard>
 #include "translator.h"
 #include "ai_model_selector.h"
 #include "translation_task.h"
@@ -72,7 +73,8 @@ PivotPanel::PivotPanel(const QString& title1, const QString& title2,
         tabs->setIsTabTransparent(true);
         tabs->setTabsClosable(false);
         layout->addWidget(tabs, 1);
-        connect(tabs, &QTabWidget::tabBarDoubleClicked, this, [this](int index) {
+        tabs->setIsTabDragEnabled(false);
+        connect(tabs->getTabBar(), &QTabBar::tabBarDoubleClicked, this, [this](int index) {
             if (index < 0) return;
             rebuild(!m_merged);
             emit stateChanged();

@@ -21,7 +21,7 @@
 #include <QTimer>
 #include <QCursor>
 #include <QEnterEvent>
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 
 PinWindow::PinWindow(const QPixmap& pixmap, const QString& saveDir, QWidget* parent)
     : QWidget(parent, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Window)

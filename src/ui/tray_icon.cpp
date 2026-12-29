@@ -5,7 +5,7 @@
 #include <QPixmap>
 #include <QApplication>
 #include <QStyle>
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 #include "snapkit.h"
 
 static QIcon createTrayIcon()

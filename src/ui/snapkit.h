@@ -15,7 +15,7 @@
 // 避免各窗口散落 #RRGGBB 硬编码。
 // ============================================================================
 
-#include "ElaWidgetTools.hpp"
+#include "ui/ela_widgets.h"
 
 #include <QFrame>
 #include <QPixmap>
@@ -26,6 +26,7 @@ class QHBoxLayout;
 class QEvent;
 class QVBoxLayout;
 class QLayout;
+class QSpacerItem;
 class QPaintEvent;
 class QSlider;
 class QSpinBox;
