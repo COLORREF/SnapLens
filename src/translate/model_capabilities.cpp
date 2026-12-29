@@ -43,6 +43,21 @@ std::optional<QStringList> firstList(std::initializer_list<QJsonValue> values,
 ModelCapabilities ModelCapabilities::fromMetadata(const QJsonObject& model)
 {
     ModelCapabilities result;
+    const auto inputs = firstList({model.value("input_modalities"),
+        model.value("architecture").toObject().value("input_modalities"),
+        model.value("modalities").toObject().value("input"),
+        model.value("supported_input_modalities")});
+    if (inputs && !inputs->isEmpty()) {
+        result.imageInput = inputs->contains("image", Qt::CaseInsensitive);
+    } else {
+        for (const auto& key : {"supports_vision", "supportsVision", "supports_image_input", "vision"}) {
+            if (model.value(key).isBool()) {
+                result.imageInput = model.value(key).toBool();
+                break;
+            }
+        }
+    }
+    if (result.imageInput) result.imageSource = Source::Upstream;
     const auto limit = model.value("limit").toObject();
     const auto top = model.value("top_provider").toObject();
     const auto reasoning = model.value("reasoning").toObject();
@@ -176,6 +191,29 @@ ModelCapabilities ModelCapabilities::suggestions(const QJsonObject& metadata, co
                                                 const QString& model)
 {
     auto result = fromMetadata(metadata);
+    // 仅精确匹配官方端点及文档中的模型。代理的同名模型需单独声明。
+    if (!result.imageInput) {
+        static const QMap<QString, QStringList> visionModels{
+            {"deepseek", {"deepseek-flash", "deepseek-v4-flash-vision-exp"}},
+            {"openai", {"gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
+                        "gpt-5", "gpt-5-mini", "gpt-5-nano"}},
+            {"qwen", {"qwen-vl-plus", "qwen-vl-max", "qwen3-vl-plus", "qwen3-vl-flash"}},
+            {"kimi", {"kimi-k2.6", "kimi-k3", "kimi-k3.2-flash"}},
+            {"glm", {"glm-4.6v", "glm-4.6v-flash", "glm-5.3-flash", "glm-5.3-flashx"}},
+            {"hunyuan", {"hunyuan-vision", "hunyuan-vision-1.5-instruct"}},
+            {"doubao", {"doubao-seed-2-0-lite-260428", "doubao-seed-2-2-turbo-261215"}},
+            {"qianfan", {"ernie-4.5-turbo-vl-32k", "ernie-4.5-turbo-vl-128k", "ernie-4.5-vl-28b-a3b"}}
+        };
+        const auto endpoint = providerEndpoint(apiBase, "models");
+        for (auto it = visionModels.cbegin(); it != visionModels.cend(); ++it) {
+            if (endpoint == providerEndpoint(getProviderConfig(it.key()).apiBase, "models")
+                && it.value().contains(model.trimmed())) {
+                result.imageInput = true;
+                result.imageSource = Source::Documentation;
+                break;
+            }
+        }
+    }
     if (result.reasoning && !*result.reasoning) return result;
     if (const auto documented = documentedFallback(apiBase, model)) {
         if (!result.efforts && documented->efforts) {

@@ -12,6 +12,8 @@ struct ModelCapabilities {
     Source effortSource = Source::Unknown;
     Source thinkingSource = Source::Unknown;
     std::optional<bool> reasoning;
+    std::optional<bool> imageInput;
+    Source imageSource = Source::Unknown;
     std::optional<QStringList> efforts;
     std::optional<QStringList> thinkingModes;
     std::optional<QStringList> parameters;
