@@ -2,17 +2,17 @@
 
 ## 依赖与边界
 
-`src/translate/CMakeLists.txt` 提供静态库 `SnapLens::Ai`，要求 C++17 和 Qt 6.3+ 的 Core、Network 模块。网络层不依赖 Widgets、OCR、应用设置或 SnapLens 日志库，日志使用 Qt 的 `ai.client` category。
+`src/translate/CMakeLists.txt` 提供静态库 `SnapLens::Ai`，要求 C++17 和 Qt 6.3+ 的 Core、Network 模块。网络层不依赖 Widgets、OCR、应用设置或 SnapLens 日志库。
 
 | 模块 | 职责 |
 | --- | --- |
-| ai_client | Chat Completions 请求构建、JSON/SSE 响应、模型列表；显式参数优先，不重试改写参数 |
+| ai_client | 构建 Chat Completions 文本和多模态消息请求，解析 JSON、SSE 和模型列表 |
 | reply_waiter | 连接/发送、响应空闲、总时限与跨线程原子取消；不读取或拥有响应 |
 | model_capabilities | 从原始模型条目提取明确能力；带来源的展示候选与请求参数分开 |
 | providers | 接口地址、字段形式预设及端点/模型身份；不代表整家服务的模型能力 |
 | ai_request_options | **应用桥接层**：读取 Settings，复制模型配置，并将两种翻译任务转换成同一种客户端调用 |
 | ai_model_selector | **应用 UI 层**：文本/截图翻译共用的快捷选择；只生成请求快照，不持久化设置 |
-| translator | **应用任务层**：OCR、提示词与 QThread 信号；网络请求委托给快照的统一执行入口 |
+| translator | **应用任务层** 选择 OCR 或内存 PNG，生成提示词，统一管理 QThread、取消与进度信号 |
 
 前三个模块和 providers.h 可以随目标单独引入其他 Qt 项目。其余模块可根据目标项目的设置结构、UI 库、任务调度方式替换。
 

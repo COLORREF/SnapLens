@@ -2,6 +2,33 @@
 
 SnapLens 当前使用 **OpenAI Chat Completions 兼容格式**，请求端点为 `/chat/completions`。填写其他地址并不会将协议自动变成 Responses、Anthropic Messages 或 Gemini 原生接口；这些接口需要对应的兼容网关。服务商预设只提供地址、默认模型和字段形式建议，不再给整个服务商声明一套模型能力。
 
+## 截图翻译的图片输入
+
+默认选择「本地 OCR 文字」。此时在本地识别选区，请求只含提示词和识别出的文字。选择「直接发送截图」时，窗口显示接收地址和图片能力来源。核对选区后点击「发送截图并翻译」，程序跳过本地识别，发送所选区域的完整像素。即使在设置中启用了「截图翻译优先选择直接发图」，打开窗口或切换语言也不会自动发送图片。
+
+传图使用 Chat Completions 的 `user.content` 数组。第一项是 `image_url`，其 `image_url.url` 为 `data:image/png;base64,...`，第二项为目标语言和翻译提示词。图片在内存中编码，程序不会创建公开图片链接。使用默认模板时会改用读图翻译提示词，自定义模板继续替换 `{target_lang}`。如模板专门针对 OCR 原文，请相应修改。传图失败后可手动选择 OCR 重试，程序不会自动重发。
+
+### 能力判定
+
+1. 优先读取模型清单的输入模态。若明确只接受文本，界面禁用发图，发送端也会拒绝图片内容。
+2. 没有声明时，只对预设官方地址和已知模型 ID 的确切组合提供文档提示。同名代理模型不继承官方结论。
+3. 其余情况显示能力未知。自定义网关或私有部署可在确认支持该格式后手动发图。文件大小、可用地区、账户权限及模型版本以实际接口为准。
+
+### 预设服务的参考文档
+
+下表给出各预设的模型示例，完整映射见 [model_capabilities.cpp](../src/translate/model_capabilities.cpp)。这些示例用于提示，未逐一接入付费账户实测。
+
+| 服务 | 图片输入模型示例 | 上游依据 |
+| --- | --- | --- |
+| DeepSeek | `deepseek-flash` | [视觉理解](https://api-docs.deepseek.com/zh-cn/guides/vision/) |
+| OpenAI | `gpt-4o-mini` | [图片与视觉](https://developers.openai.com/api/docs/guides/images-vision?api-mode=chat) · [模型说明](https://developers.openai.com/api/docs/models/gpt-4o-mini) |
+| 通义千问 | `qwen-vl-max` | [OpenAI 兼容对话接口](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions/) |
+| Kimi | `kimi-k3` | [K3 快速开始](https://platform.kimi.com/docs/guide/kimi-k3-quickstart) · [对话接口](https://platform.kimi.com/docs/api/chat) |
+| 智谱 | `glm-5.3-flash` | [GLM 视觉模型](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash) |
+| 腾讯混元 | `hunyuan-vision` | [兼容接口](https://cloud.tencent.com/document/product/1729/111007) |
+| 豆包 | `doubao-seed-2-0-lite-260428` | [图片理解](https://docs.volcengine.com/docs/ark/image-understanding?lang=zh) |
+| 百度千帆 | `ernie-4.5-turbo-vl-32k` | [多模态对话](https://cloud.baidu.com/doc/qianfan-api/s/ymwbl48ky) · [图片输入](https://cloud.baidu.com/doc/qianfan-api/s/Dmxyjde29) |
+
 ## 自动与自定义
 
 温度、Top P、频率惩罚、存在惩罚、随机种子和最大输出 Token 默认不发送。勾选对应的“自定义（发送）”才写入请求。数字 0 是合法的显式值，不再充当“不指定”的标记。
@@ -87,6 +114,7 @@ JSON 必须是对象。它在普通控件生成请求后应用：
 
 | 信息 | 兼容字段 |
 | --- | --- |
+| 视觉输入 | input_modalities、architecture.input_modalities、modalities.input、supported_input_modalities，或布尔字段 supports_vision、supportsVision、supports_image_input、vision |
 | 总上下文窗口 | context_length、context_window、contextWindow、limit.context |
 | 最大输入 | max_input_tokens、maxInputTokens、limit.input |
 | 最大输出 | top_provider.max_completion_tokens、max_output_tokens、maxOutputTokens、maxTokens、limit.output |
@@ -119,6 +147,8 @@ JSON 必须是对象。它在普通控件生成请求后应用：
 ## 回归验证
 
 运行 SnapLens.exe --regression-checks。测试使用本机 HTTP fixture，不需要真实 API Key，不消耗供应商额度。覆盖默认字段省略、显式零值、自定义推理档位、JSON 覆盖/删除与保护字段、输出字段冲突、错误发送前拦截、元数据保留，以及模型参数隔离和保存恢复。
+
+图片回归用本地接口检查八家预设的模型 ID 与消息内容，逐像素核对直传 PNG，并确认 OCR 路径不发送图像。另有测试覆盖接收方变化时要求再次确认、文本模型拒绝图片以及 SSE 结束标记之后到达的多余数据。
 
 长推理回归使用本地延迟响应、分段思考与心跳，验证超过连接超时仍成功、可选空闲超时、无限等待可取消、模型列表超时，以及快捷控件与高级 JSON 的覆盖和模型隔离。
 
