@@ -113,8 +113,40 @@ void checkDrag(const ScreenShot& shot, Settings& settings, QStringList& failures
                      [&](SnipOverlay*, QRect rect) { selected = rect; });
     mouse(overlay, QEvent::MouseButtonRelease, {40, 50});
     const QRect expected(40, 50, 121, 91);
-    if (selected != expected || CapturedDesktop::crop(shot, selected).size() != shot.pixelRect(expected).size())
+    const QRect pixels = shot.pixelRect(expected);
+    if (selected != expected || CapturedDesktop::crop(shot, selected).size() != pixels.size())
         failures << "drag preview changed the released crop";
+    if (render(overlay).pixel(pixels.topLeft()) != SnapUi::OverlayColor::selection.rgb())
+        failures << "released selection did not restore its real corner";
+}
+
+void checkGuideModes(const ScreenShot& shot, QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.magnifier_enabled = settings.coord_label_enabled = settings.color_label_enabled = false;
+    settings.crosshair_enabled = false;
+    const QRect region(48, 64, 129, 97);
+    SnipOverlay overlay(shot, {}, nullptr, &settings);
+    mouse(overlay, QEvent::MouseButtonPress, region.topLeft());
+    mouse(overlay, QEvent::MouseMove, region.bottomRight());
+    const auto frame = render(overlay);
+    const auto corner = shot.pixelRect(region).bottomRight();
+    const auto cursor = region.bottomRight() * shot.dpr();
+    if (frame.pixel(corner) != SnapUi::OverlayColor::selection.rgb()
+        || frame.pixel(cursor.x(), 8) != frame.pixel(8, 8))
+        failures << "disabled crosshair changed the preview or remained visible";
+
+    QImage lens(100, 100, QImage::Format_RGB32);
+    lens.setDevicePixelRatio(shot.dpr());
+    lens.fill(background);
+    QPainter p(&lens);
+    Capture::drawMagnifierGuides(p, shot.dpr(), lens.rect(), QPoint(50, 50), {Qt::white, true, 2});
+    p.end();
+    const auto inverted = background.rgb() ^ 0x00ffffffu;
+    if (lens.pixel(50, 50) != inverted || lens.pixel(49, 49) != inverted
+        || lens.pixel(49, 10) != inverted || lens.pixel(10, 50) != inverted
+        || lens.pixel(51, 51) != background.rgb())
+        failures << "magnifier crosshair inverted a pixel twice or changed width";
 }
 
 } // namespace
@@ -139,6 +171,7 @@ void checkSelectionRendering(QStringList& failures)
         settings.crosshair_color = "#ff8811";
         settings.crosshair_alpha = 50;
         checkDrag(shot, settings, failures);
+        checkGuideModes(shot, failures);
     }
 
     const QRect tiny(30, 30, 2, 2);
