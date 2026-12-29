@@ -17,6 +17,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSystemTrayIcon>
 #include <QThread>
 #include <QTimer>
 
@@ -70,23 +71,34 @@ std::optional<int> runUiChecks(QApplication& app)
                     ok = false; failures << "页签双击未切换合并状态";
                 }
             }
-            auto clickModal = [&app, &ok, &failures](const QString& choice) {
-                QTimer::singleShot(90, &app, [choice, &ok, &failures] {
+            QDir().mkpath("regression");
+            auto clickModal = [&app, &ok, &failures](const QString& choice, bool remember = false) {
+                QTimer::singleShot(90, &app, [choice, remember, &ok, &failures] {
                     auto* modal = QApplication::activeModalWidget();
                     if (!modal) { ok = false; failures << "没有活动确认弹窗"; return; }
-                    if (!qobject_cast<ElaContentDialog*>(modal)) {
+                    if (auto* close = qobject_cast<CloseDialog*>(modal)) {
+                        close->grab().save("regression/close-choice.png");
+                        if (auto* box = close->findChild<ElaCheckBox*>(); remember && box) box->click();
+                    } else if (!qobject_cast<ElaContentDialog*>(modal)) {
                         ok = false; failures << "确认弹窗未使用 ElaContentDialog";
-                    }
-                    if (modal->windowTitle() == QStringLiteral("确认下载")) {
+                    } else if (modal->windowTitle() == QStringLiteral("退出 SnapLens？")) {
+                        if (modal->width() > 340 || modal->height() > 156 || modal->findChild<QScrollArea*>()) {
+                            ok = false; failures << "短退出提示尺寸过大或包含多余滚动区";
+                        }
+                        const bool dark = eTheme->getThemeMode() == ElaThemeType::Dark;
+                        modal->grab().save(dark ? "regression/exit-dark.png" : "regression/exit-light.png");
+                    } else if (modal->windowTitle() == QStringLiteral("确认下载")) {
                         auto* scroll = modal->findChild<QScrollArea*>();
                         if (!scroll || scroll->verticalScrollBar()->maximum() == 0) {
                             ok = false; failures << "长提示文字没有可滚动区域";
                         }
-                        modal->grab().save(QStringLiteral(
-                            "cmake-build-release/ui-snapshots/download-confirm.png"));
+                        modal->grab().save("regression/download-confirm.png");
                     }
                     for (auto* button : modal->findChildren<ElaPushButton*>()) {
-                        if (button->text() == choice) { button->click(); return; }
+                        if (button->text() == choice && button->isVisible() && button->isEnabled()) {
+                            button->click();
+                            return;
+                        }
                     }
                     ok = false;
                     failures << QString("未找到按钮：%1").arg(choice);
@@ -100,6 +112,29 @@ std::optional<int> runUiChecks(QApplication& app)
             clickModal("确定");
             wizard->reject();
             if (wizard->isVisible()) { ok = false; failureCode |= 4; failures << "确认后向导仍可见"; }
+
+            clickModal("退出程序", true);
+            const auto [toTray, remember] = CloseDialog::ask(window);
+            if (!toTray.isValid() || toTray.toBool() || !remember) {
+                ok = false; failures << "关闭窗口未返回退出并记住选择";
+            }
+            if (QSystemTrayIcon::isSystemTrayAvailable()) {
+                clickModal("后台运行");
+                const auto [background, persist] = CloseDialog::ask(window);
+                if (!background.toBool() || persist) {
+                    ok = false; failures << "关闭窗口未返回仅本次后台运行";
+                }
+            }
+            clickModal("退出程序");
+            if (!window->confirmExit()) {
+                ok = false; failures << "退出确认返回取消";
+            }
+
+            SnapUi::applyThemeMode(SnapUi::ThemeMode::System);
+            clickModal("取消");
+            if (window->confirmExit()) {
+                ok = false; failures << "取消托盘退出返回确定";
+            }
 
             window->showSettings();
             settle(window, 450);

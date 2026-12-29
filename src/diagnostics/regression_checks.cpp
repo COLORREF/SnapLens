@@ -375,7 +375,8 @@ int runRegressionChecks(QApplication& app)
         if (auto* dialog = qobject_cast<CloseDialog*>(QApplication::activeModalWidget())) {
             ++dialogs;
             dialog->grab().save(output + "/close.png");
-            check(dialog->height() < 400, "close dialog unexpectedly tall");
+            check(dialog->width() <= 360 && dialog->height() <= 196,
+                  "close dialog exceeds compact layout");
             dialog->reject();
         }
     });
