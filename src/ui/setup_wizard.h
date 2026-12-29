@@ -170,7 +170,6 @@ public:
 private:
     struct LangEntry { const char* code; const char* name; };
     static const QVector<LangEntry> LANG_MAP;
-    static QSet<QString> scanInstalled(const QString& tessdataDir);
 
     QMap<QString, ElaCheckBox*> m_checks;
 };

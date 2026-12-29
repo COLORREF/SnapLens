@@ -16,7 +16,7 @@
 #include "translate/translator.h"
 #include "translate/translate_window.h"
 #include "ui/main_window.h"
-#include "ocr/ocr_engine.h"
+#include "ocr/language_packs.h"
 #include "ocr/ocr_window.h"
 #include "platform/platform_base.h"
 #include "platform/platform_factory.h"
@@ -206,14 +206,8 @@ void AppController::onTranslate(const QPixmap& pixmap)
 
 bool AppController::ensureOcrReady()
 {
-    QString dir = _settings->ocr_tessdata_dir.trimmed();
-    if (dir.isEmpty()) dir = OcrEngine::findTessdataDir();
-    if (!dir.isEmpty() && QDir(dir).entryList({"*.traineddata"}, QDir::Files).isEmpty()
-        && QDir(dir + "/tessdata").exists()) dir += "/tessdata";
-    bool ready = !dir.isEmpty() && !_settings->ai_ocr_langs.trimmed().isEmpty();
-    for (const auto& lang : _settings->ai_ocr_langs.split('+', Qt::SkipEmptyParts))
-        ready = ready && QFileInfo(QDir(dir).filePath(lang + ".traineddata")).isFile();
-    if (ready) return true;
+    if (LanguagePacks::ready(LanguagePacks::directory(_settings->ocr_tessdata_dir),
+                             _settings->ai_ocr_langs)) return true;
     showMainWindow();
     m_mainWindow->showSettings("ocr");
     _notifyManager->info("配置文字识别", "请安装所选语言包并保存设置，随后继续处理本次截图。", m_mainWindow);
@@ -224,17 +218,7 @@ void AppController::onOcr(const QPixmap& pixmap)
 {
     if (!ensureOcrReady()) { m_pendingOcr = pixmap; return; }
     m_pendingOcr = {};
-    // 同 onTranslate：先取出旧指针并置空成员，断开其信号连接，
-    // 再 close + deleteLater，避免 close() 同步触发 closed 信号
-    // 将成员置空后对空指针调用 deleteLater()（未定义行为）。
-    OcrWindow* old = m_ocrWin;
-    m_ocrWin = nullptr;
-    if (old) {
-        disconnect(old, nullptr, this, nullptr);
-        old->close();
-        old->deleteLater();
-    }
-
+    if (m_ocrWin) m_ocrWin->close();
     m_ocrWin = new OcrWindow(pixmap, _settings, _notifyManager);
     connect(m_ocrWin, &OcrWindow::closed, this, [this]() {
         m_ocrWin = nullptr;

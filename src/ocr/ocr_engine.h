@@ -2,23 +2,15 @@
 #define SNAPLENS_OCR_OCR_ENGINE_H
 
 #include <QString>
+#include <memory>
+#include <QImage>
 #include <QMutex>
-#include <tesseract/capi.h>
-
-// Tesseract's capi.h defines BOOL/TRUE/FALSE as macros for C ABI compatibility.
-// This clashes with Windows SDK's "typedef int BOOL" in minwindef.h, causing:
-//   error C2632: "int"后的"int"非法  (typedef int BOOL → typedef int int)
-// Undefine them immediately to restore Windows SDK definitions.
-#ifdef BOOL
-#undef BOOL
-#undef TRUE
-#undef FALSE
-#endif
+namespace tesseract { class TessBaseAPI; }
 
 /** @brief 拥有一个 Tesseract 实例；每个识别任务独立创建，成员操作由互斥锁保护。 */
 class OcrEngine {
 public:
-    OcrEngine() = default;
+    OcrEngine();
     ~OcrEngine();
     
     /** @brief 加载语言模型；目录和语言均相同时复用已初始化的引擎。
@@ -44,19 +36,24 @@ public:
     // Get Tesseract version
     static QString version();
     
-    // Find tessdata directory (searches: sdk/tesseract/tessdata, tesseract/tessdata, tessdata)
+    // 可写的扩展语言包目录，包含内置模型的列表由 LanguagePacks 提供。
     static QString findTessdataDir();
     
 private:
     OcrEngine(const OcrEngine&) = delete;
     OcrEngine& operator=(const OcrEngine&) = delete;
     
-    TessBaseAPI* m_api = nullptr;
-    bool m_initialized = false;
+    std::unique_ptr<tesseract::TessBaseAPI> m_api;
     QString m_currentLanguage;
     QString m_currentDirectory;
     
     mutable QMutex m_mutex;
 };
+
+struct OcrResult {
+    QString text;
+    QString error;
+};
+OcrResult recognizeImage(const QImage& source, const QString& languages, const QString& directory);
 
 #endif // SNAPLENS_OCR_OCR_ENGINE_H

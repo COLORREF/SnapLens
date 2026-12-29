@@ -1,4 +1,4 @@
-# 静态构建只复制 EXE 和可选语言包；动态构建另外部署 DLL。
+# 静态构建只复制 EXE；动态构建另外部署 DLL。
 function(snaplens_configure_deploy target)
     if(NOT WIN32)
         return()
@@ -11,20 +11,14 @@ function(snaplens_configure_deploy target)
             "${SNAPLENS_DIST_DIR}/$<TARGET_FILE_NAME:${target}>"
         COMMENT "复制 SnapLens 到 ${SNAPLENS_DIST_DIR}")
 
-    # tessdata 是运行时模型数据，不是 DLL；源目录存在时才复制。
+    # 保持发布目录只有可执行文件，Tesseract 通过 FileReader 直接读 Qt 资源。
     set(_tessdata "${TESSERACT_SDK_DIR}/tessdata")
-    if(EXISTS "${_tessdata}")
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory
-                "$<TARGET_FILE_DIR:${target}>/sdk/tesseract/tessdata"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${_tessdata}" "$<TARGET_FILE_DIR:${target}>/sdk/tesseract/tessdata"
-            COMMAND ${CMAKE_COMMAND} -E make_directory
-                "${SNAPLENS_DIST_DIR}/sdk/tesseract/tessdata"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${_tessdata}" "${SNAPLENS_DIST_DIR}/sdk/tesseract/tessdata")
-    endif()
-
+    set(_models)
+    foreach(_lang IN ITEMS chi_sim eng jpn kor)
+        list(APPEND _models "${_tessdata}/${_lang}.traineddata")
+    endforeach()
+    qt_add_resources(${target} "ocr_languages" PREFIX "/tessdata" BASE "${_tessdata}"
+        OPTIONS -no-compress FILES ${_models})
     qt_add_resources(${target} "ela_license" PREFIX "/licenses/ElaWidgetTools"
         BASE "${ELA_WIDGETTOOLS_DIR}/.." FILES "${ELA_WIDGETTOOLS_DIR}/../LICENSE")
 

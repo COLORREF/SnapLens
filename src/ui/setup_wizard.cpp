@@ -2,7 +2,7 @@
 #include "snapkit.h"
 #include "../settings.h"
 #include "../notify/notify_manager.h"
-#include "../ocr/ocr_engine.h"
+#include "../ocr/language_packs.h"
 #include <QPainter>
 #include "../translate/providers.h"
 #include "../translate/ai_client.h"
@@ -378,24 +378,12 @@ const QVector<OcrStep::LangEntry> OcrStep::LANG_MAP = {
     {"rus",     "俄语"},
 };
 
-QSet<QString> OcrStep::scanInstalled(const QString& tessdataDir)
-{
-    QSet<QString> installed;
-    QDir dir(tessdataDir);
-    if (!dir.exists()) return installed;
-    for (const auto& fi : dir.entryInfoList({"*.traineddata"}, QDir::Files)) {
-        QString code = fi.completeBaseName();
-        if (code != "osd") installed.insert(code);
-    }
-    return installed;
-}
-
 OcrStep::OcrStep(QWidget* parent)
     : SetupStep("OCR 文字识别",
                 "选择 OCR 需要支持的语言；未安装的语言可稍后在设置中下载。", {}, parent)
 {
-    const QString tessdata = OcrEngine::findTessdataDir();
-    const QSet<QString> installed = scanInstalled(tessdata);
+    const QString tessdata = LanguagePacks::directory();
+    const QSet<QString> installed = LanguagePacks::installed(tessdata);
 
     auto* panel = new PanelCard("识别语言",
                                 "勾选的语言会组合使用，语言越多识别越慢。", this);

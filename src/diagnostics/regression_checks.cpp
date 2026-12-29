@@ -4,6 +4,8 @@
 #include "../notify/notify_manager.h"
 #include "../ui/settings_view.h"
 #include "../ocr/ocr_engine.h"
+#include "ocr/language_packs.h"
+#include "ui/ocr_lang_manager.h"
 #include <QApplication>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -1038,12 +1040,12 @@ int runRegressionChecks(QApplication& app)
     } else check(false, "translation tool page missing");
 
     const QString tessdata = OcrEngine::findTessdataDir();
-    if (!tessdata.isEmpty() && QFile::exists(tessdata + "/eng.traineddata")) {
+    if (!tessdata.isEmpty() && QFile::exists(LanguagePacks::path(tessdata, "eng"))) {
         // Reproduce default languages with only English installed. Saving must
         // match visible checkboxes, otherwise both screenshot actions are blocked.
         const QString ocrModels = temp.filePath("ocr/tessdata");
         check(QDir().mkpath(ocrModels), "could not create OCR language fixture directory");
-        check(QFile::copy(tessdata + "/eng.traineddata", ocrModels + "/eng.traineddata"),
+        check(QFile::copy(LanguagePacks::path(tessdata, "eng"), ocrModels + "/eng.traineddata"),
               "could not copy English OCR fixture");
         const QString defaults = Settings(Settings::defaultsDict()).ai_ocr_langs;
         OcrLangManager languages(defaults, temp.filePath("ocr"), nullptr);
@@ -1066,6 +1068,7 @@ int runRegressionChecks(QApplication& app)
             check(restored.ai_ocr_langs == "eng", "OCR selection did not survive settings serialization");
         }
         OcrEngine engine;
+        check(engine.init({}, defaults), "in-memory default OCR packs failed to load");
         check(engine.init(ocrModels, settings.ai_ocr_langs), "saved OCR language selection failed to initialize");
         QImage sample(640, 120, QImage::Format_RGB888);
         sample.fill(Qt::white);
@@ -1073,6 +1076,10 @@ int runRegressionChecks(QApplication& app)
           painter.setFont(font); painter.setPen(Qt::black); painter.drawText(20, 80, "HELLO WORLD"); }
         const QString recognized = engine.extractText(sample.constBits(), sample.width(), sample.height(), 3, sample.bytesPerLine());
         check(recognized.contains("HELLO", Qt::CaseInsensitive), "OCR could not recognize generated fixture");
+        QImage empty(240, 100, QImage::Format_RGB888);
+        empty.fill(Qt::white);
+        check(!recognizeImage(empty, "eng", {}).error.isEmpty(), "empty OCR text reported success");
+        check(!engine.init(ocrModels, "eng+kor"), "partially installed language set accepted");
         check(!engine.init(temp.filePath("missing-models"), "eng"), "OCR reused a different model directory");
     } else failures << "bundled English OCR data missing";
 

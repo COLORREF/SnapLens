@@ -36,45 +36,9 @@ OcrWorker::OcrWorker(const QImage& image, const QString& ocrLangs,
 
 void OcrWorker::process()
 {
-    OcrEngine engine; // 每个任务拥有独立的原生引擎和语言配置。
-
-    // Determine tessdata directory
-    QString tessDir = m_tessdataDir;
-    if (tessDir.isEmpty()) {
-        tessDir = OcrEngine::findTessdataDir();
-    }
-
-    if (tessDir.isEmpty()) {
-        emit error("未找到 Tesseract 语言包（tessdata）。\n\n"
-                   "请将 .traineddata 文件放入程序目录下的 tessdata/ 目录。\n\n"
-                   "语言包可在设置对话框中在线下载。");
-        return;
-    }
-
-    // Initialize engine (init() handles language change internally, no-op if already correct)
-    if (!engine.init(tessDir, m_ocrLangs)) {
-        emit error(QString("OCR 引擎初始化失败。\n语言包目录：%1\n语言：%2")
-            .arg(tessDir, m_ocrLangs));
-        return;
-    }
-
-    // Image already in main-thread-safe RGB888 format (converted before worker creation)
-    QImage image = m_image.format() == QImage::Format_RGB888
-                       ? m_image
-                       : m_image.convertToFormat(QImage::Format_RGB888);
-    QString text = engine.extractText(
-        image.constBits(),
-        image.width(),
-        image.height(),
-        3,  // bytesPerPixel (RGB888)
-        image.bytesPerLine()
-    );
-
-    if (text.isEmpty()) {
-        emit finished("图片中未检测到文字");
-    } else {
-        emit finished(text.trimmed());
-    }
+    const auto result = recognizeImage(m_image, m_ocrLangs, m_tessdataDir);
+    if (result.error.isEmpty()) emit finished(result.text);
+    else emit error(result.error);
 }
 
 // ============================================================================
@@ -167,6 +131,7 @@ void OcrWindow::buildUi()
     statusRow->addStretch();
     root->addLayout(statusRow);
     addCentralWidget(central);
+    setCurrentStackIndex(1);
 }
 
 void OcrWindow::startOcr()
@@ -175,9 +140,9 @@ void OcrWindow::startOcr()
     QString langs = m_settings ? m_settings->ai_ocr_langs : "chi_sim+eng+jpn+kor";
 
     // Convert QPixmap to QImage on the main thread (QPixmap is NOT thread-safe)
-    QImage image = m_pixmap.toImage().convertToFormat(QImage::Format_RGB888);
+    QImage image = m_pixmap.toImage();
 
-    m_workerThread = new QThread(this);
+    m_workerThread = new QThread();
     auto* worker = new OcrWorker(image, langs, tessdata);
     worker->moveToThread(m_workerThread);
 
@@ -189,6 +154,9 @@ void OcrWindow::startOcr()
     connect(worker, &OcrWorker::error, m_workerThread, &QThread::quit, Qt::DirectConnection);
     connect(m_workerThread, &QThread::finished, worker, &QObject::deleteLater);
 
+    connect(m_workerThread, &QThread::finished, m_workerThread, &QObject::deleteLater);
+    connect(qApp, &QCoreApplication::aboutToQuit, m_workerThread,
+            [thread = m_workerThread.data()] { thread->wait(); });
     m_workerThread->start();
 }
 
@@ -230,22 +198,9 @@ OcrWindow::~OcrWindow()
 
 void OcrWindow::releaseWorker()
 {
-    // Tesseract 识别不能安全强杀；丢弃结果，由任务自然结束后释放引擎。
-    if (m_workerThread) {
-        disconnect(m_resultConnection);
-        disconnect(m_errorConnection);
-        if (m_workerThread->isRunning()) {
-            SNAP_LOG_INFO("OcrWindow: 关闭时识别仍在进行，已转后台完成，结果将被丢弃");
-            m_workerThread->quit();
-            // 分离线程对象：窗口销毁时不再拥有它（避免 "QThread: Destroyed while
-            // thread is still running" 崩溃）；线程结束后由 finished → deleteLater 自清理。
-            m_workerThread->setParent(nullptr);
-            connect(m_workerThread, &QThread::finished,
-                    m_workerThread, &QObject::deleteLater);
-        }
-        m_workerThread = nullptr;
-    }
-
+    disconnect(m_resultConnection);
+    disconnect(m_errorConnection);
+    m_workerThread.clear();
 }
 
 void OcrWindow::closeEvent(QCloseEvent* event)
