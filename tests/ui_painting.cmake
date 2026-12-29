@@ -1,0 +1,10 @@
+# 检查实际参与构建的代码，包括静态适配后的 Ela 副本，避免选择器级联回归。
+foreach(root IN ITEMS "${APP_DIR}" "${ELA_DIR}")
+    file(GLOB_RECURSE sources "${root}/*.cpp" "${root}/*.h" "${root}/*.ui")
+    foreach(path IN LISTS sources)
+        file(READ "${path}" text)
+        if(text MATCHES "setStyleSheet[ \t\r\n]*\\(|<property name=\"styleSheet\"")
+            message(FATAL_ERROR "请通过控件绘制或代理样式设置外观：${path}")
+        endif()
+    endforeach()
+endforeach()

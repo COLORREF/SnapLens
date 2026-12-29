@@ -73,6 +73,9 @@ include(cmake/SnapLensDeploy.cmake)
 snaplens_configure_deploy(SnapLens)
 
 if(SNAPLENS_BUILD_TESTS)
+    add_test(NAME ui_painting COMMAND ${CMAKE_COMMAND}
+        "-DAPP_DIR=${PROJECT_SOURCE_DIR}/src" "-DELA_DIR=${PROJECT_BINARY_DIR}/ela"
+        -P "${PROJECT_SOURCE_DIR}/tests/ui_painting.cmake")
     add_test(NAME regression COMMAND SnapLens --regression-checks)
     add_test(NAME dialogs COMMAND SnapLens --ui-smoke-dialogs)
     add_test(NAME snapshots COMMAND SnapLens "--ui-snapshot-dir=${PROJECT_BINARY_DIR}/ui-snapshots")
