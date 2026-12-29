@@ -65,3 +65,10 @@ endif()
 
 include(cmake/SnapLensDeploy.cmake)
 snaplens_configure_deploy(SnapLens)
+
+if(SNAPLENS_BUILD_TESTS)
+    add_test(NAME regression COMMAND SnapLens --regression-checks)
+    add_test(NAME dialogs COMMAND SnapLens --ui-smoke-dialogs)
+    add_test(NAME snapshots COMMAND SnapLens "--ui-snapshot-dir=${PROJECT_BINARY_DIR}/ui-snapshots")
+    set_tests_properties(regression dialogs snapshots PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
+endif()

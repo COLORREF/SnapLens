@@ -42,7 +42,7 @@ endfunction()
 
 snaplens_add_logging()
 
-option(SNAPLENS_BUILD_TESTS "构建日志回归测试（不复制到发布目录）" OFF)
+option(SNAPLENS_BUILD_TESTS "构建日志测试并注册应用回归测试（不复制到发布目录）" OFF)
 if(SNAPLENS_BUILD_TESTS)
     enable_testing()
     add_executable(SnapLensLoggingTests "${PROJECT_SOURCE_DIR}/tests/log_manager_tests.cpp")

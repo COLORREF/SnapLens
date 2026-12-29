@@ -79,7 +79,9 @@ int runRegressionChecks(QApplication& app)
     settle();
     QStringList failures;
     auto check = [&](bool value, const QString& message) { if (!value) failures << message; };
-    const QString output = QDir::current().filePath("cmake-build-release-visual-studio/regression");
+    check(QSslSocket::supportsSsl(), "no TLS backend available for AI and OCR downloads");
+    check(QFile::exists(":/include/Font/ElaAwesome.ttf"), "embedded Ela icon font missing");
+    const QString output = QDir::current().filePath("regression");
     QDir().mkpath(output);
     window.grab().save(output + "/home.png");
     window.showSettings("general");
@@ -609,7 +611,15 @@ int runRegressionChecks(QApplication& app)
         while (auto* socket = server.nextPendingConnection()) {
             QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
             QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
-                lastRequest = socket->readAll();
+                auto request = socket->property("request").toByteArray() + socket->readAll();
+                socket->setProperty("request", request);
+                const auto end = request.indexOf("\r\n\r\n");
+                if (end < 0) return;
+                int length = 0;
+                for (const auto& line : request.left(end).toLower().split('\n'))
+                    if (line.startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
+                if (request.size() < end + 4 + length) return;
+                lastRequest = request;
                 if (socket->property("sent").toBool() || stall) return;
                 socket->setProperty("sent", true);
                 QByteArray response = payload;
@@ -659,6 +669,147 @@ int runRegressionChecks(QApplication& app)
     check(chat.errorCode == 0 && chat.content == "hello", "custom local endpoint without key failed: " + chat.errorMsg);
     check(lastRequest.startsWith("POST /v1/chat/completions HTTP/")
           && !lastRequest.toLower().contains("authorization:"), "custom URL or optional auth header was incorrect");
+    {
+        const auto upstream = ModelCapabilities::suggestions(
+            QJsonObject{{"architecture", QJsonObject{{"input_modalities", QJsonArray{"text", "image"}}}}},
+            base, "image-fixture");
+        check(upstream.imageInput == true && upstream.imageSource == ModelCapabilities::Source::Upstream,
+              "model image metadata ignored");
+        const auto openai = getProviderConfig("openai").apiBase;
+        check(ModelCapabilities::suggestions({}, openai, "gpt-4o-mini").imageInput == true
+              && !ModelCapabilities::suggestions({}, base, "gpt-4o-mini").imageInput.has_value(),
+              "documented vision fallback escaped official endpoint");
+        const QJsonObject textOnly{{"input_modalities", QJsonArray{"text"}}};
+        check(ModelCapabilities::suggestions(textOnly, openai, "gpt-4o-mini").imageInput == false,
+              "explicit text-only upstream capability ignored");
+        Settings local(Settings::defaultsDict());
+        local.setPersistenceEnabled(false);
+        local.ai_provider = "custom";
+        local.ai_api_base = base;
+        local.ai_model = "image-fixture";
+        local.ai_prefer_image = true;
+        local.ocr_tessdata_dir = temp.filePath("missing");
+        local.ai_ocr_langs.clear();
+        local.ai_stream_thinking = false;
+        const auto ai = AiRequestOptions::fromSettings(local);
+        check(ai.isConfigured() && Settings(local.toDict()).ai_prefer_image,
+              "keyless vision configuration or persistence failed");
+        QImage source(420, 240, QImage::Format_RGB32);
+        for (int y = 0; y < source.height(); ++y)
+            for (int x = 0; x < source.width(); ++x)
+                source.setPixelColor(x, y, QColor((x*y)%256, (x+y)%256, (x*x+y*y)%256));
+        lastRequest.clear();
+        TranslateWindow vision(QPixmap::fromImage(source), &local, true);
+        vision.show();
+        settle();
+        auto* input = vision.findChild<QComboBox*>("screenshotInput");
+        auto* send = vision.findChild<QPushButton*>("screenshotTranslate");
+        check(send && input && input->currentIndex() == 1 && !vision.isBusy() && lastRequest.isEmpty(),
+              "screenshot sent without explicit confirmation or image option unavailable");
+        local.ai_model = "new-model";
+        if (send) send->click();
+        check(!vision.isBusy() && lastRequest.isEmpty(), "sent image after external model change");
+        if (send) send->click();
+        QElapsedTimer deadline;
+        deadline.start();
+        while (vision.isBusy() && deadline.elapsed() < 5000) settle(20);
+        settle(600);
+        const auto wire = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4)).object();
+        const auto parts = wire.value("messages").toArray().at(0).toObject().value("content").toArray();
+        const auto dataUrl = parts.at(0).toObject().value("image_url").toObject().value("url").toString();
+        const auto decoded = QImage::fromData(QByteArray::fromBase64(dataUrl.section(',', 1).toLatin1()), "PNG");
+        check(!vision.isBusy() && parts.size() == 2 && dataUrl.startsWith("data:image/png;base64,")
+              && decoded.convertToFormat(source.format()) == source
+              && parts.at(1).toObject().value("text").toString().contains(local.ai_target_lang)
+              && !lastRequest.toLower().contains("\nauthorization:"),
+              "keyless image translation did not preserve selected pixels, target or auth");
+        bool sawText = false;
+        for (auto* field : vision.findChildren<QPlainTextEdit*>())
+            if (field->isVisible() && field->toPlainText() == "hello") sawText = true;
+        check(sawText, "image translation result did not reach the window");
+        vision.grab().save(output + "/vision.png");
+        vision.hide();
+        // 对官方模型验证文档提示。实际网络始终使用本地服务器。
+        const QMap<QString, QString> visionModels{
+            {"openai", "gpt-4o-mini"}, {"deepseek", "deepseek-flash"},
+            {"qwen", "qwen-vl-max"}, {"kimi", "kimi-k3"},
+            {"glm", "glm-5.3-flash"}, {"hunyuan", "hunyuan-vision"},
+            {"doubao", "doubao-seed-2-0-lite-260428"}, {"qianfan", "ernie-4.5-turbo-vl-32k"}};
+        for (auto it = visionModels.cbegin(); it != visionModels.cend(); ++it) {
+            const auto endpoint = getProviderConfig(it.key()).apiBase;
+            check(ModelCapabilities::suggestions({}, endpoint, it.value()).imageInput == true,
+                  "missing vision hint for " + it.key());
+            auto request = makeParams("fixture-key", base, it.key());
+            request.messages = wire.value("messages").toArray();
+            request.model = it.value();
+            const auto result = api.chatCreate(request);
+            const auto body = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4)).object();
+            check(result.errorCode == 0 && body["model"] == request.model
+                  && body["messages"].toArray() == request.messages, "image request changed for " + it.key());
+        }
+        auto denied = makeParams({}, base);
+        denied.messages = wire.value("messages").toArray();
+        denied.modelMetadata = textOnly;
+        lastRequest.clear();
+        check(api.chatCreate(denied).errorCode != 0 && lastRequest.isEmpty(),
+              "image reached text-only model");
+        auto malformed = makeParams({}, base);
+        malformed.messages = {QJsonObject{{"role", "user"}, {"content", QJsonArray{QJsonObject{{"type", "image_url"}}}}}};
+        check(api.chatCreate(malformed).errorCode != 0 && lastRequest.isEmpty(), "empty image part sent");
+        payload = R"({"choices":[{"message":{"content":"","reasoning_content":"thinking only"}}]})";
+        check(api.chatCreate(makeParams({}, base)).errorCode != 0, "empty JSON message reported success");
+        payload = "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\ndata: {\"error\":{\"message\":\"late failure\"}}\n\n";
+        QString streamFailure;
+        const int failureCode = api.chatCreateStream(makeParams({}, base),
+            [&](const QString&, const QString&, bool final, int, const QString& error) {
+                if (final) streamFailure = error;
+            });
+        check(failureCode != 0 && streamFailure == "late failure", "SSE error after partial content ignored");
+        payload = R"({"choices":[{"message":{"content":"hello","reasoning":"reason"}}]})";
+        check(api.chatCreateStream(makeParams({}, base), {}) == 0, "gateway JSON fallback failed");
+
+        QPixmap textImage(640, 120);
+        textImage.fill(Qt::white);
+        {
+            QPainter painter(&textImage);
+            QFont font("Arial");
+            font.setPixelSize(50);
+            painter.setFont(font);
+            painter.drawText(20, 80, "HELLO WORLD");
+        }
+        local.ai_ocr_langs = "eng";
+        local.ocr_tessdata_dir.clear();
+        local.ai_prefer_image = false;
+        lastRequest.clear();
+        TranslateWindow textRoute(textImage, &local, true);
+        textRoute.show();
+        deadline.restart();
+        while (textRoute.isBusy() && deadline.elapsed() < 10000) settle(20);
+        settle(500);
+        check(lastRequest.contains("HELLO") && !lastRequest.contains("base64")
+              && !textRoute.isBusy(), "OCR translation failed or sent pixels");
+        textRoute.hide();
+
+        textImage.fill(Qt::white);
+        {
+            QPainter painter(&textImage);
+            QFont font("Microsoft YaHei");
+            font.setPixelSize(56);
+            painter.setFont(font);
+            painter.drawText(20, 80, "中文文字识别");
+        }
+        local.ai_ocr_langs = "chi_sim";
+        OcrWindow ocr(textImage, &local);
+        ocr.show();
+        deadline.restart();
+        while (ocr.isBusy() && deadline.elapsed() < 10000) settle(20);
+        settle(500);
+        auto* result = ocr.findChild<QPlainTextEdit*>();
+        check(result && result->isVisible() && result->toPlainText().remove(' ').contains("文字识别"),
+              "Chinese OCR result missing or hidden");
+        ocr.grab().save(output + "/ocr-chinese.png");
+        ocr.hide();
+    }
     // Inference may stay silent after upload; connection timeout is not a wall-clock generation limit.
     auto slowParams = makeParams({}, base);
     slowParams.timeoutSecs = 1;
@@ -680,6 +831,10 @@ int runRegressionChecks(QApplication& app)
         });
     check(pacedCode == 0 && pacedFinals == 1 && pacedThinking == "still thinking" && pacedContent == "answer",
           "SSE heartbeats/thinking did not keep the response alive beyond the connection timeout");
+    // 若网关延迟关闭流，结束标记后的数据也不能影响已完成的翻译。
+    pacedChunks = {"data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",
+                   "data: {\"error\":{\"message\":\"past the end\"}}\n\n"};
+    check(api.chatCreateStream(slowParams, {}) == 0, "SSE remained open after DONE");
     pacedChunks.clear();
     stall = true;
     chat = api.chatCreate(slowParams);
