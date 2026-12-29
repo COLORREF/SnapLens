@@ -39,6 +39,8 @@ SnapLens 是一款 Windows x64 截图工具。按 `Ctrl+Shift+Z` 框选屏幕，
 
 图片支持 PNG、JPG、BMP。滚轮缩放预览，按住鼠标拖动可查看细节。可在「设置 → OCR 识别」中勾选多种语言或下载扩展语言包。语言包目录留空时使用内置模型和默认扩展目录，指定其他目录后只加载该目录的模型。
 
+下载确认框可打开 [GitHub 语言包仓库](https://github.com/tesseract-ocr/tessdata_fast)。如需手动下载，在「下载地址」中拖选文字或按 `Ctrl+A` 全选，再按 `Ctrl+C` 复制。将下载的 `.traineddata` 文件放到「保存位置」所示路径。
+
 ### 连接 AI 服务
 
 在「设置 → AI 服务」中选择 DeepSeek、OpenAI、通义千问、Kimi、智谱 GLM、腾讯混元、豆包或百度千帆，填写 API Key，获取模型列表或直接填写模型 ID，然后保存设置。
