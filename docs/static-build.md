@@ -1,6 +1,33 @@
 # Qt 与 Tesseract 静态构建
 
-当前默认配置：Qt 6.11.2 静态 Release x64、Tesseract 5.5.2 静态 SDK、MSVC `/MT`。已生成 `dist-static/SnapLens.exe`；不需要 Qt、OCR 或 VC 运行库 DLL，仍使用 Windows 系统 DLL。语言包是独立数据文件。
+目标为 Windows x64 图形程序。Qt 6.11.2、ElaWidgetTools、Tesseract 5.5.2、Leptonica 1.87、spdlog 和 MSVC 运行库使用静态链接。简体中文、英文、日文、韩文语言包作为 Qt 资源嵌入 EXE。程序使用 Windows 系统 DLL，运行时仍可生成设置、日志及用户下载的扩展语言包。
+
+## 构建和测试
+
+使用 VS x64 开发者终端，安装 CMake、Ninja 和 Git。准备 Release x64 `/MT` 的 Qt 和 OCR SDK。Qt 放在 `sdk/qt-6.11.2-static`，需包含 WidgetsPrivate、Windows 平台插件和 Schannel。OCR 的 `include` 和 `lib` 放在 `sdk/tesseract`，具体库名见 [SnapLensOcr.cmake](../cmake/SnapLensOcr.cmake)。
+
+```powershell
+cmake -P cmake/PrepareAssets.cmake
+cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DSNAPLENS_BUILD_TESTS=ON -DSNAPLENS_DIST_DIR=dist
+cmake --build build/release -j 8
+ctest --test-dir build/release --output-on-failure
+dumpbin /dependents dist/SnapLens.exe
+```
+
+第一条命令按提交获取 [ElaWidgetTools](https://github.com/Liniyous/ElaWidgetTools/commit/d4893194681999b76f03769ff5e49ffd8d17469c) 和 [spdlog](https://github.com/gabime/spdlog/commit/79524ddd08a4ec981b7fea76afd08ee05f83755d)，按 SHA-256 校验 [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 四个语言包。已有文件版本不符时保留原文件并报告差异。准备好依赖后可离线配置和编译。
+
+Qt 也可通过环境变量 `QT_ROOT` 或配置参数 `-DQT_ROOT=...` 指定。切换 SDK 或链接方式时使用新构建目录，详见[配置选项](build-config.md)。上述命令只向 `dist` 复制单个 EXE，未指定发布目录时双静态默认使用 `dist-static`。构建不会清理目录已有文件。独立运行验证时将 EXE 单独复制到空目录，清除 Qt 插件路径和 `TESSDATA_PREFIX`，将 PATH 限制在 Windows 及 System32，再运行 `--regression-checks`。
+
+## 模块边界
+
+- `SnapLens::Platform` 封装 Windows 热键、窗口枚举、光标读取与约束。`SnipSession` 管理每个屏幕的覆盖层，完成裁剪后通过信号把图像交给应用控制器。
+- `SnapLens::Ocr` 提供语言包定位、校验和识别。`OcrWindow` 与截图翻译共用该入口。默认目录优先读取磁盘上已有的同名模型，其余由 Tesseract 的 FileReader 从资源读取。显式设置其他目录时以该目录为准。
+- `SnapLens::Ai` 负责接口、参数和模型能力解析。`TranslationService` 管理进度与取消，文本和截图任务分别组装消息。AI 设置和 OCR 语言包管理分别在 `src/ui/ai_settings.cpp` 和 `src/ui/ocr_lang_manager.cpp`。
+- `Ela::WidgetTools` 由 [SnapLensEla.cmake](../cmake/SnapLensEla.cmake) 静态编译。只在构建副本中移除 DLL 导入导出标记并适配新 Qt 的 QChar 构造方式。应用通过 `src/ui/ela_widgets.h` 引用组件。上游源码和旧版 SDK 保持独立。
+
+## 回归范围
+
+CTest 包含 `logging`、`regression`、`dialogs` 和 `snapshots`。需要可交互的 Windows 桌面。回归检查实际抓屏、四方向拖选、合成的负坐标和缩放布局、取色、钉图、JPEG 互读、四种模型加载、中英文识别、模拟 AI 的 JSON 和流式响应、取消、直传确认及逐像素还原。测试只向本机模拟接口提交合成内容。报告在 `build/release/regression/results.txt`，界面快照在 `build/release/ui-snapshots`。线上服务、实体多屏和不同 Windows 版本需分别验证。
 
 ## 冲突的准确位置
 
@@ -8,7 +35,7 @@
 
 | 消费方 | 头文件 | JPEG_LIB_VERSION |
 | --- | --- | --- |
-| 已安装 Qt 静态 JPEG 插件 | `D:/ProgramFiles/Qt/6.11.2/msvc2026_x64_MT_static_release/include/QtJpeg/jconfig.h` | 80 |
+| 已安装 Qt 静态 JPEG 插件 | `<QT_ROOT>/include/QtJpeg/jconfig.h` | 80 |
 | OCR SDK / Leptonica | `sdk/tesseract/include/jconfig.h` | 62 |
 
 Qt 的 `plugins/imageformats/qjpeg.lib` 按 ABI 80 编译，SDK 的 `lib/jpeg.lib` 提供 ABI 62。Qt 的 `lib/Qt6BundledLibjpeg.lib` 和 SDK 都导出未加前缀的 `jpeg_CreateCompress`、`jpeg_CreateDecompress` 等符号；静态链接器可以从其中一个库解析符号，并不验证调用者使用的 C 结构体 ABI。
@@ -22,27 +49,3 @@ Qt 的 `plugins/imageformats/qjpeg.lib` 按 ABI 80 编译，SDK 的 `lib/jpeg.li
 最终链接不再包含原 `qjpeg.lib` 或 `Qt6BundledLibjpeg.lib`。Qt、Leptonica 统一使用 SDK JPEG ABI，Tesseract 和 Qt 仍为静态链接。没有修改已安装的 Qt 或 OCR SDK，也没有禁用 JPG。
 
 插件源码位于 `third_party/qtjpeg/`，原始 URL、SHA-256 与许可证随源码保留，构建无需下载。插件使用 Qt 私有 API，因此当前明确要求 Qt 6.11.2；升级 Qt 时必须同步插件源码、版本检查和来源记录。
-
-## 构建
-
-打开 VS x64 开发者终端，在仓库根目录运行（需要 CMake 和 Ninja 在 PATH 中）：
-
-```powershell
-cmake -S . -B cmake-build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_ROOT=D:/ProgramFiles/Qt/6.11.2/msvc2026_x64_MT_static_release
-cmake --build cmake-build-static -j 4
-```
-
-本页记录默认双静态构建；共享 Qt 或动态 OCR 的开关、路径见[构建配置说明](build-config.md)。切换链接方式时使用新的构建目录，避免旧缓存中的 Qt6_DIR 指向其他 Qt 安装。当前 SDK 是 Release x64 `/MT`，不要混用 Debug、不同架构或不兼容的 CRT。
-
-默认发布到 `dist-static/`，可通过 `-DSNAPLENS_DIST_DIR=...` 覆盖。无需 windeployqt。若 `sdk/tesseract/tessdata/` 存在语言包，会复制到发布目录同名子目录；也可在软件设置中指定已有语言包位置。
-
-## JPEG 适配验证记录（此前环境）
-
-- 全新 `cmake-build-static` Release 构建成功，增量编译新增 JPEG 回归测试成功。
-- `SnapLens.map` 中 `jpeg_CreateCompress`、`jpeg_CreateDecompress`、`jpeg_std_error` 均解析到 SDK 的 `jpeg` 对象；链接清单不包含 Qt 原有 JPEG 插件及 bundled JPEG 库。
-- `dumpbin /dependents dist-static/SnapLens.exe` 只有 Windows 系统依赖，无 Qt、Tesseract、Leptonica、JPEG、MSVCP 或 VCRUNTIME DLL。
-- PATH 仅保留 Windows/System32 与 Windows 时，`cmake-build-static/SnapLens.exe --regression-checks` 退出码 0，报告 PASS。
-- 回归包含 Qt 写 JPEG → Leptonica 读、Leptonica 写渐进 JPEG → Qt 读、PNG/BMP、实际英文 OCR，以及关闭生命周期、设置、截图、本地模拟 HTTP JSON/SSE/错误/取消。
-- 同样精简 PATH 后，发布目录 `dist-static/SnapLens.exe --ui-smoke-dialogs` 退出码 0。
-
-英文 OCR 回归需要在测试 EXE 同级 `tessdata/eng.traineddata` 放置英文模型。本次使用已有官方 tessdata_fast 测试数据，未将语言包加入源码或发布包。回归结果与截图仍输出至 `cmake-build-release-visual-studio/regression/`。上述验证在本机完成，不替代所有目标 Windows 版本和线上 AI 服务验证。

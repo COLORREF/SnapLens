@@ -8,7 +8,7 @@
 首次准备依赖后，应用构建不需要访问网络。
 
 ```powershell
-git clone --depth 1 --branch v1.17.0 https://github.com/gabime/spdlog.git sdk/spdlog
+cmake -P cmake/PrepareAssets.cmake
 ```
 
 使用自带 fmt，不链接 spdlog/fmt DLL，不引入 vcpkg 的全局工具链。
@@ -21,8 +21,7 @@ spdlog 和 fmt 许可证保存在 `resources/licenses/` 并嵌入 EXE 的
 默认 `QT_ROOT` 是 `sdk/qt-6.11.2-static`。也可通过 `-DQT_ROOT=...`
 使用已有的匹配 SDK。当前 JPEG 适配器要求 Qt **6.11.2**，不能直接替换成 6.11.1。
 
-本次环境原有 Qt 6.11.1 为共享库，以下命令准备了独立的静态 Qt，未修改系统安装。
-在 VS x64 开发者终端执行，确保 CMake 和 Ninja 可用：
+如需从源码编译独立的静态 Qt，请在配置好 CMake 和 Ninja 的 VS x64 开发者终端中运行以下命令。
 
 ```powershell
 git clone --depth 1 --branch v6.11.2 https://github.com/qt/qtbase.git sdk/qtbase-6.11.2
@@ -40,21 +39,13 @@ HTTPS 使用 Windows Schannel 后端，不依赖外部 OpenSSL DLL。
 
 ### 构建应用与测试
 
+使用[静态构建说明](static-build.md)中的命令启用 `SNAPLENS_BUILD_TESTS` 并构建应用。仅运行日志测试时使用以下命令。
+
 ```powershell
-cmake -S . -B cmake-build-static -G Ninja -DCMAKE_BUILD_TYPE=Release `
-  -DQT_ROOT="$PWD/sdk/qt-6.11.2-static" -DSNAPLENS_BUILD_TESTS=ON
-cmake --build cmake-build-static -j 4
-ctest --test-dir cmake-build-static --output-on-failure
-./dist-static/SnapLens.exe --regression-checks
-./dist-static/SnapLens.exe --ui-smoke-dialogs
-dumpbin /dependents dist-static/SnapLens.exe
+ctest --test-dir build/release -R "^logging$" --output-on-failure
 ```
 
-`dist-static/SnapLens.exe` 是发布程序，测试 EXE 和静态 `.lib` 不复制到发布目录。
-只应导入 Windows 系统 DLL，不应导入 Qt、Tesseract、spdlog、fmt、MSVCP 或 VCRUNTIME DLL。
-语言包、配置和日志仍在 EXE 外；OCR 回归需要 `eng.traineddata`。
-本次使用官方 `tessdata_fast/main/eng.traineddata`，SHA-256：
-`7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`。
+测试程序和静态库留在构建目录。静态版将四个默认 OCR 语言包嵌入 EXE，配置、扩展语言包和日志保存在外部。
 
 ## 日志行为
 
@@ -81,7 +72,7 @@ dumpbin /dependents dist-static/SnapLens.exe
 - `main.cpp` 仅负责启动和分派；UI 冒烟及快照逻辑移至 `diagnostics/visual_checks`。
 - 移除未使用的 OCR 单例入口和启动向导取消状态，明确每个任务独立拥有 OCR 引擎。
 - `translation_task.h` 统一界面取消与释放逻辑；窗口直接销毁也会取消请求。
-- 热键线程不再持有 provider 裸指针，激活通过排队信号传递，停止后丢弃过期激活。
+- 全局热键由 GUI 线程的原生事件过滤器接收，通过排队信号触发截图。
 - OCR 结果连接以句柄管理，不再在 GUI 线程访问后台销毁的 worker；线程退出不依赖 GUI 事件循环。
 - SSE 使用同一解析路径处理正常片段和最后一行，保留 HTTP 错误正文，普通正文也触发增量回调。
 - 流式请求以 final 回调为唯一结果来源，避免同一个失败重复发送错误信号。
@@ -90,22 +81,9 @@ dumpbin /dependents dist-static/SnapLens.exe
 重要类、生命周期边界和接口契约使用 Doxygen 注释。日志专项测试位于
 `tests/log_manager_tests.cpp`；网络、图像、OCR 和 UI 回归位于 `src/diagnostics/`。
 
-## 本机验证结果（2026-10-15）
+## 诊断输出
 
-- Qt 6.11.2、spdlog 1.17.0 和应用均完成 Release x64 静态构建；应用及日志依赖使用 `/MT`。
-- 发布目录仅包含 `dist-static/SnapLens.exe` 和外部英文 OCR 模型。
-- `dumpbin /dependents` 仅列出 Windows 系统组件（包括系统自带的 `icuuc.dll`），
-  未导入 Qt、Tesseract、Leptonica、spdlog、fmt、MSVCP 或 VCRUNTIME DLL。
-- 清除 Qt 插件环境变量、PATH 仅保留 Windows/System32 与 Windows 后：
-  日志专项测试、`--regression-checks`、`--ui-smoke-dialogs` 均退出 0。
-- 回归覆盖 UTF-8/中文路径、四级过滤、Qt 桥接、并发写入、轮转、fatal 刷新、
-  文件占用/打开失败、JSON/SSE/HTTP 错误/取消、JPEG 互操作、英文 OCR 和界面生命周期。
-- `git diff --check` 通过。编译保留 Qt 头文件与 Ela 源码中的既有第三方警告。
-
-构建日志和 DLL 检查输出位于被忽略的 `build/static-build.log` 与
-`build/static-dependencies.txt`，功能回归报告位于
-`cmake-build-release-visual-studio/regression/results.txt`。
-这些检查不替代其他 Windows 版本和实际线上 AI 服务验证。
+使用 CTest 时，详细记录保存在 `build/release/Testing/Temporary/LastTest.log`。单独运行 `--regression-checks` 时，功能报告位于当前工作目录下的 `regression/results.txt`。
 
 ### 控制台输出与设置分类树修正
 
@@ -116,4 +94,4 @@ dumpbin /dependents dist-static/SnapLens.exe
 `addExpanderNode` 与 `addPageNode` 创建分类和页面，选中、悬浮及折叠动画交给 Ela。
 保留分类搜索及功能入口跳转；由于当前 SDK 没有公开过滤接口，搜索仅通过内部
 `ElaNavigationView` 隐藏不匹配的行，不覆盖其模型、绘制或选择逻辑。
-现有回归入口已适配新导航。本次按用户要求仅编译，未执行自动测试或界面验证。
+功能回归覆盖分类切换和搜索。

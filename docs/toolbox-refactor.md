@@ -13,10 +13,12 @@
 - `src/translate/translation_page.*`：文本翻译页面、分栏、提示词、异步任务；配置需求通过信号交给窗口处理。
 - `src/application.*`：托盘、快捷键、截图结果分发、功能前置配置、统一退出。
 - `src/ui/settings_view.*`：应用 / 共享服务 / 截图 / 翻译分类树、分类搜索与稳定 ID 定位；保留已有配置字段与重置机制。
+- `src/ui/ai_settings.cpp` 管理模型清单、参数预览及分模型配置。`src/ui/ocr_lang_manager.*` 管理语言勾选、扩展包下载与删除。
+- `src/ocr/language_packs.*` 统一查找内置资源和外部语言包。`src/translate/translator.*` 根据输入方式生成文字或图片消息，并管理进度和取消。
 - `src/ocr/ocr_engine.*`：每个识别任务使用独立引擎，配置不会被另一任务重置。
 - `src/diagnostics/regression_checks.*`：离线回归入口，不持久化用户设置、不发送真实 AI 请求。
 
-新增工具：实现独立 QWidget 页面，在窗口的工具描述表注册；对应设置页按所属工具分组注册。随着工具增加，再把 SettingsView 中各组的控件和数据绑定拆为模块，不需要提前改变用户配置文件格式。
+新增工具时，实现独立的 QWidget 页面，在主窗口的工具描述表注册，并将对应设置页加入所属工具分组。
 
 兼容旧 `app_mode`：`translate` 对应打开工具箱，`screenshot` 对应后台启动。它只决定启动方式，不再改变各工具能力或保存设置时突然隐藏窗口。旧 SetupWizard 保留作历史视觉测试，生产启动不再调用。
 
@@ -39,16 +41,14 @@
 | 设置写入失败仍显示成功 | QSaveFile 原子写入、返回结果，UI 失败回滚内存并提示 |
 | 恢复默认配置目录仍指向旧目录 | 清理旧 bootstrap 指向；全部重置保留当前存储位置 |
 | 模型获取失败清空已有模型、把错误提示存成模型名 | 保留当前模型；错误仅显示在提示区域 |
-| SSE 只接受 `data: `，不接受合法的 `data:` | 两条解析路径均接受可选空格 |
-| 热键注册失败遗留隐藏窗口 | 清理 Win32 窗口与注册类；注册结果使用原子状态 |
+| SSE 只接受 `data: `，不接受合法的 `data:` | 共享响应解析器接受可选空格 |
+| 热键注册失败遗留隐藏窗口 | 在 GUI 线程注册热键，使用 Qt 原生事件过滤器接收 WM_HOTKEY |
 | 无系统托盘时后台启动无入口 | 回退显示工具箱；禁止隐藏到不可用托盘 |
 | 视觉测试间接写入真实配置 | 测试 Settings 实例禁用持久化 |
 
 ## 验证入口
 
-在仓库根目录运行构建后的 `SnapLens.exe --regression-checks`。
-英文 OCR 测试需要在测试可执行程序的 `tessdata/eng.traineddata` 放入官方 tessdata_fast 英文模型；它只作为测试数据，不包含在 Git 中。
-回归截图与 `results.txt` 输出到 `cmake-build-release-visual-studio/regression/`。
+启用 `SNAPLENS_BUILD_TESTS` 后，按[静态构建说明](static-build.md)运行 CTest。也可在空的工作目录中运行 `SnapLens.exe --regression-checks`，截图和 `results.txt` 输出到工作目录的 `regression` 子目录。中英文 OCR 用例可直接使用内置模型。
 
 覆盖标题栏取消、普通 close、记住退出/后台选择、设置分类、设置保存失败、越界/高 DPI 裁剪、真实屏幕会话启动与重复关闭、英文 OCR 实际识别及目录切换失败、本地 HTTP 模拟的 JSON/SSE/401/取消。检查大窗口深色与小窗口浅色截图。
 已有 `--ui-smoke-dialogs` 和 `--ui-snapshot-dir=<目录>` 入口继续可用；全部设置快照不再改写配置。
@@ -73,4 +73,4 @@
 - 已查看深色首页/设置/关闭弹窗及 900×600 逻辑尺寸浅色设置/翻译截图；修复分类树主题颜色、窄窗口字段裁切、翻译工具栏文字竖排。窄窗口自动收起工具侧栏，设置卡片将控件移至说明下方。
 - `git diff --check` 按仓库 CRLF 规则检查通过；构建仍有来自第三方 Qt/Ela 的警告。
 
-英文 OCR 测试数据来源：`tesseract-ocr/tessdata_fast` 的 `eng.traineddata`，放在构建目录，仅作测试。发布目录没有擅自替换用户的语言包；缺少语言包时在首次使用中配置即可。
+该次共享构建使用外部英文模型。当前静态构建已内置四种语言包。
