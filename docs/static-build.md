@@ -6,7 +6,7 @@
 
 使用 VS x64 开发者终端，安装 CMake、Ninja 和 Git。Qt 和 OCR SDK 均使用 Release x64 `/MT`。
 
-1. 从 [V4 发行页](https://github.com/COLORREF/SnapLens/releases/tag/V4)下载 `tesseract.zip`，解压到仓库根目录的 `sdk/` 下。确认存在 `sdk/tesseract/include`、`sdk/tesseract/lib` 和 `sdk/tesseract/tessdata`。静态库清单见 [SnapLensOcr.cmake](../cmake/SnapLensOcr.cmake)。
+1. 从 [最新发行页](https://github.com/COLORREF/SnapLens/releases/latest)下载 `tesseract.zip`，解压到仓库根目录的 `sdk/` 下。确认存在 `sdk/tesseract/include`、`sdk/tesseract/lib` 和 `sdk/tesseract/tessdata`。静态库清单见 [SnapLensOcr.cmake](../cmake/SnapLensOcr.cmake)。
 2. 单独准备 Qt 6.11.2 静态版，放在 `sdk/qt-6.11.2-static` 或通过 `QT_ROOT` 指定。需要 WidgetsPrivate、Windows 平台插件和 Schannel。可参考[从源码构建 Qt](logging.md#准备本机静态-qt)。
 3. 在仓库根目录执行以下命令，首次准备依赖时需要联网。
 
@@ -24,8 +24,8 @@ Qt 也可通过环境变量 `QT_ROOT` 或配置参数 `-DQT_ROOT=...` 指定。�
 
 ## 模块边界
 
-- `SnapLens::Platform` 封装 Windows 热键、窗口枚举、光标读取与约束。`SnipSession` 管理每个屏幕的覆盖层，完成裁剪后通过信号把图像交给应用控制器。
-- `SnapLens::Ocr` 提供语言包定位、校验和识别。`OcrWindow` 与截图翻译共用该入口。默认目录优先读取磁盘上已有的同名模型，其余由 Tesseract 的 FileReader 从资源读取。显式设置其他目录时以该目录为准。
+- `SnapLens::Platform` 封装 Windows 热键、窗口枚举、光标读取与约束。`SnipSession` 管理每个屏幕的覆盖层，按设置抑制主窗口隐藏动画，等待桌面合成后抓屏。普通截图交给应用控制器处理，页面选区只返回对应的图片输入组件。
+- `SnapLens::Ocr` 提供语言包定位、校验和识别。`OcrPage` 和截图翻译共用该入口，快捷键弹窗也复用主页的工具页面。默认目录优先读取磁盘上已有的同名模型，其余由 Tesseract 的 FileReader 从资源读取。显式设置其他目录时以该目录为准。
 - `SnapLens::Ai` 负责接口、参数和模型能力解析。`TranslationService` 管理进度与取消，文本和截图任务分别组装消息。AI 设置和 OCR 语言包管理分别在 `src/ui/ai_settings.cpp` 和 `src/ui/ocr_lang_manager.cpp`。
 - `Ela::WidgetTools` 由 [SnapLensEla.cmake](../cmake/SnapLensEla.cmake) 静态编译。只在构建副本中移除 DLL 导入导出标记并适配新 Qt 的 QChar 构造方式。应用通过 `src/ui/ela_widgets.h` 引用组件。上游源码和旧版 SDK 保持独立。
 
