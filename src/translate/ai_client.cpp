@@ -2,9 +2,6 @@
 #include "providers.h"
 #include "model_capabilities.h"
 #include "reply_waiter.h"
-#include <QLoggingCategory>
-
-Q_LOGGING_CATEGORY(aiClientLog, "ai.client")
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -22,11 +19,21 @@ QString validateChat(const ApiClient::ChatParams& params)
     if (params.model.trimmed().isEmpty())
         return QStringLiteral("未选择模型，请在设置中配置翻译/AI 模型");
     bool hasContent = false;
-    for (const auto& message : params.messages)
-        if (!message.toObject().value("content").toString().trimmed().isEmpty()) {
-            hasContent = true;
-            break;
+    for (const auto& message : params.messages) {
+        const auto content = message.toObject().value("content");
+        if (!content.toString().trimmed().isEmpty()) hasContent = true;
+        for (const auto& block : content.toArray()) {
+            const auto part = block.toObject();
+            if (part.value("type") == "text" && !part.value("text").toString().trimmed().isEmpty())
+                hasContent = true;
+            if (part.value("type") == "image_url"
+                && !part.value("image_url").toObject().value("url").toString().trimmed().isEmpty()) {
+                if (ModelCapabilities::fromMetadata(params.modelMetadata).imageInput == false)
+                    return "当前模型不支持图片输入";
+                hasContent = true;
+            }
         }
+    }
     if (!hasContent) return QStringLiteral("消息内容为空，无法发送 API 请求");
     if (providerEndpoint(params.apiBase, "chat/completions").isEmpty())
         return QStringLiteral("API 地址无效，请填写 http:// 或 https:// 开头的接口根地址");
@@ -144,399 +151,183 @@ void ApiClient::setupRequest(QNetworkRequest& req, const QString& apiKey, int ti
 {
     if (!apiKey.trimmed().isEmpty())
         req.setRawHeader("Authorization", ("Bearer " + apiKey.trimmed()).toUtf8());
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
     req.setRawHeader("Content-Type", "application/json");
     req.setRawHeader("Accept", "application/json");
     req.setTransferTimeout(qBound(0, timeoutSecs, 86400) * 1000);
 }
 
-QString ApiClient::parseErrorBody(const QByteArray& body)
+namespace {
+QString apiError(const QJsonObject& object)
 {
-    QJsonParseError err;
-    QJsonDocument doc = QJsonDocument::fromJson(body, &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-        return QString::fromUtf8(body).left(500);
-    }
-    QJsonObject obj = doc.object();
-    if (obj.contains("error")) {
-        QJsonObject errObj = obj["error"].toObject();
-        if (errObj.contains("message")) {
-            return errObj["message"].toString();
+    const auto error = object.value("error");
+    if (error.isUndefined() || error.isNull()) return {};
+    const QString message = error.isObject() ? error.toObject().value("message").toString()
+                                             : error.toString();
+    return message.isEmpty() ? QStringLiteral("服务端返回错误") : message.left(500);
+}
+
+QString networkError(QNetworkReply* reply)
+{
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status == 401 || status == 403) return "API Key 鉴权失败，请确认 Key 是否正确";
+    if (status == 429) return "API 额度不足或受到频率限制";
+    if (!status) return reply->errorString();
+    const auto body = reply->readAll();
+    const auto error = apiError(QJsonDocument::fromJson(body).object());
+    return QString("API 请求失败 (%1)：%2").arg(status).arg(
+        error.isEmpty() ? QString::fromUtf8(body.left(500)) : error);
+}
+
+// 同一个解码器处理 JSON、分段 SSE 以及忽略 stream 的兼容网关。
+class ChatResponse {
+public:
+    explicit ChatResponse(const ApiClient::StreamChunkCallback& callback) : m_callback(callback) {}
+
+    bool complete() const { return m_done || !result.errorMsg.isEmpty(); }
+
+    void append(const QByteArray& bytes, bool final)
+    {
+        m_buffer += bytes;
+        if (m_buffer.trimmed().startsWith('{')) {
+            if (final) decode(m_buffer);
+            return;
         }
-        return QJsonDocument(errObj).toJson(QJsonDocument::Compact);
+        while (!m_buffer.isEmpty() && !complete()) {
+            const auto newline = m_buffer.indexOf('\n');
+            if (newline < 0 && !final) break;
+            const auto line = m_buffer.left(newline < 0 ? m_buffer.size() : newline).trimmed();
+            m_buffer.remove(0, newline < 0 ? m_buffer.size() : newline + 1);
+            if (!line.startsWith("data:")) continue;
+            const auto data = line.mid(5).trimmed();
+            if (data == "[DONE]") { m_done = true; break; }
+            if (!data.isEmpty()) decode(data);
+        }
     }
-    return QString::fromUtf8(body).left(500);
+
+    void decode(const QByteArray& bytes)
+    {
+        const auto doc = QJsonDocument::fromJson(bytes);
+        if (!doc.isObject()) {
+            result.errorMsg = "解析 API 响应失败";
+            return;
+        }
+        result.errorMsg = apiError(doc.object());
+        const auto choices = doc.object().value("choices").toArray();
+        if (!result.errorMsg.isEmpty() || choices.isEmpty()) return;
+        const auto choice = choices.first().toObject();
+        const bool delta = choice.contains("delta");
+        const auto message = choice.value(delta ? "delta" : "message").toObject();
+        const auto reason = choice.value("finish_reason");
+        if (reason == "length") result.errorMsg = "输出已截断，请提高输出上限或缩小选区";
+        if (reason == "content_filter") result.errorMsg = "回复被服务商过滤";
+        if (!message.value("refusal").toString().isEmpty()) result.errorMsg = message.value("refusal").toString();
+        const auto content = message.value("content").toString();
+        const auto thinking = message.value("reasoning_content").toString(message.value("reasoning").toString());
+        result.content += content;
+        result.thinking += thinking;
+        if (delta && m_callback && (!content.isEmpty() || !thinking.isEmpty()))
+            m_callback(result.content, result.thinking, false, 0, {});
+    }
+
+    ApiClient::ChatResult result;
+private:
+    bool m_done = false;
+    QByteArray m_buffer;
+    const ApiClient::StreamChunkCallback& m_callback;
+};
+}
+
+ApiClient::ChatResult ApiClient::chat(const ChatParams& params, bool stream,
+                                      const StreamChunkCallback& callback)
+{
+    if (params.cancelFlag && params.cancelFlag->load()) return {-3, "用户取消", {}, {}};
+    QString error = validateChat(params);
+    if (!error.isEmpty()) return {-1, error, {}, {}};
+    const auto body = buildRequestBody(params, stream, &error);
+    if (!error.isEmpty()) return {-1, error, {}, {}};
+
+    QNetworkRequest request(providerEndpoint(params.apiBase, "chat/completions"));
+    setupRequest(request, params.apiKey, 0);
+    if (stream) request.setRawHeader("Accept", "text/event-stream");
+    auto* reply = m_nam->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    ChatResponse response(callback);
+    QObject context;
+    if (stream) {
+        connect(reply, &QNetworkReply::readyRead, &context, [&] {
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() >= 400) return;
+            response.append(reply->readAll(), false);
+            // SSE 的结束标记或错误事件已结束本轮。部分网关仍会保持 HTTP 流打开。
+            if (response.complete() && !reply->isFinished()) reply->abort();
+        });
+    }
+    const auto wait = waitForReply(reply, {params.timeoutSecs, params.responseIdleTimeoutSecs, 0},
+                                   params.cancelFlag);
+    reply->deleteLater();
+    if (wait.errorCode) return {wait.errorCode, wait.error, {}, {}};
+    if (!response.complete()) {
+        if (reply->error() != QNetworkReply::NoError) return {-1, networkError(reply), {}, {}};
+        if (stream) response.append(reply->readAll(), true);
+        else response.decode(reply->readAll());
+    }
+    auto& result = response.result;
+    if (result.errorMsg.isEmpty() && result.content.trimmed().isEmpty())
+        result.errorMsg = "API 未返回有效正文";
+    result.errorCode = result.errorMsg.isEmpty() ? 0 : -1;
+    return result;
 }
 
 ApiClient::ChatResult ApiClient::chatCreate(const ChatParams& params)
 {
-    const QString& apiKey = params.apiKey;
-    const QString& apiBase = params.apiBase;
-    const QString& model = params.model;
-    const QJsonArray& messages = params.messages;
-    const int timeoutSecs = params.timeoutSecs;
-    std::atomic<int>* cancelFlag = params.cancelFlag;
-
-    ChatResult result;
-    result.errorCode = 0;
-    if (cancelFlag && cancelFlag->load(std::memory_order_relaxed))
-        return {-3, QStringLiteral("用户取消"), {}, {}};
-
-    result.errorMsg = validateChat(params);
-    if (!result.errorMsg.isEmpty()) {
-        result.errorCode = -1;
-        return result;
-    }
-    const QUrl url = providerEndpoint(apiBase, "chat/completions");
-    QNetworkRequest req(url);
-    setupRequest(req, apiKey, 0);
-
-    QJsonObject body = buildRequestBody(params, false, &result.errorMsg);
-    if (!result.errorMsg.isEmpty()) {
-        result.errorCode = -1;
-        return result;
-    }
-    QByteArray bodyData = QJsonDocument(body).toJson(QJsonDocument::Compact);
-
-    qCDebug(aiClientLog).noquote() << (QString("ApiClient::chatCreate: url=%1 model=%2 msgs=%3")
-                       .arg(url.toString(), model).arg(messages.size()));
-
-    QNetworkReply* reply = m_nam->post(req, bodyData);
-    const auto wait = waitForReply(reply, {timeoutSecs, params.responseIdleTimeoutSecs, 0}, cancelFlag);
-
-    if (wait.errorCode != 0) {
-        result.errorCode = wait.errorCode;
-        result.errorMsg = wait.error;
-        reply->deleteLater();
-        return result;
-    }
-
-    if (reply->error() != QNetworkReply::NoError) {
-        result.errorCode = -1;
-        QByteArray respBody = reply->readAll();
-        int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        QString errDetail = parseErrorBody(respBody);
-
-        if (httpStatus == 401 || httpStatus == 403) {
-            result.errorMsg = "API Key 鉴权失败，请确认 Key 是否正确";
-        } else if (httpStatus == 429) {
-            result.errorMsg = "API 额度不足或受到频率限制";
-        } else {
-            result.errorMsg = QString("API 请求失败 (%1): %2")
-                                  .arg(httpStatus).arg(errDetail);
-        }
-        qCWarning(aiClientLog).noquote() << (QString("ApiClient::chatCreate: FAILED %1").arg(result.errorMsg));
-        reply->deleteLater();
-        return result;
-    }
-
-    QByteArray respData = reply->readAll();
-    reply->deleteLater();
-
-    QJsonParseError err;
-    QJsonDocument doc = QJsonDocument::fromJson(respData, &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-        result.errorCode = -1;
-        result.errorMsg = "解析 API 响应失败";
-        return result;
-    }
-
-    QJsonObject resp = doc.object();
-    QJsonArray choices = resp["choices"].toArray();
-    if (choices.isEmpty()) {
-        result.errorCode = -1;
-        result.errorMsg = "API 未返回有效内容";
-        return result;
-    }
-
-    QJsonObject choice = choices[0].toObject();
-    QJsonObject message = choice["message"].toObject();
-    result.content = message["content"].toString();
-
-    // 提取思考内容（如果模型支持 reasoning_content）
-    if (message.contains("reasoning_content")) {
-        result.thinking = message["reasoning_content"].toString();
-    }
-
-    qCDebug(aiClientLog).noquote() << (QString("ApiClient::chatCreate: OK content=%1 chars").arg(result.content.size()));
-    return result;
+    return chat(params, false, {});
 }
 
 int ApiClient::chatCreateStream(const ChatParams& params, StreamChunkCallback callback)
 {
-    const QString& apiKey = params.apiKey;
-    const QString& apiBase = params.apiBase;
-    const QString& model = params.model;
-    const QJsonArray& messages = params.messages;
-    const int timeoutSecs = params.timeoutSecs;
-    std::atomic<int>* cancelFlag = params.cancelFlag;
-
-    // 在发起网络请求前验证配置和消息。
-    if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
-        if (callback) callback({}, {}, true, -3, QStringLiteral("用户取消"));
-        return -3;
-    }
-    auto failWith = [&callback](const QString& msg) {
-        if (callback) callback(QString(), QString(), true, -1, msg);
-    };
-    const auto validationError = validateChat(params);
-    if (!validationError.isEmpty()) {
-        failWith(validationError);
-        return -1;
-    }
-    const QUrl url = providerEndpoint(apiBase, "chat/completions");
-    QNetworkRequest req(url);
-    setupRequest(req, apiKey, 0);
-
-    // 流式与非流式请求共用参数校验，配置错误不进入网络层。
-    QString configError;
-    QJsonObject body = buildRequestBody(params, true, &configError);
-    if (!configError.isEmpty()) {
-        failWith(configError);
-        return -1;
-    }
-
-    QByteArray bodyData = QJsonDocument(body).toJson(QJsonDocument::Compact);
-
-    qCDebug(aiClientLog).noquote() << (QString("ApiClient::chatCreateStream: url=%1 model=%2 msgs=%3")
-                       .arg(url.toString(), model).arg(messages.size()));
-
-    QNetworkReply* reply = m_nam->post(req, bodyData);
-
-    // 连接绑定栈上 context；函数返回后不再访问缓冲区和回调。
-    QEventLoop streamContext;
-    QByteArray buffer;
-    QString contentAccum;
-    QString thinkingAccum;
-    bool receivedChunk = false;
-
-    auto consumeAvailable = [&](bool final) {
-        // HTTP 错误正文留给统一的错误处理，不能当 SSE 丢弃。
-        if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() >= 400) return;
-        if (reply->isOpen()) buffer.append(reply->readAll());
-        while (!buffer.isEmpty()) {
-            const auto newline = buffer.indexOf('\n');
-            if (newline < 0 && !final) break;
-            const auto length = newline < 0 ? buffer.size() : newline;
-            const QByteArray line = buffer.left(length).trimmed();
-            buffer.remove(0, newline < 0 ? buffer.size() : newline + 1);
-            if (!line.startsWith("data:")) continue;
-            const QByteArray data = line.mid(5).trimmed();
-            if (data == "[DONE]") continue;
-            const QJsonDocument doc = QJsonDocument::fromJson(data);
-            const QJsonArray choices = doc.object().value("choices").toArray();
-            if (choices.isEmpty()) continue;
-            const QJsonObject delta = choices.first().toObject().value("delta").toObject();
-            receivedChunk = true;
-            const QString content = delta.value("content").toString();
-            const QString thinking = delta.value("reasoning_content").toString();
-            contentAccum += content;
-            thinkingAccum += thinking;
-            if (callback && (!content.isEmpty() || !thinking.isEmpty()))
-                callback(contentAccum, thinkingAccum, false, 0, {});
-        }
-    };
-    QObject::connect(reply, &QNetworkReply::readyRead, &streamContext,
-                     [&] { consumeAvailable(false); });
-    const auto wait = waitForReply(reply, {timeoutSecs, params.responseIdleTimeoutSecs, 0}, cancelFlag);
-    consumeAvailable(true);
-
-    int errorCode = 0;
-    QString errorMsg;
-
-    if (wait.errorCode != 0) {
-        errorCode = wait.errorCode;
-        errorMsg = wait.error;
-    } else if (reply->error() != QNetworkReply::NoError) {
-        errorCode = -1;
-        QByteArray errBody = reply->readAll();
-        int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        QString errDetail = parseErrorBody(errBody);
-
-        if (httpStatus == 401 || httpStatus == 403) {
-            errorMsg = "API Key 鉴权失败，请确认 Key 是否正确";
-        } else if (httpStatus == 429) {
-            errorMsg = "API 额度不足或受到频率限制";
-        } else {
-            errorMsg = QString("API 请求失败 (%1): %2").arg(httpStatus).arg(errDetail);
-        }
-    }
-
-    if (errorCode == 0 && !receivedChunk) {
-        errorCode = -1;
-        errorMsg = "API 未返回有效流式内容";
-    }
-
-    reply->deleteLater();
-
-    // 最终回调
-    if (callback) {
-        callback(contentAccum, thinkingAccum, true, errorCode, errorMsg);
-    }
-
-    qCDebug(aiClientLog).noquote() << (QString("ApiClient::chatCreateStream: done content=%1 chars error=%2")
-                       .arg(contentAccum.size()).arg(errorCode));
-    return errorCode;
+    const auto result = chat(params, true, callback);
+    if (callback) callback(result.content, result.thinking, true, result.errorCode, result.errorMsg);
+    return result.errorCode;
 }
 
-ApiClient::ModelsResult ApiClient::listModels(const QString& apiKey,
-                                               const QString& apiBase,
-                                               int timeoutSecs)
+ApiClient::ModelsResult ApiClient::readModels(QNetworkReply* reply)
 {
-    ModelsResult result;
-    result.errorCode = 0;
-
-    // 在发起网络请求前验证配置。
-    if (apiBase.trimmed().isEmpty()) {
-        result.errorCode = -1;
-        result.errorMsg = "API 地址未配置，请在设置中检查服务商与 API Base";
-        return result;
-    }
-
-    QUrl url = providerEndpoint(apiBase, QStringLiteral("models"));
-    if (url.isEmpty()) {
-        result.errorCode = -1;
-        result.errorMsg = "API 地址无效，请填写接口根地址";
-        return result;
-    }
-    QNetworkRequest req(url);
-    setupRequest(req, apiKey, timeoutSecs);
-
-    qCDebug(aiClientLog).noquote() << (QString("ApiClient::listModels: url=%1").arg(url.toString()));
-
-    QNetworkReply* reply = m_nam->get(req);
-    waitForReply(reply, {0, 0, qBound(1, timeoutSecs, 86400)});
-
-    if (reply->error() == QNetworkReply::OperationCanceledError) {
-        result.errorCode = -2;
-        result.errorMsg = "请求超时";
-        reply->deleteLater();
-        return result;
-    }
-
-    if (reply->error() != QNetworkReply::NoError) {
-        result.errorCode = -1;
-        QByteArray body = reply->readAll();
-        int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        QString errDetail = parseErrorBody(body);
-
-        if (httpStatus == 401 || httpStatus == 403) {
-            result.errorMsg = "API Key 鉴权失败，请确认 Key 是否正确";
-        } else if (httpStatus == 429) {
-            result.errorMsg = "API 额度不足或受到频率限制";
-        } else {
-            result.errorMsg = QString("获取模型列表失败 (%1): %2").arg(httpStatus).arg(errDetail);
-        }
-        qCWarning(aiClientLog).noquote() << (QString("ApiClient::listModels: FAILED %1").arg(result.errorMsg));
-        reply->deleteLater();
-        return result;
-    }
-
-    QByteArray respData = reply->readAll();
     reply->deleteLater();
-
-    QJsonParseError err;
-    QJsonDocument doc = QJsonDocument::fromJson(respData, &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-        result.errorCode = -1;
-        result.errorMsg = "解析模型列表响应失败";
-        return result;
-    }
-
-    result = parseModels(doc.object());
-
-    qCDebug(aiClientLog).noquote() << (QString("ApiClient::listModels: OK %1 models").arg(result.modelIds.size()));
-    return result;
+    if (reply->error() == QNetworkReply::OperationCanceledError ||
+        reply->error() == QNetworkReply::TimeoutError) return {-2, "请求超时", {}, {}};
+    if (reply->error() != QNetworkReply::NoError) return {-1, networkError(reply), {}, {}};
+    const auto doc = QJsonDocument::fromJson(reply->readAll());
+    if (!doc.isObject()) return {-1, "解析模型列表响应失败", {}, {}};
+    const auto error = apiError(doc.object());
+    if (!error.isEmpty()) return {-1, error, {}, {}};
+    return parseModels(doc.object());
 }
 
-void ApiClient::listModelsAsync(const QString& apiKey, const QString& apiBase,
-                                int timeoutSecs,
+ApiClient::ModelsResult ApiClient::listModels(const QString& apiKey, const QString& apiBase,
+                                              int timeoutSecs)
+{
+    const auto url = providerEndpoint(apiBase, "models");
+    if (url.isEmpty()) return {-1, "API 地址无效，请填写接口根地址", {}, {}};
+    QNetworkRequest request(url);
+    setupRequest(request, apiKey, timeoutSecs);
+    auto* reply = m_nam->get(request);
+    waitForReply(reply, {0, 0, qBound(1, timeoutSecs, 86400)});
+    return readModels(reply);
+}
+
+void ApiClient::listModelsAsync(const QString& apiKey, const QString& apiBase, int timeoutSecs,
                                 std::function<void(const ModelsResult&)> callback)
 {
-    ModelsResult result;
-    result.errorCode = 0;
-
-    // ---- 输入前置检查（与同步版一致）----
-    if (apiBase.trimmed().isEmpty()) {
-        result.errorCode = -1;
-        result.errorMsg = "API 地址未配置，请在设置中检查服务商与 API Base";
-        if (callback) callback(result);
-        return;
-    }
-
-    QUrl url = providerEndpoint(apiBase, QStringLiteral("models"));
+    const auto url = providerEndpoint(apiBase, "models");
     if (url.isEmpty()) {
-        result.errorCode = -1;
-        result.errorMsg = "API 地址无效，请填写接口根地址";
-        if (callback) callback(result);
+        if (callback) callback({-1, "API 地址无效，请填写接口根地址", {}, {}});
         return;
     }
-    QNetworkRequest req(url);
-    setupRequest(req, apiKey, timeoutSecs);
-
-    qCDebug(aiClientLog).noquote() << (QString("ApiClient::listModelsAsync: url=%1").arg(url.toString()));
-
-    QNetworkReply* reply = m_nam->get(req);
-
-    // Discovery has a bounded total duration even if a server trickles bytes.
-    auto* deadline = new QTimer(reply);
-    deadline->setSingleShot(true);
-    QObject::connect(deadline, &QTimer::timeout, reply, &QNetworkReply::abort);
-    QObject::connect(reply, &QNetworkReply::finished, deadline, &QTimer::stop);
-    deadline->start(qBound(1, timeoutSecs, 86400) * 1000);
-
-    // 回调以 this 为 context：本对象析构时连接自动断开（reply 作为 m_nam 子对象
-    // 随之销毁），回调不会在对象销毁后被触发；reply 全部分支 deleteLater 防泄漏。
-    QObject::connect(reply, &QNetworkReply::finished, this,
-                     [this, reply, callback]() {
-        ModelsResult result;
-        result.errorCode = 0;
-
-        // 超时：setTransferTimeout 触发（与"用户取消/对象析构"区分——
-        // 后两者发生时连接已断开，回调根本不会执行到这里）。
-        if (reply->error() == QNetworkReply::OperationCanceledError) {
-            result.errorCode = -2;
-            result.errorMsg = "请求超时";
-            reply->deleteLater();
-            if (callback) callback(result);
-            return;
-        }
-
-        if (reply->error() != QNetworkReply::NoError) {
-            result.errorCode = -1;
-            QByteArray body = reply->readAll();
-            int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            QString errDetail = parseErrorBody(body);
-
-            if (httpStatus == 401 || httpStatus == 403) {
-                result.errorMsg = "API Key 鉴权失败，请确认 Key 是否正确";
-            } else if (httpStatus == 429) {
-                result.errorMsg = "API 额度不足或受到频率限制";
-            } else {
-                result.errorMsg = QString("获取模型列表失败 (%1): %2")
-                                      .arg(httpStatus).arg(errDetail);
-            }
-            qCWarning(aiClientLog).noquote() << (QString("ApiClient::listModelsAsync: FAILED %1").arg(result.errorMsg));
-            reply->deleteLater();
-            if (callback) callback(result);
-            return;
-        }
-
-        QByteArray respData = reply->readAll();
-        reply->deleteLater();
-
-        QJsonParseError err;
-        QJsonDocument doc = QJsonDocument::fromJson(respData, &err);
-        if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-            result.errorCode = -1;
-            result.errorMsg = "解析模型列表响应失败";
-            if (callback) callback(result);
-            return;
-        }
-
-        result = parseModels(doc.object());
-
-        qCDebug(aiClientLog).noquote() << (QString("ApiClient::listModelsAsync: OK %1 models")
-                           .arg(result.modelIds.size()));
+    QNetworkRequest request(url);
+    setupRequest(request, apiKey, timeoutSecs);
+    auto* reply = m_nam->get(request);
+    QTimer::singleShot(qBound(1, timeoutSecs, 86400) * 1000, reply, &QNetworkReply::abort);
+    connect(reply, &QNetworkReply::finished, this, [reply, callback] {
+        const auto result = readModels(reply);
         if (callback) callback(result);
     });
 }

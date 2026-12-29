@@ -101,7 +101,8 @@ public:
 
 private:
     void setupRequest(QNetworkRequest& req, const QString& apiKey, int timeoutSecs);
-    QString parseErrorBody(const QByteArray& body);
+    ChatResult chat(const ChatParams& params, bool stream, const StreamChunkCallback& callback);
+    static ModelsResult readModels(QNetworkReply* reply);
 
     QNetworkAccessManager* m_nam;
 };
