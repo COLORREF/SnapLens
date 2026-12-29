@@ -4,7 +4,11 @@
 
 ## 构建和测试
 
-使用 VS x64 开发者终端，安装 CMake、Ninja 和 Git。准备 Release x64 `/MT` 的 Qt 和 OCR SDK。Qt 放在 `sdk/qt-6.11.2-static`，需包含 WidgetsPrivate、Windows 平台插件和 Schannel。OCR 的 `include` 和 `lib` 放在 `sdk/tesseract`，具体库名见 [SnapLensOcr.cmake](../cmake/SnapLensOcr.cmake)。
+使用 VS x64 开发者终端，安装 CMake、Ninja 和 Git。Qt 和 OCR SDK 均使用 Release x64 `/MT`。
+
+1. 从 [V4 发行页](https://github.com/COLORREF/SnapLens/releases/tag/V4)下载 `tesseract.zip`，解压到仓库根目录的 `sdk/` 下。确认存在 `sdk/tesseract/include`、`sdk/tesseract/lib` 和 `sdk/tesseract/tessdata`。静态库清单见 [SnapLensOcr.cmake](../cmake/SnapLensOcr.cmake)。
+2. 单独准备 Qt 6.11.2 静态版，放在 `sdk/qt-6.11.2-static` 或通过 `QT_ROOT` 指定。需要 WidgetsPrivate、Windows 平台插件和 Schannel。可参考[从源码构建 Qt](logging.md#准备本机静态-qt)。
+3. 在仓库根目录执行以下命令，首次准备依赖时需要联网。
 
 ```powershell
 cmake -P cmake/PrepareAssets.cmake

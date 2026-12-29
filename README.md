@@ -1,8 +1,10 @@
 # SnapLens
 
+[下载 Windows x64 程序](https://github.com/COLORREF/SnapLens/releases/latest/download/release-amdx64.zip) · [发行说明](https://github.com/COLORREF/SnapLens/releases/latest) · [OCR 开发包](https://github.com/COLORREF/SnapLens/releases/latest/download/tesseract.zip)
+
 SnapLens 是一款 Windows x64 截图工具。按 `Ctrl+Shift+Z` 框选屏幕，可以复制、保存、取色、钉图、在本地识别文字，或将选区交给 AI 翻译。
 
-静态版只需一个 `SnapLens.exe`。程序内置 Qt、ElaWidgetTools、Tesseract 和简体中文、英文、日文、韩文四种语言包。截图与内置语言的 OCR 可离线使用。
+解压 `release-amdx64.zip`，运行其中的 `SnapLens.exe` 即可，无需下载 SDK。程序内置 Qt、ElaWidgetTools、Tesseract 和简体中文、英文、日文、韩文四种语言包。截图与内置语言的 OCR 可离线使用。
 
 ## 快速上手
 
