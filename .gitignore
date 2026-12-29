@@ -14,10 +14,15 @@ Makefile
 *.ninja
 .ninja_*
 compile_commands.json
+/CMakeUserPresets.json
+/Testing/
+/.qt/
 
 # ── 发布产物 ────────────────────────────────────────────────────────────────
 dist/
 dist-static/
+/SnapLens.exe
+/SnapLens.map
 
 # ── 第三方 SDK（编译+运行依赖，不入库，需自行准备）──────────────────────────
 sdk/
@@ -47,9 +52,16 @@ CMakeLists.txt.user.*
 # ── WorkBuddy 项目数据（本地记忆/配置，不入库）──────────────────────────────
 .workbuddy/
 
-# ── 运行时生成 ──────────────────────────────────────────────────────────────
+# ── 本机配置与历史配置备份（可能含 API Key）──────────────────────────────
+/.local/
+/settings.json
+/.config_location
+
+# ── 运行时生成及在仓库根目录运行诊断时的输出 ─────────────────────────────
 temp/
 *.log
+/regression/
+/ui-snapshots/
 
 # ── Python 残留（若混入）───────────────────────────────────────────────────
 __pycache__/
