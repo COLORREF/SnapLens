@@ -2,7 +2,8 @@
 #include "diagnostics/regression_checks.h"
 #include "diagnostics/visual_checks.h"
 #include "log/log_manager.h"
-#include "ui/snapkit.h"
+#include "ui/theme/theme.h"
+#include "ui/styles/application_style.h"
 #include "ui/ela_widgets.h"
 #include <QDir>
 #include <QScreen>
@@ -26,6 +27,7 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     qInfo("startup: Ela init");
     eApp->init();
+    app.setStyle(new SnapUi::ApplicationStyle(app.style()));
     qInfo("startup: theme");
     // 启动即按「跟随系统」初始化主题（含 Qt 原生控件的全局调色板）；
     // 读到用户配置后 AppController 会用实际设置覆盖。

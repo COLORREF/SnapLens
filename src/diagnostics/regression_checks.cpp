@@ -1,13 +1,15 @@
+#include "ui/dialogs/close_dialog.h"
+#include "ui/widgets/capture_button.h"
 #include "regression_checks.h"
 #include "../ui/main_window.h"
 #include "ui/capture_options.h"
 #include "ui/tray_icon.h"
 #include "../settings.h"
 #include "../notify/notify_manager.h"
-#include "../ui/settings_view.h"
+#include "ui/settings/settings_view.h"
 #include "../ocr/ocr_engine.h"
 #include "ocr/language_packs.h"
-#include "ui/ocr_lang_manager.h"
+#include "ui/settings/ocr_lang_manager.h"
 #include <QApplication>
 #include <QTimer>
 #include <QElapsedTimer>

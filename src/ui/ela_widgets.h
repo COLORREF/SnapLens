@@ -28,7 +28,6 @@
 #include <ElaSpinBox.h>
 #include <ElaTabBar.h>
 #include <ElaTabWidget.h>
-#include <ElaText.h>
 #include <ElaTheme.h>
 #include <ElaToggleSwitch.h>
 #include <ElaToolButton.h>

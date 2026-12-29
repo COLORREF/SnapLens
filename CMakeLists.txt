@@ -40,7 +40,13 @@ endif()
 
 file(GLOB SNAPLENS_SOURCES CONFIGURE_DEPENDS
     src/*.cpp src/*.h src/capture/*.cpp src/capture/*.h
-    src/ui/*.cpp src/ui/*.h src/notify/*.cpp src/notify/*.h
+    src/ui/*.cpp src/ui/*.h
+    src/ui/dialogs/*.cpp src/ui/dialogs/*.h
+    src/ui/theme/*.cpp src/ui/theme/*.h
+    src/ui/styles/*.cpp src/ui/styles/*.h
+    src/ui/widgets/*.cpp src/ui/widgets/*.h
+    src/ui/settings/*.cpp src/ui/settings/*.h
+    src/notify/*.cpp src/notify/*.h
     src/diagnostics/*.cpp src/diagnostics/*.h)
 qt_add_executable(SnapLens WIN32
     ${SNAPLENS_SOURCES}

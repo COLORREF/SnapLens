@@ -13,7 +13,7 @@
 //   · 恢复全部默认 —— 重置为出厂默认并立即落盘
 // ============================================================================
 
-#include "snapkit.h"
+#include "ui/snapkit.h"
 
 #include <QMap>
 #include <QJsonObject>
@@ -222,9 +222,9 @@ private:
     QWidget*           m_aiCustomModelsCard = nullptr;
     QComboBox*         m_aiModelCombo      = nullptr;
     QPushButton*       m_fetchModelsBtn    = nullptr;
-    ElaText*           m_aiErrorLabel      = nullptr;
+    SnapUi::TextLabel*           m_aiErrorLabel      = nullptr;
     QWidget*           m_aiErrorRow        = nullptr;
-    ElaText*           m_aiParamHint       = nullptr;   // 服务商能力/来源文档提示条
+    SnapUi::TextLabel*           m_aiParamHint       = nullptr;   // 服务商能力/来源文档提示条
     QWidget*           m_aiParamHintRow    = nullptr;
     QSpinBox*          m_aiResponseIdleTimeout = nullptr;
     QSpinBox*          m_aiTimeout         = nullptr;

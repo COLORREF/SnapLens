@@ -39,24 +39,6 @@ QString defaultSaveDir()
         QDir(pics.isEmpty() ? QDir::homePath() : pics).filePath("SnapLens"));
 }
 
-/// QKeySequenceEdit 无法跟随 ElaTheme，套一层 Fluent 外壳；out 返回内层控件。
-QWidget* makeHotkeyField(const QString& sequence, QKeySequenceEdit** out, QWidget* parent)
-{
-    auto* edit = new QKeySequenceEdit(QKeySequence(sequence));
-    edit->setClearButtonEnabled(true);
-    if (out) *out = edit;
-    auto* host = inputShell(edit, parent);
-    host->setMinimumWidth(240);
-    return host;
-}
-
-QColor errorColor()
-{
-    return eTheme->getThemeMode() == ElaThemeType::Dark
-               ? QColor(QStringLiteral("#FF99A4"))
-               : QColor(QStringLiteral("#C42B1C"));
-}
-
 } // namespace
 
 // ============================================================================
@@ -80,8 +62,6 @@ SetupStep::SetupStep(const QString& title, const QString& subtitle,
 
     auto* content = new QWidget();
     content->setObjectName(QStringLiteral("SnapWizardStepContent"));
-    content->setStyleSheet(QStringLiteral(
-        "QWidget#SnapWizardStepContent { background: transparent; }"));
 
     m_body = new QVBoxLayout(content);
     m_body->setContentsMargins(Dim::PageHMargin, 4, Dim::PageHMargin, 24);
@@ -95,6 +75,7 @@ SetupStep::SetupStep(const QString& title, const QString& subtitle,
     m_body->addSpacing(10);
 
     scroll->setWidget(content);
+    content->setAutoFillBackground(false);
     outer->addWidget(scroll);
 }
 
@@ -168,8 +149,8 @@ HotkeyStep::HotkeyStep(QWidget* parent)
     : SetupStep("截图快捷键", "设置触发截图的全局快捷键。",
                 "该快捷键在任意程序前台时都有效，建议使用不易被占用的组合。", parent)
 {
-    body()->addWidget(row("快捷键", "点击输入框后直接按下想要的组合键",
-                          makeHotkeyField("Ctrl+Shift+Z", &m_hotkeyEdit, this), this));
+    m_hotkeyEdit = new ShortcutEdit("Ctrl+Shift+Z", this);
+    body()->addWidget(row("快捷键", "点击输入框后直接按下想要的组合键", m_hotkeyEdit, this));
     body()->addWidget(detailText("默认 Ctrl+Shift+Z，可按需修改。", this));
     body()->addStretch();
 }
@@ -261,14 +242,10 @@ AiStep::AiStep(QWidget* parent)
     m_errorRow = new QWidget(this);
     auto* errLayout = new QHBoxLayout(m_errorRow);
     errLayout->setContentsMargins(12, 8, 12, 8);
-    m_errorLabel = new ElaText(m_errorRow);
+    m_errorLabel = new SnapUi::TextLabel(m_errorRow);
     m_errorLabel->setTextPixelSize(12);
-    m_errorLabel->setIsWrapAnywhere(true);
-    bindTheme(m_errorLabel, [this] {
-        m_errorLabel->setStyleSheet(
-            QStringLiteral("background: transparent; color: %1;")
-                .arg(errorColor().name(QColor::HexArgb)));
-    });
+    m_errorLabel->setWordWrap(true);
+    m_errorLabel->setTone(TextTone::Error);
     errLayout->addWidget(m_errorLabel);
     m_errorRow->setVisible(false);
     body()->addWidget(m_errorRow);
@@ -489,9 +466,9 @@ FinishStep::FinishStep(QWidget* parent)
 {
     auto* panel = new PanelCard("配置汇总",
                                 "所有项稍后都可以在「设置」中修改。", this);
-    m_summary = new ElaText(panel);
+    m_summary = new SnapUi::TextLabel(panel);
     m_summary->setTextPixelSize(13);
-    m_summary->setIsWrapAnywhere(true);
+    m_summary->setWordWrap(true);
     m_summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
     panel->setContent(m_summary);
     body()->addWidget(panel);
@@ -677,7 +654,6 @@ SetupWizard::SetupWizard(NotifyManager* notifyManager, QWidget* parent)
                            ? ThemeMode::Light : ThemeMode::Dark);
     });
     goToStep(0);
-    polishPopup(this);
 }
 
 void SetupWizard::buildUi()
@@ -694,16 +670,8 @@ void SetupWizard::buildUi()
     columns->setSpacing(0);
 
     // ── 左侧：品牌 + 步骤 ──
-    auto* railPanel = new QWidget(this);
+    auto* railPanel = new RailPanel(this);
     railPanel->setObjectName(QStringLiteral("SnapWizardRail"));
-    railPanel->setAttribute(Qt::WA_StyledBackground, true);
-    railPanel->setFixedWidth(244);
-    bindTheme(railPanel, [railPanel] {
-        railPanel->setStyleSheet(QStringLiteral(
-            "QWidget#SnapWizardRail { background: %1; border-right: 1px solid %2; }")
-            .arg(colorRail().name(QColor::HexArgb),
-                 colorBorder().name(QColor::HexArgb)));
-    });
 
     auto* railLayout = new QVBoxLayout(railPanel);
     railLayout->setContentsMargins(20, 52, 16, 14);
@@ -714,7 +682,6 @@ void SetupWizard::buildUi()
     auto* logo = new QLabel(railPanel);
     logo->setPixmap(makeAppIcon(44));
     logo->setFixedSize(44, 44);
-    logo->setStyleSheet(QStringLiteral("background: transparent;"));
     brand->addWidget(logo);
     auto* brandText = new QVBoxLayout();
     brandText->setContentsMargins(0, 2, 0, 0);
@@ -744,7 +711,6 @@ void SetupWizard::buildUi()
     mainLayout->setSpacing(0);
 
     m_stack = new QStackedWidget(main);
-    m_stack->setStyleSheet(QStringLiteral("QStackedWidget { background: transparent; }"));
     mainLayout->addWidget(m_stack, 1);
     mainLayout->addWidget(separator(Qt::Horizontal, main));
 

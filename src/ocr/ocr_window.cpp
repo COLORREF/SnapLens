@@ -62,7 +62,6 @@ OcrWindow::OcrWindow(const QPixmap& pixmap, Settings* settings,
     addCentralWidget(m_page);
     setCurrentStackIndex(1);
     m_page->input()->setImage(pixmap);
-    polishPopup(this);
 }
 
 void OcrWindow::closeEvent(QCloseEvent* event)

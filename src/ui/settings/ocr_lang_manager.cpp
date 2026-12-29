@@ -1,5 +1,5 @@
 #include "ocr_lang_manager.h"
-#include "snapkit.h"
+#include "ui/snapkit.h"
 #include "ocr/language_packs.h"
 #include "notify/notify_manager.h"
 #include <QDir>
@@ -15,9 +15,9 @@ using namespace SnapUi;
 static const QString languageRepo = QStringLiteral("tesseract-ocr/tessdata_fast");
 
 /// 卡片内部的小分组标题（比页面分区标题低一级）。
-static ElaText* makeGroupLabel(const QString& text, QWidget* parent)
+static SnapUi::TextLabel* makeGroupLabel(const QString& text, QWidget* parent)
 {
-    auto* label = new ElaText(text, parent);
+    auto* label = new SnapUi::TextLabel(text, parent);
     label->setTextPixelSize(13);
     QFont font = label->font();
     font.setWeight(QFont::DemiBold);
@@ -205,16 +205,13 @@ static QWidget* downloadDetails(const QString& url, const QString& path, QWidget
     grid->setColumnStretch(1, 1);
 
     const QString repoUrl = "https://github.com/" + languageRepo;
-    auto* repo = new ElaText(details);
+    auto* repo = new SnapUi::TextLabel(details);
     repo->setTextPixelSize(13);
     repo->setWordWrap(false);
     repo->setTextFormat(Qt::RichText);
     repo->setTextInteractionFlags(Qt::TextBrowserInteraction | Qt::TextSelectableByKeyboard);
     repo->setOpenExternalLinks(true);
-    bindTheme(repo, [repo, repoUrl] {
-        repo->setText(QStringLiteral(R"(<a href="%1" style="color:%2">%1</a>)")
-                          .arg(repoUrl, colorPrimary().name()));
-    });
+    repo->setText(QStringLiteral(R"(<a href="%1">%1</a>)").arg(repoUrl));
     grid->addWidget(makeGroupLabel("GitHub 仓库", details), 0, 0);
     grid->addWidget(repo, 0, 1);
 

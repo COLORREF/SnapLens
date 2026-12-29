@@ -149,7 +149,7 @@ private:
     QLineEdit*   m_apiBaseEdit = nullptr;
     QComboBox*   m_modelCombo = nullptr;
     QPushButton* m_fetchModelsBtn = nullptr;
-    ElaText*     m_errorLabel = nullptr;
+    SnapUi::TextLabel*     m_errorLabel = nullptr;
     QWidget*     m_errorRow = nullptr;
     QComboBox*   m_targetLangCombo = nullptr;
 
@@ -199,7 +199,7 @@ public:
     void setSummary(const QString& text);
 
 private:
-    ElaText* m_summary = nullptr;
+    SnapUi::TextLabel* m_summary = nullptr;
 };
 
 // ============================================================================
@@ -230,7 +230,7 @@ private:
 
     StepRail*        m_rail = nullptr;
     QStackedWidget*  m_stack = nullptr;
-    ElaText*         m_progressLabel = nullptr;
+    SnapUi::TextLabel*         m_progressLabel = nullptr;
     QPushButton*     m_backBtn = nullptr;
     QPushButton*     m_nextBtn = nullptr;
     QPushButton*     m_cancelBtn = nullptr;

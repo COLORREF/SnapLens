@@ -3,16 +3,16 @@
 #include <QSignalBlocker>
 #include <QDateTime>
 #include "settings_view.h"
-#include "color_picker.h"
-#include "snapkit.h"
-#include "../settings.h"
-#include "../notify/notify_manager.h"
+#include "ui/widgets/color_picker.h"
+#include "ui/snapkit.h"
+#include "settings.h"
+#include "notify/notify_manager.h"
 #include "ocr_lang_manager.h"
-#include "../translate/providers.h"
-#include "../translate/ai_client.h"
-#include "../translate/ai_request_options.h"
-#include "../translate/model_capabilities.h"
-#include "../log/log_manager.h"
+#include "translate/providers.h"
+#include "translate/ai_client.h"
+#include "translate/ai_request_options.h"
+#include "translate/model_capabilities.h"
+#include "log/log_manager.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -45,26 +45,11 @@ using namespace SnapUi;
 
 namespace {
 
-/// 与 ElaLineEdit 观感对齐的热键录入框。
-/// QKeySequenceEdit 是原生控件、无法跟随 ElaTheme，因此套一层 Fluent 外壳。
-/// out 返回内层的 QKeySequenceEdit，供读写快捷键序列。
-QWidget* makeHotkeyField(const QString& sequence, QKeySequenceEdit** out, QWidget* parent)
+SnapUi::TextLabel* makeNoteLabel(const QString& text, QWidget* parent)
 {
-    auto* edit = new QKeySequenceEdit(QKeySequence(sequence));
-    edit->setMaximumSequenceLength(1);
-    edit->setClearButtonEnabled(true);
-    edit->setToolTip("点击后直接按下想要的组合键");
-    if (out) *out = edit;
-    auto* host = inputShell(edit, parent);
-    host->setMinimumWidth(240);
-    return host;
-}
-
-ElaText* makeNoteLabel(const QString& text, QWidget* parent)
-{
-    auto* label = new ElaText(text, parent);
+    auto* label = new SnapUi::TextLabel(text, parent);
     label->setTextPixelSize(12);
-    label->setIsWrapAnywhere(true);
+    label->setWordWrap(true);
     makeSecondaryText(label);
     return label;
 }
@@ -96,7 +81,6 @@ SettingsView::SettingsView(Settings* settings, NotifyManager* notifyManager, QWi
     buildUi();
     buildResetTable();
     loadFromSettings();
-    polishPopup(this);
 }
 
 SettingsView::~SettingsView() = default;  // unique_ptr<ApiClient> 在此处析构（完整类型）
@@ -182,7 +166,6 @@ QWidget* SettingsView::buildBody()
     m_nav->setIsAllowPageOpenInNewWindow(false);
     sidebarLayout->addWidget(m_nav);
     m_stack = new QStackedWidget(body);
-    m_stack->setStyleSheet("QStackedWidget { background: transparent; }");
 
     struct PageDef {
         const char* id;
@@ -308,9 +291,8 @@ QWidget* SettingsView::buildScreenshotTab()
     auto* page = new SettingsPage("截图", "全局热键、十字准星与截图工具条的外观。");
 
     page->addSection("快捷键与工具条");
-    m_hotkeyEdit = nullptr;
-    page->addBlock(row("截图快捷键", "任意程序前台时均可触发",
-                       makeHotkeyField(m_settings->hotkey, &m_hotkeyEdit, page), page));
+    m_hotkeyEdit = new ShortcutEdit(m_settings->hotkey, page);
+    page->addBlock(row("截图快捷键", "任意程序前台时均可触发", m_hotkeyEdit, page));
     page->addBlock(sliderRow("工具条不透明度", "浮动工具条的不透明度",
                              m_settings->toolbar_opacity, 1, 100, "%",
                              &m_toolbarOpacity, page));
@@ -552,17 +534,14 @@ QWidget* SettingsView::buildLabelsTab()
             [this](bool) { refreshLabelsPage(); });
 
     page->addSection("取色复制", "截图状态下按快捷键即可把光标下的颜色放进剪贴板。");
-    m_copyColorKeyEdit = nullptr;
-    page->addBlock(row("复制颜色快捷键", {},
-                       makeHotkeyField(m_settings->copy_color_key,
-                                       &m_copyColorKeyEdit, page), page));
+    m_copyColorKeyEdit = new ShortcutEdit(m_settings->copy_color_key, page);
+    page->addBlock(row("复制颜色快捷键", {}, m_copyColorKeyEdit, page));
     page->addBlock(comboRow("切换颜色格式快捷键", "同步切换标签与复制格式（RGB / Hex）",
         {"Shift（单独按下）", "自定义快捷键"}, m_settings->color_format_key == "Shift" ? 0 : 1,
         &m_colorFormatKeyMode, page));
-    auto* formatKeyRow = row("自定义切换快捷键", {},
-        makeHotkeyField(m_settings->color_format_key == "Shift" ? QString() : m_settings->color_format_key,
-                        &m_colorFormatKeyEdit, page), page);
-    m_colorFormatKeyEdit->setMaximumSequenceLength(1);
+    m_colorFormatKeyEdit = new ShortcutEdit(
+        m_settings->color_format_key == "Shift" ? QString() : m_settings->color_format_key, page);
+    auto* formatKeyRow = row("自定义切换快捷键", {}, m_colorFormatKeyEdit, page);
     m_colorFormatKeyEdit->setObjectName("colorFormatKeyEdit");
     m_colorFormatKeyMode->setObjectName("colorFormatKeyMode");
     page->addBlock(formatKeyRow);

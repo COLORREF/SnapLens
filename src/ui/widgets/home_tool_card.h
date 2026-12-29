@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tool_definition.h"
+#include "ui/tool_definition.h"
 #include <QPushButton>
 
 class QLabel;
@@ -12,6 +12,7 @@ public:
     explicit HomeToolCard(const ToolDefinition& tool, QWidget* parent = nullptr);
 
 protected:
+    void paintEvent(QPaintEvent*) override;
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
     void focusInEvent(QFocusEvent* event) override;

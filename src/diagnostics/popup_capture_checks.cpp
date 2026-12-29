@@ -1,18 +1,22 @@
+#include "ui/dialogs/close_dialog.h"
 #include "regression_checks.h"
 #include "capture/overlay.h"
 #include "capture/snip_session.h"
 #include "capture/toolbar.h"
 #include "platform/hotkey.h"
 #include "settings.h"
-#include "ui/color_picker.h"
+#include "ui/widgets/color_picker.h"
 #include "ui/main_window.h"
-#include "ui/settings_view.h"
+#include "ui/settings/settings_view.h"
 
+#include <ElaColorPicker.h>
 #include <QApplication>
+#include <QMouseEvent>
 #include <QComboBox>
 #include <QEventLoop>
 #include <QFileDialog>
 #include <QTimer>
+#include <QSlider>
 
 namespace {
 void waitForUi(int ms)

@@ -127,7 +127,7 @@ bool runContentDialog(QWidget* host, const QString& title, const QString& messag
     auto* heading = SnapUi::sectionHeader(title, content);
     layout->addWidget(heading);
 
-    auto* body = new ElaText(message, content);
+    auto* body = new SnapUi::TextLabel(message, content);
     body->setTextFormat(Qt::PlainText);
     body->setTextPixelSize(13);
     body->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -136,7 +136,7 @@ bool runContentDialog(QWidget* host, const QString& title, const QString& messag
     const auto metrics = body->fontMetrics();
     const int naturalWidth = qMax(heading->sizeHint().width(), metrics.size(0, message).width() + 4);
     const int width = qMax(qBound(256, naturalWidth, 400), details ? details->minimumSizeHint().width() : 0);
-    body->setIsWrapAnywhere(naturalWidth > width);
+    body->setWordWrap(naturalWidth > width);
     const auto textHeight = [&metrics, &message](int lineWidth) {
         return metrics.boundingRect(QRect(0, 0, lineWidth, 0),
             Qt::TextWordWrap | Qt::TextWrapAnywhere, message).height();
@@ -150,11 +150,12 @@ bool runContentDialog(QWidget* host, const QString& title, const QString& messag
         auto* scroll = new QScrollArea(content);
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        scroll->setStyleSheet("QScrollArea { background: transparent; }");
+        scroll->viewport()->setAutoFillBackground(false);
         scroll->setFixedSize(width, maxHeight);
         const int lineWidth = width - scroll->verticalScrollBar()->sizeHint().width() - 4;
         body->setFixedSize(lineWidth, textHeight(lineWidth));
         scroll->setWidget(body);
+        body->setAutoFillBackground(false);
         layout->addWidget(scroll);
     }
     if (details) layout->addWidget(details);

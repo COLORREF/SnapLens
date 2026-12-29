@@ -10,7 +10,7 @@
 #include "notify/notify_manager.h"
 #include "ui/tray_icon.h"
 #include "ui/pin_window.h"
-#include "ui/settings_view.h"
+#include "ui/settings/settings_view.h"
 #include "ui/snapkit.h"
 #include "capture/snip_session.h"
 #include "ui/image_input.h"

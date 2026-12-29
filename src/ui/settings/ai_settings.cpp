@@ -13,17 +13,6 @@
 
 using namespace SnapUi;
 
-namespace {
-/// WinUI3 的错误语义色（ElaTheme 未提供，按主题给一对）。
-QColor errorColor()
-{
-    return eTheme->getThemeMode() == ElaThemeType::Dark
-               ? QColor(QStringLiteral("#FF99A4"))
-               : QColor(QStringLiteral("#C42B1C"));
-}
-
-}
-
 // 页面：AI 服务
 // ============================================================================
 
@@ -116,14 +105,10 @@ QWidget* SettingsView::buildAiSettingsTab()
     m_aiErrorRow = new QWidget(page);
     auto* errLayout = new QHBoxLayout(m_aiErrorRow);
     errLayout->setContentsMargins(12, 8, 12, 8);
-    m_aiErrorLabel = new ElaText(m_aiErrorRow);
+    m_aiErrorLabel = new SnapUi::TextLabel(m_aiErrorRow);
     m_aiErrorLabel->setTextPixelSize(12);
-    m_aiErrorLabel->setIsWrapAnywhere(true);
-    bindTheme(m_aiErrorLabel, [this] {
-        m_aiErrorLabel->setStyleSheet(
-            QStringLiteral("background: transparent; color: %1;")
-                .arg(errorColor().name(QColor::HexArgb)));
-    });
+    m_aiErrorLabel->setWordWrap(true);
+    m_aiErrorLabel->setTone(TextTone::Error);
     errLayout->addWidget(m_aiErrorLabel);
     m_aiErrorRow->setVisible(false);
     page->addBlock(m_aiErrorRow, 0);
@@ -133,15 +118,10 @@ QWidget* SettingsView::buildAiSettingsTab()
     m_aiParamHintRow = new QWidget(page);
     auto* hintLayout = new QHBoxLayout(m_aiParamHintRow);
     hintLayout->setContentsMargins(12, 8, 12, 8);
-    m_aiParamHint = new ElaText(m_aiParamHintRow);
+    m_aiParamHint = new SnapUi::TextLabel(m_aiParamHintRow);
     m_aiParamHint->setTextPixelSize(12);
-    m_aiParamHint->setIsWrapAnywhere(true);
-    bindTheme(m_aiParamHint, [this] {
-        m_aiParamHint->setStyleSheet(QStringLiteral("background: transparent; color: %1;")
-                                         .arg(eTheme->getThemeMode() == ElaThemeType::Dark
-                                                  ? QStringLiteral("#9DA5B2")
-                                                  : QStringLiteral("#5A5F6A")));
-    });
+    m_aiParamHint->setWordWrap(true);
+    m_aiParamHint->setTone(TextTone::Hint);
     hintLayout->addWidget(m_aiParamHint);
     page->addBlock(m_aiParamHintRow, 0);
 

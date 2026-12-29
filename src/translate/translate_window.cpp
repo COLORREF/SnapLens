@@ -56,7 +56,6 @@ TranslateWindow::TranslateWindow(const QPixmap& pixmap, Settings* settings,
     if (autoTranslate && !settings->ai_prefer_image && ready) {
         m_page->startTranslation();
     }
-    polishPopup(this);
 }
 
 void TranslateWindow::closeEvent(QCloseEvent* event)
@@ -177,7 +176,6 @@ ImageTranslationPage::ImageTranslationPage(Settings* settings, NotifyManager* no
     m_pivot->setCurrentIndex(0);
 
     m_stack = new QStackedWidget(textPanel);
-    m_stack->setStyleSheet(QStringLiteral("QStackedWidget { background: transparent; }"));
 
     m_transEdit = new ElaPlainTextEdit();
     m_transEdit->setReadOnly(true);

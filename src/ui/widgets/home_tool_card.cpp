@@ -1,10 +1,11 @@
-#include "home_tool_card.h"
-#include "snapkit.h"
+#include "ui/widgets/home_tool_card.h"
+#include "ui/snapkit.h"
 
 #include <QEnterEvent>
 #include <QFocusEvent>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
 #include <QVBoxLayout>
 
 HomeToolCard::HomeToolCard(const ToolDefinition& tool, QWidget* parent)
@@ -15,7 +16,7 @@ HomeToolCard::HomeToolCard(const ToolDefinition& tool, QWidget* parent)
     setFocusPolicy(Qt::StrongFocus);
     setAccessibleName(tool.title);
     setAccessibleDescription(tool.description + QStringLiteral("。") + tool.detail);
-    setMinimumSize(260, 176);
+    setMinimumSize(SnapUi::Dim::ToolCardWidth, SnapUi::Dim::ToolCardHeight);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setFlat(true);
 
@@ -47,20 +48,22 @@ HomeToolCard::HomeToolCard(const ToolDefinition& tool, QWidget* parent)
     layout->addWidget(m_detail);
     updateDetail();
 
-    SnapUi::bindTheme(this, [this] {
-        const auto border = SnapUi::colorBorder().name(QColor::HexArgb);
-        const auto surface = SnapUi::colorSurface().name(QColor::HexArgb);
-        const auto accent = SnapUi::colorPrimary().name(QColor::HexArgb);
-        setStyleSheet(QStringLiteral(
-            "QPushButton#homeToolCard { background: %1; border: 1px solid %2; border-radius: 9px; text-align: left; }"
-            "QPushButton#homeToolCard:hover, QPushButton#homeToolCard:focus { border: 2px solid %3; }"
-        ).arg(surface, border, accent));
-    });
+    SnapUi::bindTheme(this, [this] { update(); });
+}
+
+void HomeToolCard::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    const bool highlighted = m_hovered || hasFocus();
+    SnapUi::paintPanel(painter, rect(), SnapUi::Dim::ToolCardRadius, SnapUi::colorSurface(),
+                       highlighted ? SnapUi::colorPrimary() : SnapUi::colorBorder(),
+                       highlighted ? SnapUi::Dim::FocusWidth : SnapUi::Dim::FrameWidth);
 }
 
 void HomeToolCard::updateDetail()
 {
     m_detail->setVisible(m_hovered || hasFocus());
+    update();
 }
 
 void HomeToolCard::enterEvent(QEnterEvent* event)

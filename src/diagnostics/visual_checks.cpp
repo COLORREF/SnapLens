@@ -1,10 +1,11 @@
+#include "ui/dialogs/close_dialog.h"
 #include "visual_checks.h"
 #include "settings.h"
 #include "notify/notify_manager.h"
 #include "ui/main_window.h"
-#include "ui/ocr_lang_manager.h"
+#include "ui/settings/ocr_lang_manager.h"
 #include "translate/translation_page.h"
-#include "ui/settings_view.h"
+#include "ui/settings/settings_view.h"
 #include "ui/setup_wizard.h"
 #include "ui/snapkit.h"
 #include "capture/toolbar.h"
@@ -64,7 +65,7 @@ void checkDownloadDialog(QWidget* modal, const QString& path, QStringList& failu
 
     const QString repo = "https://github.com/tesseract-ocr/tessdata_fast";
     QString activated;
-    for (auto* link : modal->findChildren<ElaText*>()) {
+    for (auto* link : modal->findChildren<SnapUi::TextLabel*>()) {
         if (!link->openExternalLinks()) continue;
         link->setOpenExternalLinks(false);
         const auto connection = QObject::connect(link, &QLabel::linkActivated, link,

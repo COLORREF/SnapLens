@@ -1,3 +1,4 @@
+#include "ui/widgets/capture_button.h"
 #include "image_input.h"
 #include "capture_options.h"
 #include "zoomable_view.h"
