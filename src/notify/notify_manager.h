@@ -108,7 +108,7 @@ public:
 
     // ---- 不受设置控制的弹窗 ----
     bool confirm(const QString& title, const QString& message,
-                 QWidget* parent = nullptr);
+                 QWidget* parent = nullptr, const QString& acceptText = QStringLiteral("确定"));
     void warn(const QString& title, const QString& message,
               QWidget* parent = nullptr);
     void info(const QString& title, const QString& message,

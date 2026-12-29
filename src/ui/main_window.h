@@ -18,13 +18,11 @@ class CloseDialog : public ElaDialog
 public:
     explicit CloseDialog(QWidget* parent = nullptr);
 
-    /// Returns (toTray, remember). toTray=QString() if cancelled.
+    /// Returns (toTray, remember). toTray is invalid if cancelled.
     static std::pair<QVariant, bool> ask(QWidget* parent);
 
 private:
     void done(bool toTray);
-    QPushButton* m_btnTray    = nullptr;
-    QPushButton* m_btnExit    = nullptr;
     QCheckBox*   m_remember   = nullptr;
     bool         m_result     = false;    // true = to tray
     bool         m_decided    = false;    // false = cancelled
@@ -40,6 +38,7 @@ public:
     bool isBusy() const;
     ImageInput* activeCaptureTarget() const;
     void showSettings(const QString& category = {});
+    bool confirmExit();
     void prepareForQuit();
     SettingsView* settingsView() const { return m_settingsView; }
 signals:

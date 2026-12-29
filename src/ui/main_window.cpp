@@ -37,30 +37,33 @@ using namespace SnapUi;
 CloseDialog::CloseDialog(QWidget* parent)
     : ElaDialog(parent)
 {
-    setWindowTitle("SnapLens");
-    setFixedSize(500, 280);
+    setWindowTitle("关闭 SnapLens");
     setIsDefaultClosed(false);
     setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
+
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(24, 48, 24, 20);
-    layout->setSpacing(12);
-    layout->addWidget(sectionHeader("关闭 SnapLens", this));
-    layout->addWidget(detailText("后台运行会保留截图快捷键和托盘入口。退出程序将停止所有任务。", this));
+    layout->setSizeConstraint(QLayout::SetFixedSize);
+    layout->setContentsMargins(16, 12, 16, 16);
+    layout->setSpacing(8);
+    layout->addWidget(pageSubtitle("后台运行可保留截图快捷键和托盘入口。\n"
+                                   "退出程序将停止所有任务。", this));
     m_remember = new ElaCheckBox("记住我的选择，下次不再询问", this);
     layout->addWidget(m_remember);
-    layout->addStretch();
+
     auto* actions = new QHBoxLayout();
+    actions->setSpacing(8);
     auto* cancel = secondaryButton("取消", this);
-    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    auto* exitButton = secondaryButton("退出程序", this);
+    auto* tray = primaryButton("后台运行", this);
+    tray->setEnabled(QSystemTrayIcon::isSystemTrayAvailable());
     actions->addWidget(cancel);
-    m_btnExit = secondaryButton("退出程序", this);
-    connect(m_btnExit, &QPushButton::clicked, this, [this] { done(false); });
-    actions->addWidget(m_btnExit);
-    m_btnTray = primaryButton("后台运行", this);
-    connect(m_btnTray, &QPushButton::clicked, this, [this] { done(true); });
-    m_btnTray->setEnabled(QSystemTrayIcon::isSystemTrayAvailable());
-    actions->addWidget(m_btnTray);
+    actions->addWidget(exitButton);
+    actions->addWidget(tray);
     layout->addLayout(actions);
+
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(exitButton, &QPushButton::clicked, this, [this] { done(false); });
+    connect(tray, &QPushButton::clicked, this, [this] { done(true); });
     connect(this, &ElaDialog::closeButtonClicked, this, &QDialog::reject);
 }
 
@@ -233,6 +236,14 @@ ImageInput* MainWindow::activeCaptureTarget() const
     if (m_imageTranslationPage->isVisible() && !m_imageTranslationPage->isBusy())
         return m_imageTranslationPage->input();
     return nullptr;
+}
+
+bool MainWindow::confirmExit()
+{
+    NotifyManager fallback;
+    auto* notify = m_notifyManager ? m_notifyManager : &fallback;
+    return notify->confirm("退出 SnapLens？", "退出后将停止所有任务并停用截图快捷键。",
+                           this, "退出程序");
 }
 
 void MainWindow::prepareForQuit()

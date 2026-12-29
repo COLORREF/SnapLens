@@ -281,7 +281,7 @@ void AppController::quitApp()
     m_quitPromptOpen = true;
     showMainWindow();
     // The tray exit action confirms once; the window decision already confirmed.
-    bool confirmed = _notifyManager->confirm("退出确认", "确定要退出 SnapLens 吗？");
+    const bool confirmed = m_mainWindow->confirmExit();
     m_quitPromptOpen = false;
     if (!confirmed) return;
 

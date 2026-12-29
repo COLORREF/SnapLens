@@ -7,10 +7,11 @@
 #include <QApplication>
 #include <QVBoxLayout>
 
-#include "ui/ela_widgets.h"
+#include "ui/snapkit.h"
 #include <QDialog>
 #include <QWidget>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QScreen>
 
 // ============================================================================
@@ -121,37 +122,43 @@ bool runContentDialog(QWidget* host, const QString& title, const QString& messag
     auto* content = new QWidget(dialog);
     content->setAttribute(Qt::WA_TranslucentBackground);
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(24, 22, 24, 14);
-    layout->setSpacing(12);
-    auto* titleText = new ElaText(title, content);
-    titleText->setTextPixelSize(19);
-    layout->addWidget(titleText);
+    layout->setContentsMargins(24, 16, 24, 16);
+    layout->setSpacing(8);
+    auto* heading = SnapUi::sectionHeader(title, content);
+    layout->addWidget(heading);
 
-    auto* scroll = new QScrollArea(content);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setStyleSheet("QScrollArea { background: transparent; }");
-    auto* body = new QWidget(scroll);
-    body->setAttribute(Qt::WA_TranslucentBackground);
-    body->setStyleSheet(QStringLiteral("background: transparent;"));
-    auto* bodyLayout = new QVBoxLayout(body);
-    bodyLayout->setContentsMargins(0, 0, 4, 0);
-    auto* bodyText = new ElaText(message, body);
-    bodyText->setTextPixelSize(13);
-    bodyText->setIsWrapAnywhere(true);
-    bodyText->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    bodyText->setMinimumWidth(360);
-    bodyText->setMaximumWidth(520);
-    bodyLayout->addWidget(bodyText);
-    scroll->setWidget(body);
-    const int wantedHeight = qMax(50, bodyText->heightForWidth(520) + 12);
-    const int availableHeight = host->screen() ? host->screen()->availableGeometry().height() : 800;
-    scroll->setFixedHeight(qMin(wantedHeight, qMin(260, availableHeight / 2)));
-    layout->addWidget(scroll);
+    auto* body = new ElaText(message, content);
+    body->setTextFormat(Qt::PlainText);
+    body->setTextPixelSize(13);
+    body->setIsWrapAnywhere(true);
+    body->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    // 与 ElaText 的绘制方式一致，长网址和路径也可以在任意字符处换行。
+    const auto metrics = body->fontMetrics();
+    const int naturalWidth = qMax(heading->sizeHint().width(), metrics.size(0, message).width() + 4);
+    const int width = qBound(256, naturalWidth, 400);
+    const auto textHeight = [&metrics, &message](int lineWidth) {
+        return metrics.boundingRect(QRect(0, 0, lineWidth, 0),
+            Qt::TextWordWrap | Qt::TextWrapAnywhere, message).height();
+    };
+    const int height = textHeight(width);
+    const int maxHeight = qMin(220, host->screen()->availableGeometry().height() / 2);
+    if (height <= maxHeight) {
+        body->setFixedSize(width, height);
+        layout->addWidget(body);
+    } else {
+        auto* scroll = new QScrollArea(content);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setStyleSheet("QScrollArea { background: transparent; }");
+        scroll->setFixedSize(width, maxHeight);
+        const int lineWidth = width - scroll->verticalScrollBar()->sizeHint().width() - 4;
+        body->setFixedSize(lineWidth, textHeight(lineWidth));
+        scroll->setWidget(body);
+        layout->addWidget(scroll);
+    }
     dialog->setCentralWidget(content);
-    dialog->setFixedSize(600, 22 + titleText->sizeHint().height() + 12
-                               + scroll->height() + 14 + 60);
+    dialog->layout()->setSizeConstraint(QLayout::SetFixedSize);
     const bool accepted = dialog->exec() == QDialog::Accepted;
     dialog->deleteLater();
     return accepted;
@@ -254,10 +261,10 @@ void NotifyManager::notify(const QString& notifyId, const QString& title,
 // ============================================================================
 
 bool NotifyManager::confirm(const QString& title, const QString& message,
-                            QWidget* parent)
+                            QWidget* parent, const QString& acceptText)
 {
     return runContentDialog(dialogHost(parent, m_defaultParent), title, message,
-                            QStringLiteral("确定"), QStringLiteral("取消"));
+                            acceptText, QStringLiteral("取消"));
 }
 
 void NotifyManager::warn(const QString& title, const QString& message,
