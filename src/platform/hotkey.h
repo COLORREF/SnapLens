@@ -10,11 +10,12 @@
 
 #include <QObject>
 #include <QAbstractNativeEventFilter>
+#include <QWindow>
 #include <Windows.h>
 
 #include "platform_base.h"
 
-// 在 Qt GUI 线程处理 WM_HOTKEY，不需要轮询线程或隐藏窗口。
+// 将热键绑定到 GUI 线程的隐藏窗口，原生文件对话框的消息循环也能转发 WM_HOTKEY。
 class Win32HotkeyProvider : public IHotkeyProvider, public QAbstractNativeEventFilter
 {
     Q_OBJECT
@@ -25,6 +26,7 @@ public:
 
     bool start(const QString& sequence_text) override;
     void stop() override;
+    HWND registrationWindow() const { return reinterpret_cast<HWND>(m_receiver.winId()); }
     int registrationId() const { return m_id; }
 
 private:
@@ -33,6 +35,7 @@ private:
     static UINT qt_key_to_vk(Qt::Key key);
 
     bool nativeEventFilter(const QByteArray& type, void* message, qintptr* result) override;
+    QWindow m_receiver;
     int m_id;
     bool m_registered = false;
 };

@@ -20,7 +20,7 @@ bool Win32HotkeyProvider::start(const QString& sequence_text)
     stop();
     UINT modifiers, vk;
     if (!parse_sequence(sequence_text, modifiers, vk)) return false;
-    m_registered = RegisterHotKey(nullptr, m_id, modifiers, vk);
+    m_registered = RegisterHotKey(registrationWindow(), m_id, modifiers, vk);
     if (m_registered) QCoreApplication::instance()->installNativeEventFilter(this);
     return m_registered;
 }
@@ -29,14 +29,14 @@ void Win32HotkeyProvider::stop()
 {
     if (!m_registered) return;
     QCoreApplication::instance()->removeNativeEventFilter(this);
-    UnregisterHotKey(nullptr, m_id);
+    UnregisterHotKey(registrationWindow(), m_id);
     m_registered = false;
 }
 
 bool Win32HotkeyProvider::nativeEventFilter(const QByteArray&, void* message, qintptr*)
 {
     const auto* msg = static_cast<MSG*>(message);
-    if (msg->message != WM_HOTKEY || msg->hwnd || msg->wParam != WPARAM(m_id)) return false;
+    if (msg->message != WM_HOTKEY || msg->hwnd != registrationWindow() || msg->wParam != WPARAM(m_id)) return false;
     emit triggered();
     return true;
 }

@@ -474,8 +474,8 @@ int runRegressionChecks(QApplication& app)
         int activations = 0;
         QObject::connect(&first, &IHotkeyProvider::triggered, &first, [&] { ++activations; });
         auto dispatch = [&] {
-            PostThreadMessageW(GetCurrentThreadId(), WM_HOTKEY, first.registrationId(),
-                               MAKELPARAM(MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F23));
+            PostMessageW(first.registrationWindow(), WM_HOTKEY, first.registrationId(),
+                         MAKELPARAM(MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F23));
             settle(40);
         };
         dispatch();
