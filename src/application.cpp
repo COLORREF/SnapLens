@@ -181,9 +181,9 @@ void AppController::onTranslate(const QPixmap& pixmap)
     connect(m_translateWin, &TranslateWindow::closed, this, [this]() {
         m_translateWin = nullptr;
     });
-    connect(m_translateWin, &TranslateWindow::ocrSettingsRequested, this, [this] {
+    connect(m_translateWin, &TranslateWindow::settingsRequested, this, [this](const QString& category) {
         showMainWindow();
-        m_mainWindow->showSettings("ocr");
+        m_mainWindow->showSettings(category);
     });
     m_translateWin->show();
 }

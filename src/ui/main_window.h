@@ -7,6 +7,7 @@ class NotifyManager;
 class SettingsView;
 class TranslationPage;
 class OcrPage;
+class ImageTranslationPage;
 class ImageInput;
 class QGridLayout;
 class HomeToolCard;
@@ -52,6 +53,7 @@ private:
     QWidget* buildHomePage();
     void layoutHomeCards();
     OcrPage* m_ocrPage = nullptr;
+    ImageTranslationPage* m_imageTranslationPage = nullptr;
     Settings* m_settings;
     NotifyManager* m_notifyManager;
     SettingsView* m_settingsView = nullptr;

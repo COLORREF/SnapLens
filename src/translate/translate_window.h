@@ -17,49 +17,41 @@ class Settings;
 class AiModelSelector;
 class NotifyManager;
 class TranslateService;
-class ZoomableView;
+class ImageInput;
 
-/** @brief 截图翻译窗口；关闭或销毁时取消所属任务，任务自行完成收尾。 */
-class TranslateWindow : public ElaWindow
+class ImageTranslationPage : public QWidget
 {
     Q_OBJECT
-
 public:
-    explicit TranslateWindow(const QPixmap& pixmap, Settings* settings,
-                             bool autoTranslate = true,
-                             NotifyManager* notifyManager = nullptr,
-                             QWidget* parent = nullptr);
-    ~TranslateWindow() override;
-
-    // 是否有翻译任务正在运行（供设置保存时"下次生效"提示检测）
-    bool isBusy() const;
+    ImageTranslationPage(Settings* settings, NotifyManager* notifyManager, bool embedded, QWidget* parent);
+    ~ImageTranslationPage() override;
+    bool isBusy() const { return m_translating; }
+    ImageInput* input() const { return m_imageInput; }
+    void refreshSettings();
+    void prepareForQuit();
+    void startTranslation();
 
 signals:
-    void closed();
-    void ocrSettingsRequested();
-
-protected:
-    void closeEvent(QCloseEvent* event) override;
+    void settingsRequested(const QString& category);
 
 private slots:
     void onTranslated(const QString& text);
     void onOcrText(const QString& text);
     void onThinking(const QString& text);
     void onError(const QString& msg);
-    void startTranslation();
     void copyTranslated();
     void copyOcrText();
 
 private:
-    void buildUi();
+    void clearResults();
     void launchService();
     void updateInput(const QString& model);
     void setBusy(bool busy);
 
     AiModelSelector* m_aiSelector = nullptr;
-    QPixmap         m_pixmap;
     Settings*       m_settings;
-    bool            m_autoTranslate;
+    bool            m_preferImage;
+    QString         m_defaultLanguage;
     NotifyManager*  m_notifyManager;
 
     QComboBox*      m_input = nullptr;
@@ -70,7 +62,7 @@ private:
     QPushButton*    m_copyTransBtn = nullptr;
     QPushButton*    m_copyOcrBtn = nullptr;
     QLabel*         m_statusLabel = nullptr;
-    ZoomableView*   m_imageView = nullptr;
+    ImageInput*     m_imageInput = nullptr;
     ElaPivot*       m_pivot = nullptr;
     QStackedWidget* m_stack = nullptr;
     QPlainTextEdit* m_transEdit = nullptr;
@@ -82,7 +74,29 @@ private:
     // 成员自动置空，杜绝 closeEvent/startTranslation 访问悬空指针（use-after-free）。
     QPointer<TranslateService> m_service;
     bool m_translating = false;
+    bool m_refreshPending = false;
     QString m_ocrText;
+};
+
+// 保留全局截图工具栏的独立结果窗口，与主页共用同一翻译流程。
+class TranslateWindow : public ElaWindow
+{
+    Q_OBJECT
+public:
+    explicit TranslateWindow(const QPixmap& pixmap, Settings* settings,
+                             bool autoTranslate = true, NotifyManager* notifyManager = nullptr,
+                             QWidget* parent = nullptr);
+    bool isBusy() const { return m_page->isBusy(); }
+
+signals:
+    void closed();
+    void settingsRequested(const QString& category);
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    ImageTranslationPage* m_page;
 };
 
 #endif

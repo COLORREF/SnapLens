@@ -666,7 +666,7 @@ QWidget* SettingsView::buildTranslateTab()
     auto* page = new SettingsPage("翻译", "默认目标语言、翻译行为与提示词模板。");
 
     page->addSection("默认行为");
-    auto* langCard = new SettingsCard("默认目标语言", "截图翻译窗口打开时预选的语言", page);
+    auto* langCard = new SettingsCard("默认目标语言", "截图翻译页面和独立窗口预选的语言", page);
     m_aiTargetLangCombo = new ElaComboBox(langCard);
     m_aiTargetLangCombo->setEditable(true);
     m_aiTargetLangCombo->addItems({
@@ -682,12 +682,12 @@ QWidget* SettingsView::buildTranslateTab()
     langCard->addControl(m_aiTargetLangCombo);
     page->addBlock(langCard);
 
-    page->addBlock(toggleRow("截图翻译优先选择直接发图",
-                             "跳过本地 OCR。每次需在翻译窗口点击发送，完整选区将交给当前模型。",
+    page->addBlock(toggleRow("截图翻译优先发送图片",
+                             "发送完整图片前需手动确认。模型明确不支持图片时，自动切换为发送 OCR 文字。",
                              m_settings->ai_prefer_image, &m_aiPreferImage, page));
     m_aiPreferImage->setObjectName("aiPreferImage");
-    page->addBlock(toggleRow("翻译前先确认目标语言",
-                             "开启后截图翻译窗口不会自动开始，需要手动点击「开始翻译」",
+    page->addBlock(toggleRow("截图工具栏翻译前确认",
+                             "关闭后，工具栏弹窗可自动识别并发送文字。主页选图和直接发图始终需手动确认。",
                              m_settings->ai_confirm_before_translate,
                              &m_aiConfirmBefore, page));
     page->addBlock(toggleRow("流式显示译文与思考过程",

@@ -87,6 +87,10 @@ int runRegressionChecks(QApplication& app)
     check(QFile::exists(":/include/Font/ElaAwesome.ttf"), "embedded Ela icon font missing");
     const QString output = QDir::current().filePath("regression");
     QDir().mkpath(output);
+    check(window.findChildren<QPushButton*>("homeToolCard").size() == 3 &&
+          !window.property("tool.ocr").toString().isEmpty() &&
+          !window.property("tool.imageTranslate").toString().isEmpty(),
+          "home must offer text translation, OCR and screenshot translation");
     window.grab().save(output + "/home.png");
     window.showSettings("general");
     settle(400);
@@ -931,6 +935,75 @@ int runRegressionChecks(QApplication& app)
             window.grab().save(output + "/ocr-page.png");
         }
 
+        const auto previousSettings = settings;
+        settings = local;
+        settings.ai_model = "vision";
+        settings.ai_prefer_image = true;
+        const QJsonObject pageModels{
+            {"text-only", QJsonObject{{"input_modalities", QJsonArray{"text"}}, {"supports_reasoning", false}}},
+            {"vision", QJsonObject{{"input_modalities", QJsonArray{"text", "image"}},
+                                   {"supported_parameters", QJsonArray{"enable_thinking"}}}}};
+        settings.ai_model_metadata = QString::fromUtf8(QJsonDocument(QJsonObject{
+            {providerEndpoint(base, "models").toString(), QJsonObject{{"models", pageModels}}}
+        }).toJson());
+        window.settingsSaved();
+        window.navigation(window.property("tool.imageTranslate").toString());
+        auto* page = window.findChild<ImageTranslationPage*>();
+        deadline.restart();
+        while (page && !page->isVisible() && deadline.elapsed() < 2000) settle(20);
+        check(page && page->isVisible(), "image translation navigation failed");
+        if (page) {
+            auto* method = page->findChild<QComboBox*>("screenshotInput");
+            auto* start = page->findChild<QPushButton*>("screenshotTranslate");
+            auto* selected = page->findChild<QComboBox*>("translationModel");
+            auto* thinking = page->findChild<QComboBox*>("translationThinking");
+            auto* capture = page->findChild<QPushButton*>("captureImage");
+            check(method && start && selected && thinking && capture, "missing image translation controls");
+            if (method && start && selected && thinking && capture) {
+                check(!start->isEnabled() && method->currentIndex() == 1, "empty page or image preference incorrect");
+                lastRequest.clear();
+                check(page->input()->loadFile(textPath) && start->isEnabled(), "import did not enable translation");
+                thinking->setCurrentIndex(thinking->findData("on"));
+                settle();
+                check(!page->isBusy() && lastRequest.isEmpty(), "image import or thinking change auto-sent an image");
+                start->click();
+                check(window.isBusy() && !capture->isEnabled(), "busy translation allowed input replacement");
+                deadline.restart();
+                while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
+                const auto body = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4)).object();
+                check(body["enable_thinking"].toBool() && body["model"] == "vision"
+                      && lastRequest.contains("image_url"), "image or thinking flag missing from quick translation");
+                check(settings.ai_thinking == local.ai_thinking, "page thinking override leaked into settings");
+                window.grab().save(output + "/image-translation.png");
+                selected->setCurrentText("text-only");
+                check(method->currentIndex() == 0 && !thinking->isEnabled() &&
+                      !method->model()->flags(method->model()->index(1, 0)).testFlag(Qt::ItemIsEnabled),
+                      "text-only model allowed images or unsupported reasoning");
+                lastRequest.clear();
+                ImageInput* target = nullptr;
+                const auto route = QObject::connect(&window, &MainWindow::imageCaptureRequested, &window,
+                                                     [&](ImageInput* input) { target = input; });
+                capture->click();
+                QObject::disconnect(route);
+                check(target == page->input(), "image translation capture target missing");
+                if (target) target->setImage(textImage);
+                for (auto* field : page->findChildren<QPlainTextEdit*>())
+                    check(field->toPlainText().isEmpty(), "replaced image retained old result");
+                check(lastRequest.isEmpty() && !page->isBusy(), "capture automatically contacted model");
+                start->click();
+                deadline.restart();
+                while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
+                check(lastRequest.contains("HELLO") && lastRequest.contains("text-only")
+                      && !lastRequest.contains("base64") && !lastRequest.contains("enable_thinking"),
+                      "page OCR translation sent an image or leaked a model override");
+                selected->setCurrentText("vision");
+                check(thinking->currentData() == "on" && thinking->isEnabled(),
+                      "per-model quick thinking selection lost");
+            }
+        }
+        settings = previousSettings;
+        window.settingsSaved();
+
         textImage.fill(Qt::white);
         {
             QPainter painter(&textImage);
@@ -1382,6 +1455,9 @@ int runRegressionChecks(QApplication& app)
     window.show();
     SnapUi::applyThemeMode(SnapUi::ThemeMode::Light);
     window.resize(900, 600);
+    window.navigation(window.property("tool.imageTranslate").toString());
+    settle(800);
+    window.grab().save(output + "/image-translation-small.png");
     window.showSettings("ai");
     settle(450);
     window.grab().save(output + "/settings-small-light.png");

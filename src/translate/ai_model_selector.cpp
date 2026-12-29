@@ -30,7 +30,7 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
     m_model->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_model->setToolTip("选择已获取的模型，或输入当前服务商的模型 ID；获取列表请到 AI 设置");
     row->addWidget(m_model, 2);
-    row->addWidget(SnapUi::detailText("思考", this));
+    row->addWidget(SnapUi::detailText("深度思考", this));
     m_thinking = new ElaComboBox(this);
     m_thinking->setObjectName("translationThinking");
     row->addWidget(m_thinking, 1);
@@ -40,8 +40,7 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
     m_effort->setEditable(true);
     m_effort->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     row->addWidget(m_effort, 1);
-    m_hint = SnapUi::caption({}, this);
-    m_hint->setWordWrap(true);
+    m_hint = SnapUi::detailText({}, this);
     root->addWidget(m_hint);
     for (auto* combo : {m_model, m_thinking, m_effort}) combo->installEventFilter(this);
     connect(m_model, &QComboBox::currentTextChanged, this, [this] {
@@ -85,15 +84,26 @@ void AiModelSelector::refreshChoices()
     m_activeModel = m_model->currentText().trimmed();
     const auto options = AiRequestOptions::fromSettings(*m_settings, m_activeModel);
     const auto caps = ModelCapabilities::suggestions(options.modelMetadata, options.apiBase, m_activeModel);
-    const auto choice = m_choices.value(m_activeModel);
+    const auto provider = getProviderConfig(options.provider);
+    // 只提供能编码到请求中的开关。仅支持推理强度的接口仍可选择右侧档位。
+    const bool switchKnown = !caps.thinkingFormat.isEmpty()
+        || provider.thinkingStyle != ThinkingStyle::None
+        || options.thinkingFormat == "thinking" || options.thinkingFormat == "enable_thinking";
+    if (caps.reasoning == false) m_choices.remove(m_activeModel);
+    auto choice = m_choices.value(m_activeModel);
+    m_thinking->setEnabled(caps.reasoning != false);
+    m_effort->setEnabled(caps.reasoning != false);
     m_thinking->clear();
     m_thinking->addItem("按模型设置", "profile");
     m_thinking->addItem("自动（不发送）", "auto");
-    for (const auto& mode : caps.thinkingModes.value_or(
-             caps.reasoning && !*caps.reasoning ? QStringList{} : QStringList{"on", "off"}))
-        m_thinking->addItem(mode == "on" ? "开启" : "关闭", mode);
-    if (m_thinking->findData(choice.thinking) < 0)
-        m_thinking->addItem(choice.thinking == "off" ? "关闭（已选）" : "开启（已选）", choice.thinking);
+    if (switchKnown && caps.reasoning != false) {
+        for (const auto& mode : caps.thinkingModes.value_or(QStringList{"on", "off"}))
+            m_thinking->addItem(mode == "on" ? "开启" : "关闭", mode);
+    }
+    if (m_thinking->findData(choice.thinking) < 0) {
+        choice.thinking = "profile";
+        m_choices[m_activeModel] = choice;
+    }
     m_thinking->setCurrentIndex(m_thinking->findData(choice.thinking));
     m_effort->clear();
     m_effort->addItem("按模型设置", "profile");
@@ -103,8 +113,10 @@ void AiModelSelector::refreshChoices()
     m_effort->setCurrentText(choice.effort == "profile" ? QStringLiteral("按模型设置") : choice.effort);
     const QString source = caps.effortSource == ModelCapabilities::Source::Upstream ? "接口声明"
         : caps.effortSource == ModelCapabilities::Source::Documentation ? "模型文档候选" : "通用候选，支持情况未知";
-    m_hint->setText(QString("%1 · 档位：%2 · 选择仅用于此窗口的下一次翻译")
-        .arg(getProviderConfig(options.provider).label, source));
+    const QString status = caps.reasoning == false ? "模型不支持深度思考"
+        : !switchKnown ? "开关格式未知，可选档位或在 AI 设置中指定字段"
+        : "思考档位参考" + source;
+    m_hint->setText(QString("%1 · %2 · 仅对当前页面生效").arg(provider.label, status));
     m_effort->setToolTip(QString("模型配置档位：%1。按模型设置保留高级 JSON；其他选择覆盖其 reasoning_effort。auto 不发送。")
         .arg(options.reasoningEffort));
     m_thinking->setToolTip("按模型设置保留思考配置（含高级 JSON）；其他选择覆盖本次请求的思考字段。低档位不等于关闭思考。");
