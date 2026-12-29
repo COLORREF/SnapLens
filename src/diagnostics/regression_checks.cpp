@@ -172,6 +172,18 @@ int runRegressionChecks(QApplication& app)
     check(tray.toolTip().contains(settings.hotkey) &&
           tray.contextMenu()->actions().first()->text().contains(settings.hotkey), "tray shortcut stale");
     settings.hotkey = originalKey;
+    {
+        SnipSession session(&settings);
+        check(session.start(true, &window), "main window capture did not start");
+        const auto* provider = session.findChild<IWindowProvider*>();
+        bool foundMain = false;
+        if (provider) {
+            for (const auto& item : provider->items())
+                if (item.handle == static_cast<qintptr>(window.winId())) foundMain = true;
+        }
+        check(foundMain, "visible SnapLens main window missing from capture targets");
+        session.close();
+    }
     window.showSettings("general");
     settle(400);
     window.grab().save(output + "/settings.png");
@@ -716,6 +728,19 @@ int runRegressionChecks(QApplication& app)
                 const auto point = screenShot.pixelRect(QRect(center - screenShot.geometry.topLeft(), QSize(1, 1))).center();
                 const auto pixel = screenShot.pixmap.copy(QRect(point, QSize(1, 1))).toImage().pixelColor(0, 0);
                 correct = pixel == QColor(hide ? "#1f57dd" : "#dd571f");
+
+                // 同一进程的两个窗口重叠。单击应选中实际可见的顶层窗口，隐藏后命中下一层。
+                QRect selected;
+                const auto connection = QObject::connect(overlay, &SnipOverlay::regionSelected, &session,
+                    [&](SnipOverlay*, QRect rect) { selected = rect; });
+                const QPoint click = center - screenShot.geometry.topLeft();
+                pressAndRelease(overlay, click, click);
+                QObject::disconnect(connection);
+                const QRect expected = (hide ? background : cover).geometry().translated(-screenShot.geometry.topLeft());
+                // 非整数缩放下，物理边界换算为逻辑选区会向外取整。
+                check(expected.adjusted(-1, -1, 1, 1).contains(selected)
+                      && selected.contains(expected.adjusted(1, 1, -1, -1)),
+                      hide ? "click missed the window beneath hidden SnapLens" : "click missed the visible SnapLens window");
             }
             check(correct, hide ? "capture retained window or animation" : "visible window absent from capture");
             session.close();

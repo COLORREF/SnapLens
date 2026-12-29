@@ -13,11 +13,6 @@ BOOL CALLBACK Win32WindowProvider::enum_proc(HWND hwnd, LPARAM lparam)
     if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
         return TRUE;
 
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
-    if (pid == GetCurrentProcessId())
-        return TRUE;
-
     BOOL cloaked = FALSE;
     if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked)) == S_OK)
     {

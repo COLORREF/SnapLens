@@ -46,7 +46,7 @@ bool SnipSession::start(bool pickImage, QWidget* toolbox)
         return false;
     }
 
-    // 枚举窗口（通过工厂创建平台对象）
+    // 在创建截图遮罩前枚举，保留 SnapLens 自身可见的窗口，遮罩不会参与命中。
     m_windowProvider = createWindowProvider(this);
     m_windowProvider->enumWindows();
     const QVector<WindowInfo> &windows = m_windowProvider->items();
