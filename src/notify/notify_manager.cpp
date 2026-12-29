@@ -96,7 +96,7 @@ QWidget* dialogHost(QWidget* explicitParent, QWidget* fallback)
 /// 统一构造一个「标题 + 正文 + 取消/确定」的 ContentDialog。
 /// 返回 true 表示用户点了右侧主按钮。
 bool runContentDialog(QWidget* host, const QString& title, const QString& message,
-                      const QString& acceptText, const QString& cancelText)
+                      const QString& acceptText, QWidget* details)
 {
     if (!host) {
         SNAP_LOG_WARNING("NotifyManager: 没有可用的父窗口，无法弹出确认对话框");
@@ -110,7 +110,7 @@ bool runContentDialog(QWidget* host, const QString& title, const QString& messag
     auto* dialog = new ElaContentDialog(host);
     dialog->setObjectName(QStringLiteral("confirmContentDialog"));
     dialog->setWindowTitle(title);
-    dialog->setLeftButtonText(cancelText);
+    dialog->setLeftButtonText(QStringLiteral("取消"));
     dialog->setMiddleButtonText(QString());
     dialog->setRightButtonText(acceptText);
 
@@ -130,13 +130,13 @@ bool runContentDialog(QWidget* host, const QString& title, const QString& messag
     auto* body = new ElaText(message, content);
     body->setTextFormat(Qt::PlainText);
     body->setTextPixelSize(13);
-    body->setIsWrapAnywhere(true);
     body->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
-    // 与 ElaText 的绘制方式一致，长网址和路径也可以在任意字符处换行。
+    // 短提示沿用 QLabel 原生绘制，便于拖选文字。长提示才启用任意位置换行。
     const auto metrics = body->fontMetrics();
     const int naturalWidth = qMax(heading->sizeHint().width(), metrics.size(0, message).width() + 4);
-    const int width = qBound(256, naturalWidth, 400);
+    const int width = qMax(qBound(256, naturalWidth, 400), details ? details->minimumSizeHint().width() : 0);
+    body->setIsWrapAnywhere(naturalWidth > width);
     const auto textHeight = [&metrics, &message](int lineWidth) {
         return metrics.boundingRect(QRect(0, 0, lineWidth, 0),
             Qt::TextWordWrap | Qt::TextWrapAnywhere, message).height();
@@ -157,6 +157,7 @@ bool runContentDialog(QWidget* host, const QString& title, const QString& messag
         scroll->setWidget(body);
         layout->addWidget(scroll);
     }
+    if (details) layout->addWidget(details);
     dialog->setCentralWidget(content);
     dialog->layout()->setSizeConstraint(QLayout::SetFixedSize);
     const bool accepted = dialog->exec() == QDialog::Accepted;
@@ -261,10 +262,9 @@ void NotifyManager::notify(const QString& notifyId, const QString& title,
 // ============================================================================
 
 bool NotifyManager::confirm(const QString& title, const QString& message,
-                            QWidget* parent, const QString& acceptText)
+                            QWidget* parent, const QString& acceptText, QWidget* details)
 {
-    return runContentDialog(dialogHost(parent, m_defaultParent), title, message,
-                            acceptText, QStringLiteral("取消"));
+    return runContentDialog(dialogHost(parent, m_defaultParent), title, message, acceptText, details);
 }
 
 void NotifyManager::warn(const QString& title, const QString& message,

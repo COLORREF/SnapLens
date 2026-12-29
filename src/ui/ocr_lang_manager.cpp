@@ -3,12 +3,16 @@
 #include "ocr/language_packs.h"
 #include "notify/notify_manager.h"
 #include <QDir>
+#include <QGridLayout>
+#include <QScreen>
 #include <QSaveFile>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QVBoxLayout>
 
 using namespace SnapUi;
+
+static const QString languageRepo = QStringLiteral("tesseract-ocr/tessdata_fast");
 
 /// 卡片内部的小分组标题（比页面分区标题低一级）。
 static ElaText* makeGroupLabel(const QString& text, QWidget* parent)
@@ -178,7 +182,8 @@ void OcrLangManager::rebuildUi() {
             row->addStretch();
             auto* dlBtn = subtleButton("下载", this);
             dlBtn->setFixedWidth(56);
-            QString url = QString("https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main/%1.traineddata").arg(code);
+            dlBtn->setAccessibleName(QString("下载%1语言包").arg(available[code]));
+            const QString url = QString("https://cdn.jsdelivr.net/gh/%1@main/%2.traineddata").arg(languageRepo, code);
             connect(dlBtn, &QPushButton::clicked, this, [this, code, name = available[code], url]() {
                 startDownload(code, name, url);
             });
@@ -190,21 +195,62 @@ void OcrLangManager::rebuildUi() {
     lay->addStretch();
 }
 
+static QWidget* downloadDetails(const QString& url, const QString& path, QWidget* parent)
+{
+    auto* details = new QWidget(parent);
+    auto* grid = new QGridLayout(details);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(12);
+    grid->setVerticalSpacing(10);
+    grid->setColumnStretch(1, 1);
+
+    const QString repoUrl = "https://github.com/" + languageRepo;
+    auto* repo = new ElaText(details);
+    repo->setTextPixelSize(13);
+    repo->setWordWrap(false);
+    repo->setTextFormat(Qt::RichText);
+    repo->setTextInteractionFlags(Qt::TextBrowserInteraction | Qt::TextSelectableByKeyboard);
+    repo->setOpenExternalLinks(true);
+    bindTheme(repo, [repo, repoUrl] {
+        repo->setText(QStringLiteral(R"(<a href="%1" style="color:%2">%1</a>)")
+                          .arg(repoUrl, colorPrimary().name()));
+    });
+    grid->addWidget(makeGroupLabel("GitHub 仓库", details), 0, 0);
+    grid->addWidget(repo, 0, 1);
+
+    // 地址和路径各自保持一行。常规长度完整展示，超长内容随光标横向滚动。
+    const int maxWidth = qMin(620, details->screen()->availableGeometry().width() - 180);
+    auto addField = [&](int row, const QString& label, const QString& value) {
+        auto* field = new ElaLineEdit(details);
+        field->setAccessibleName(label);
+        field->setReadOnly(true);
+        field->setIsClearButtonEnable(false);
+        auto font = field->font();
+        font.setPixelSize(13);
+        font.setLetterSpacing(QFont::AbsoluteSpacing, 0);
+        field->setFont(font);
+        field->setTextMargins(0, 0, 8, 0);
+        field->setText(value);
+        field->setCursorPosition(0);
+        const int width = field->fontMetrics().horizontalAdvance(value) + 32;
+        field->setMinimumWidth(qMin(maxWidth, width));
+        if (width > maxWidth) field->setToolTip("拖选文字后可复制，按 Home 或 End 查看开头或结尾");
+        grid->addWidget(makeGroupLabel(label, details), row, 0);
+        grid->addWidget(field, row, 1);
+    };
+    addField(1, "下载地址", url);
+    addField(2, "保存位置", QDir::toNativeSeparators(path));
+    return details;
+}
+
 void OcrLangManager::startDownload(const QString& code, const QString& name, const QString& url)
 {
-    if (m_notifyManager) {
-        if (!m_notifyManager->confirm("确认下载",
-            QString("即将下载语言包「%1」(%2)\n\n"
-                    "下载地址：%3\n\n"
-                    "⚠ 安全提示：\n"
-                    "· 该文件来自第三方 CDN (jsdelivr)，非 Tesseract 官方直接分发\n"
-                    "· 源仓库为 tesseract-ocr/tessdata_fast (GitHub 开源项目)\n"
-                    "· 下载后文件将保存到：\n  %4/%2.traineddata\n\n"
-                    "是否继续？")
-                .arg(name).arg(code).arg(url).arg(m_tessdataDir),
-            m_settingsViewParent))
-            return;
-    }
+    const auto path = QDir(m_tessdataDir).filePath(code + ".traineddata");
+    if (m_notifyManager && !m_notifyManager->confirm(
+            QString("下载「%1」语言包（%2）？").arg(name, code),
+            "此语言包由第三方 CDN jsDelivr 提供，非 Tesseract 官方直接分发。",
+            m_settingsViewParent, "下载", downloadDetails(url, path, this)))
+        return;
 
     QDir().mkpath(m_tessdataDir);
     QUrl qurl(url);
@@ -215,14 +261,14 @@ void OcrLangManager::startDownload(const QString& code, const QString& name, con
     m_downloads[code] = {reply, name};
 
     rebuildUi();
-    connect(reply, &QNetworkReply::finished, this, [this, code, name, reply]() {
+    connect(reply, &QNetworkReply::finished, this, [this, code, name, reply, path]() {
         m_downloads.remove(code);
         QString error;
         if (reply->error() != QNetworkReply::NoError) {
             error = reply->errorString();
         } else {
             const QByteArray data = reply->readAll();
-            QSaveFile file(QDir(m_tessdataDir).filePath(code + ".traineddata"));
+            QSaveFile file(path);
             if (data.isEmpty() || data.startsWith('<')) error = "服务器未返回语言包";
             else if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
                 error = file.errorString();

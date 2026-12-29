@@ -107,8 +107,10 @@ public:
                 const QString& message);
 
     // ---- 不受设置控制的弹窗 ----
+    /// 可选的 details 放在提示文字下方，由确认框接管。
     bool confirm(const QString& title, const QString& message,
-                 QWidget* parent = nullptr, const QString& acceptText = QStringLiteral("确定"));
+                 QWidget* parent = nullptr, const QString& acceptText = QStringLiteral("确定"),
+                 QWidget* details = nullptr);
     void warn(const QString& title, const QString& message,
               QWidget* parent = nullptr);
     void info(const QString& title, const QString& message,
