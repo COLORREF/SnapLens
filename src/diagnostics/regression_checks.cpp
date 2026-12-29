@@ -188,6 +188,8 @@ int runRegressionChecks(QApplication& app)
     settle(400);
     window.grab().save(output + "/settings.png");
     check(window.settingsView()->pageCount() == 8, "settings categories missing");
+    checkPopupCapture(window, failures);
+    window.settingsView()->selectCategory("general");
 
     // 使用主窗口同款导航，保留搜索、折叠后跳转与主题视觉回归入口。
     auto* navigation = window.settingsView()->findChild<ElaNavigationBar*>();
