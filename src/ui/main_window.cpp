@@ -204,7 +204,6 @@ QWidget* MainWindow::buildHomePage()
     auto* actions = new QHBoxLayout();
     actions->setSpacing(10);
     auto* capture = new CaptureButton(m_captureOptions, "开始截图", quick);
-    capture->setFixedWidth(140);
     connect(capture, &CaptureButton::captureRequested, this, &MainWindow::snipRequested);
     actions->addWidget(capture);
     auto* settings = secondaryButton("应用设置", quick);

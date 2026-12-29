@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QWidget>
+#include <ElaToolButton.h>
 
 class QAction;
 class Settings;
@@ -23,7 +23,7 @@ private:
     QAction* m_hide;
 };
 
-class CaptureButton : public QWidget
+class CaptureButton : public ElaToolButton
 {
     Q_OBJECT
 public:
@@ -31,4 +31,8 @@ public:
 
 signals:
     void captureRequested();
+
+protected:
+    bool hitButton(const QPoint& pos) const override;
+    void keyPressEvent(QKeyEvent* event) override;
 };

@@ -69,6 +69,16 @@ void settle(int milliseconds = 180)
         QThread::msleep(5);
     }
 }
+
+void pressAndRelease(QWidget* widget, QPoint press, QPoint release)
+{
+    QMouseEvent down(QEvent::MouseButtonPress, press, widget->mapToGlobal(press),
+                     Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(widget, &down);
+    QMouseEvent up(QEvent::MouseButtonRelease, release, widget->mapToGlobal(release),
+                   Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(widget, &up);
+}
 }
 
 int runRegressionChecks(QApplication& app)
@@ -104,21 +114,48 @@ int runRegressionChecks(QApplication& app)
     int homeCaptures = 0;
     QObject::connect(&window, &MainWindow::snipRequested, &window, [&] { ++homeCaptures; });
     for (auto* button : buttons) {
-        auto* arrow = button->findChild<QToolButton*>("captureOptions");
-        auto* main = button->findChild<QPushButton*>("captureImage");
-        auto* menu = button->findChild<QMenu*>("captureMenu");
-        check(menu && arrow && main && menu->actions().contains(hideMain), "missing shared capture action");
-        if (button->isVisible() && arrow && main && menu) {
-            arrow->click();
-            settle(350);
-            check(menu->isVisible() && homeCaptures == 0, "arrow captured instead of opening popup");
+        auto* menu = button->menu();
+        check(button->popupMode() == QToolButton::MenuButtonPopup && !button->icon().isNull()
+              && button->findChildren<QAbstractButton*>().isEmpty(), "expected one split capture control");
+        check(menu && menu->actions().contains(hideMain), "missing shared capture action");
+        if (!button->isVisible() || !menu) continue;
+        const QRect bounds(button->mapTo(&window, QPoint()), button->size());
+        window.grab(bounds.adjusted(-8, -8, 8, 8)).save(output + "/capture-button.png");
+        const auto text = button->rect().center();
+        const QPoint icon(15, text.y());
+        const QPoint arrow(button->width() - 20, text.y());
+
+        // Ela 在松开后延迟展开菜单，showMenu() 会进入嵌套事件循环。
+        int opened = 0;
+        QTimer dismiss;
+        dismiss.setSingleShot(true);
+        QObject::connect(menu, &QMenu::aboutToShow, &dismiss, [&] { dismiss.start(200); });
+        QObject::connect(&dismiss, &QTimer::timeout, menu, [&] {
+            if (!menu->isVisible()) return;
+            ++opened;
             menu->grab().save(output + "/capture-menu.png");
             menu->hide();
-            main->click();
-            menu->actions().first()->trigger();
-            check(homeCaptures == 2, "home split button lost a capture action");
-        }
+        });
+        pressAndRelease(button, arrow, arrow);
+        settle(350);
+        check(opened == 1 && homeCaptures == 0, "arrow must open only the capture menu");
+        pressAndRelease(button, text, arrow);
+        pressAndRelease(button, arrow, text);
+        settle();
+        check(homeCaptures == 0 && opened == 1, "crossing capture regions triggered an action");
+        pressAndRelease(button, icon, icon);
+        pressAndRelease(button, text, text);
+        check(homeCaptures == 2 && opened == 1, "icon and text must capture directly");
+        menu->actions().first()->trigger();
+        check(homeCaptures == 3, "capture menu action missing or duplicated");
+        QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+        QApplication::sendEvent(button, &down);
+        check(opened == 2 && homeCaptures == 3, "Down must open only the capture menu");
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(button, &enter);
+        check(homeCaptures == 4 && opened == 2, "Enter must capture directly");
     }
+    check(homeCaptures > 0, "home capture button was not exercised");
     hideMain->trigger();
     check(!settings.hide_main_on_capture && !Settings(settings.toDict()).hide_main_on_capture,
           "capture preferences were not immediately persisted");
@@ -126,11 +163,11 @@ int runRegressionChecks(QApplication& app)
     settings.hotkey = "Ctrl+Alt+F9";
     captureOptions.refresh();
     for (auto* button : buttons) {
-        auto* main = button->findChild<QPushButton*>("captureImage");
-        auto* menu = button->findChild<QMenu*>("captureMenu");
-        check(main && menu && main->toolTip().contains(settings.hotkey)
+        auto* menu = button->menu();
+        check(menu && button->toolTip().contains(settings.hotkey)
               && menu->actions().first()->text().contains(settings.hotkey)
-              && !hideMain->isChecked(), "button hotkey or menu state stale");
+              && button->toolTip().contains("保留主窗口") && !hideMain->isChecked(),
+              "button hotkey or menu state stale");
     }
     check(tray.toolTip().contains(settings.hotkey) &&
           tray.contextMenu()->actions().first()->text().contains(settings.hotkey), "tray shortcut stale");
@@ -953,11 +990,11 @@ int runRegressionChecks(QApplication& app)
         while (reader && !reader->isVisible() && deadline.elapsed() < 2000) settle(20);
         check(reader && reader->isVisible(), "standalone OCR navigation failed");
         if (reader) {
-            auto* capture = reader->findChild<QPushButton*>("captureImage");
+            auto* capture = reader->findChild<CaptureButton*>();
             ImageInput* target = nullptr;
             const auto route = QObject::connect(&window, &MainWindow::imageCaptureRequested,
                                                 &window, [&](ImageInput* input) { target = input; });
-            if (capture) capture->click();
+            if (capture) pressAndRelease(capture, capture->rect().center(), capture->rect().center());
             QObject::disconnect(route);
             check(target == reader->input(), "OCR capture target missing");
             lastRequest.clear();
@@ -1070,7 +1107,7 @@ int runRegressionChecks(QApplication& app)
             auto* start = page->findChild<QPushButton*>("screenshotTranslate");
             auto* selected = page->findChild<QComboBox*>("translationModel");
             auto* thinking = page->findChild<QComboBox*>("translationThinking");
-            auto* capture = page->findChild<QPushButton*>("captureImage");
+            auto* capture = page->findChild<CaptureButton*>();
             check(method && start && selected && thinking && capture, "missing image translation controls");
             if (method && start && selected && thinking && capture) {
                 check(!start->isEnabled() && method->currentIndex() == 1, "empty page or image preference incorrect");
@@ -1096,7 +1133,7 @@ int runRegressionChecks(QApplication& app)
                 ImageInput* target = nullptr;
                 const auto route = QObject::connect(&window, &MainWindow::imageCaptureRequested, &window,
                                                      [&](ImageInput* input) { target = input; });
-                capture->click();
+                pressAndRelease(capture, capture->rect().center(), capture->rect().center());
                 QObject::disconnect(route);
                 check(target == page->input(), "image translation capture target missing");
                 if (target) target->setImage(textImage);
