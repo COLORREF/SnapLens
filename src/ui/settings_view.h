@@ -253,6 +253,7 @@ private:
     QJsonObject captureAiProfile() const;
     void applyAiProfile(const QJsonObject& profile);
     void switchAiProfile();
+    QJsonObject buildAiPreview(const QJsonObject& profile, QString& error) const;
     void previewAiRequest();
     QPlainTextEdit*    m_aiStopEdit        = nullptr;
     ElaToggleSwitch*   m_aiStreamUsage     = nullptr;
