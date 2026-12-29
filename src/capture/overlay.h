@@ -12,6 +12,7 @@
 #include <QVariantAnimation>
 
 #include "screen_capture.h"
+#include "rendering/selection_renderer.h"
 #include "platform/platform_base.h"
 
 class SnipToolbar;
@@ -69,12 +70,9 @@ private:
     void updateHover();
 
     // ---- 绘制层 ----
-    void drawBackground(QPainter &painter);
-    void drawSelectionHover(QPainter &painter);
     void drawIdleOverlays(QPainter &painter);
     void drawHint(QPainter &painter);
-    void drawSizeLabel(QPainter &painter, const QRectF &sel);
-    void drawCrosshairLines(QPainter &painter, qreal cx, qreal cy);
+    void drawSizeLabel(QPainter &painter, const QSize &pixels, const QRect &cross);
     bool moveCursorWithKey(QKeyEvent* event);
 
     // ---- 信息标签 ----
@@ -120,9 +118,6 @@ private:
     void applyMgDisplayPos(MgFrame &f);
     void onLabelAnimDone();
 
-    void updateMagnifierPosition(int cx, int cy);
-    void positionMagnifier(int cx, int cy);
-
     // ---- 数据 ----
     QVector<WindowInfo> m_windows;
     ICursorProvider    *m_cursorProvider = nullptr;
@@ -132,7 +127,7 @@ private:
     QPointF m_anchor;
     QPoint m_cursorPixel;  // 相对于本屏截图的物理像素，同一帧的所有图层共用
     QRect  m_selection;
-    QRectF m_hover;
+    QRect m_hoverPixels;
     bool m_pickImage = false;
     SnipToolbar     *m_toolbar = nullptr;
 
@@ -156,11 +151,7 @@ private:
     // ---- 设置（快照） ----
     double m_toolbarOpacity = 1.0;
     // 十字准星
-    bool   m_crosshairEnabled = true;
-    QString m_crosshairColorStr = QStringLiteral("#FFFFFF");
-    int    m_crosshairAlpha = 47;
-    int    m_crosshairThickness = 1;
-    bool   m_crosshairInvert = true;
+    Capture::CrosshairStyle m_crosshair;
     bool   m_cursorEnabled = false;
     bool m_cursorKeyboardEnabled = true;
     QString m_cursorKeyboardMode = QStringLiteral("arrows");
@@ -169,10 +160,7 @@ private:
     double m_magnifierZoom = 4.0;
     int    m_magnifierSize = 15;
     bool   m_magnifierWheelZoom = true;
-    QString m_magnifierCrossColorStr = QStringLiteral("#DC1414");
-    int    m_magnifierCrossAlpha = 100;
-    int    m_magnifierCrossThickness = 1;
-    bool   m_magnifierCrossInvert = false;
+    Capture::CrosshairStyle m_magnifierCross{QColor(220, 20, 20), false, 1};
     bool   m_gridEnabled = true;
     QString m_gridColorStr = QStringLiteral("#FFFFFF");
     int    m_gridAlpha = 8;

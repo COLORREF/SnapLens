@@ -1,9 +1,8 @@
 #include "overlay.h"
 #include "toolbar.h"
-#include "ui/theme/theme.h"
+#include "rendering/selection_geometry.h"
 
 #include <QPainter>
-#include <QPen>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QWheelEvent>
@@ -13,10 +12,6 @@
 #include "settings.h"
 #include "platform/platform_base.h"
 #include "log/log_manager.h"
-
-// ============================================================================
-// 常量
-// ============================================================================
 
 // ============================================================================
 // 构造 / 析构
@@ -42,15 +37,15 @@ SnipOverlay::SnipOverlay(const ScreenShot &shot,
         m_magnifierEnabled        = s.magnifier_enabled;
         m_magnifierZoom           = s.magnifier_wheel_zoom ? s.magnifier_zoom : s.magnifier_fixed_zoom;
         m_magnifierSize           = s.magnifier_size;
-        m_magnifierCrossColorStr  = s.magnifier_cross_color;
-        m_magnifierCrossAlpha     = s.magnifier_cross_alpha;
-        m_magnifierCrossThickness = s.magnifier_cross_thickness;
-        m_magnifierCrossInvert    = s.magnifier_cross_invert;
-        m_crosshairColorStr       = s.crosshair_color;
-        m_crosshairAlpha          = s.crosshair_alpha;
-        m_crosshairThickness      = s.crosshair_thickness;
-        m_crosshairInvert         = s.crosshair_invert;
-        m_crosshairEnabled        = s.crosshair_enabled;
+        m_magnifierCross = {s.magnifier_cross_invert ? QColor(Qt::white) : QColor(s.magnifier_cross_color),
+                            s.magnifier_cross_invert, s.magnifier_cross_thickness};
+        m_magnifierCross.color.setAlphaF(s.magnifier_cross_alpha / 100.0);
+        m_crosshair.thickness = s.crosshair_enabled ? s.crosshair_thickness : 0;
+        m_crosshair.invert = s.crosshair_invert;
+        if (!m_crosshair.invert) {
+            m_crosshair.color = QColor(s.crosshair_color);
+            m_crosshair.color.setAlphaF(s.crosshair_alpha / 100.0);
+        }
         m_cursorEnabled           = s.cursor_enabled;
         m_cursorKeyboardEnabled   = s.cursor_keyboard_enabled;
         m_cursorKeyboardMode      = s.cursor_keyboard_mode;
@@ -200,13 +195,6 @@ void SnipOverlay::mouseMoveEvent(QMouseEvent *event)
     syncCursorPosition();
 }
 
-// QRect 的右/下边界包含最后一个像素。先排序再构造，四个方向应覆盖同一组选中像素。
-static QRect dragBounds(QPoint a, QPoint b)
-{
-    return QRect(QPoint(qMin(a.x(), b.x()), qMin(a.y(), b.y())),
-                 QPoint(qMax(a.x(), b.x()), qMax(a.y(), b.y())));
-}
-
 void SnipOverlay::syncCursorPosition()
 {
     if (m_cursorProvider) {
@@ -216,7 +204,7 @@ void SnipOverlay::syncCursorPosition()
     }
     if (m_state == Dragging) {
         const auto local = QPointF(m_cursorPixel) / dpr();
-        m_selection = dragBounds(m_anchor.toPoint(), local.toPoint()).intersected(rect());
+        m_selection = Capture::dragBounds(m_anchor.toPoint(), local.toPoint()).intersected(rect());
     } else if (m_state == Idle) {
         updateHover();
     }
@@ -231,14 +219,15 @@ void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
     QPoint pt = event->pos();
     if ((pt - m_anchor.toPoint()).manhattanLength() < MIN_DRAG) {
         // 单击：优先取悬停窗口，否则整屏
-        if (!m_hover.isNull() && !m_hover.isEmpty()) {
-            enterSelected(m_hover.toAlignedRect());
+        if (!m_hoverPixels.isEmpty()) {
+            const QRectF hover(QPointF(m_hoverPixels.topLeft()) / dpr(), QSizeF(m_hoverPixels.size()) / dpr());
+            enterSelected(hover.toAlignedRect().intersected(rect()));
         } else {
             enterSelected(rect());
         }
     } else {
         // 快速拖拽时，松开前的最后一次 move 可能被系统合并。
-        m_selection = dragBounds(m_anchor.toPoint(), pt).intersected(rect());
+        m_selection = Capture::dragBounds(m_anchor.toPoint(), pt).intersected(rect());
         if (m_selection.isEmpty()) {
             m_state = Idle;
             update();
@@ -272,11 +261,10 @@ void SnipOverlay::wheelEvent(QWheelEvent *event)
 void SnipOverlay::updateHover()
 {
     const auto origin = m_shot.physicalOrigin().toPoint();
-    m_hover = QRectF();
+    m_hoverPixels = {};
     for (const auto &win : m_windows) {
         if (!win.rect.contains(origin + m_cursorPixel)) continue;
-        const auto pixels = win.rect.translated(-origin).intersected(m_shot.pixmap.rect());
-        m_hover = QRectF(QPointF(pixels.topLeft()) / dpr(), QSizeF(pixels.size()) / dpr());
+        m_hoverPixels = win.rect.translated(-origin).intersected(m_shot.pixmap.rect());
         break;
     }
 }
@@ -381,62 +369,25 @@ void SnipOverlay::keyReleaseEvent(QKeyEvent *event)
 void SnipOverlay::paintEvent(QPaintEvent * /*event*/)
 {
     QPainter painter(this);
-    drawBackground(painter);
-    drawSelectionHover(painter);
-    drawIdleOverlays(painter);
+    const bool showGuides = m_state == Dragging || (m_state == Idle && underMouse());
+    const QRect cross = showGuides ? Capture::crosshairCenter(m_cursorPixel, m_crosshair.thickness) : QRect();
+    const QRect crop = m_state == Idle ? m_hoverPixels : m_shot.pixelRect(m_selection);
+    const QRect frame = m_state == Dragging
+        ? Capture::dragFrame(crop, (m_anchor * dpr()).toPoint(), cross) : crop;
+
+    Capture::drawSelection(painter, m_shot, frame, cross, m_crosshair);
+    if (m_state != Idle && !crop.isEmpty())
+        drawSizeLabel(painter, crop.size(), cross);
+    if (showGuides)
+        drawIdleOverlays(painter);
     drawHint(painter);
 }
 
-// ============================================================================
-// 层 1：背景
-// ============================================================================
-
-void SnipOverlay::drawBackground(QPainter &painter)
-{
-    painter.drawPixmap(rect(), m_shot.pixmap);
-    painter.fillRect(rect(), SnapUi::OverlayColor::mask);
-}
-
-// ============================================================================
-// 层 2：选区 / 悬停窗口
-// ============================================================================
-
-void SnipOverlay::drawSelectionHover(QPainter &painter)
-{
-    const QPixmap &pixmap = m_shot.pixmap;
-    qreal d = dpr();
-
-    if ((m_state == Dragging || m_state == Selected) && !m_selection.isEmpty()) {
-        QRectF sel = m_selection;
-        QRectF src(sel.x() * d, sel.y() * d,
-                   sel.width() * d, sel.height() * d);
-        painter.drawPixmap(sel, pixmap, src);
-        painter.setPen(QPen(SnapUi::OverlayColor::selection, 1.5));
-        painter.drawRect(sel);
-        drawSizeLabel(painter, sel);
-    } else if (m_state == Idle && !m_hover.isNull()) {
-        QRectF r = m_hover;
-        QRectF src(r.x() * d, r.y() * d,
-                   r.width() * d, r.height() * d);
-        painter.drawPixmap(r, pixmap, src);
-        painter.setPen(QPen(SnapUi::OverlayColor::selection, 1.5));
-        painter.drawRect(r);
-    }
-}
-
-// ============================================================================
-// 层 3：准星 + 放大镜 / 标签
-// ============================================================================
-
 void SnipOverlay::drawIdleOverlays(QPainter &painter)
 {
-    if (m_state == Selected || !underMouse())
-        return;
-
     const auto local = QPointF(m_cursorPixel) / dpr();
     const qreal cx = local.x();
     const qreal cy = local.y();
-    drawCrosshairLines(painter, cx, cy);
 
     if (m_magnifierEnabled)
         drawMagnifierInline(painter, cx, cy);
@@ -608,37 +559,13 @@ void SnipOverlay::drawMgOverlays(QPainter &painter, const MgFrame &f)
         }
     }
 
-    // Center crosshair
-    painter.setRenderHint(QPainter::Antialiasing, false);
-    double centerX, centerY;
-    if (f.isPad) {
-        centerX = f.mgX + f.half * zoom + zoom / 2.0 + 0.5;
-        centerY = f.mgY + f.half * zoom + zoom / 2.0 + 0.5;
-    } else {
-        centerX = f.mgX + (f.physCx - f.srcLeft) * zoom + zoom / 2.0 + 0.5;
-        centerY = f.mgY + (f.physCy - f.srcTop) * zoom + zoom / 2.0 + 0.5;
-    }
-
-    if (m_magnifierCrossInvert) {
-        painter.save();
-        painter.setCompositionMode(QPainter::CompositionMode_Difference);
-        QColor penC(255, 255, 255, static_cast<int>(255 * m_magnifierCrossAlpha / 100.0));
-        painter.setPen(QPen(penC, m_magnifierCrossThickness / d));
-        painter.drawLine(QPointF(centerX, f.mgY), QPointF(centerX, f.mgY + f.dispH));
-        painter.drawLine(QPointF(f.mgX, centerY), QPointF(f.mgX + f.dispW, centerY));
-        painter.restore();
-    } else {
-        QColor crossC(m_magnifierCrossColorStr);
-        crossC.setAlphaF(m_magnifierCrossAlpha / 100.0);
-        painter.setPen(QPen(crossC, m_magnifierCrossThickness / d));
-        painter.drawLine(QPointF(centerX, f.mgY), QPointF(centerX, f.mgY + f.dispH));
-        painter.drawLine(QPointF(f.mgX, centerY), QPointF(f.mgX + f.dispW, centerY));
-    }
-    painter.setRenderHint(QPainter::Antialiasing, true);
-
-    // Border
-    painter.setPen(QPen(SnapUi::OverlayColor::selection, 1));
-    painter.drawRect(QRectF(f.mgX, f.mgY, f.dispW, f.dispH));
+    // 放大镜和全屏准星共用整数像素绘制。每个像素格的中心由实际取样位置确定。
+    const int left = f.isPad ? f.fullLeft : f.srcLeft;
+    const int top = f.isPad ? f.fullTop : f.srcTop;
+    const QPointF center(f.mgX + (f.physCx - left + 0.5) * zoom,
+                         f.mgY + (f.physCy - top + 0.5) * zoom);
+    const QRect bounds = QRectF(f.mgX * d, f.mgY * d, f.dispW * d, f.dispH * d).toRect();
+    Capture::drawMagnifierGuides(painter, d, bounds, (center * d).toPoint(), m_magnifierCross);
 }
 
 // ============================================================================
@@ -857,53 +784,6 @@ void SnipOverlay::drawZoomLabel(QPainter &painter, double mgX, double mgY, doubl
     painter.drawText(QRectF(mgX + pad, mgY + pad, textW, textH), Qt::AlignCenter, text);
 }
 
-void SnipOverlay::positionMagnifier(int /*cx*/, int /*cy*/)
-{
-    // Obsolete — magnifier is drawn inline in drawMagnifierInline
-}
-
-void SnipOverlay::updateMagnifierPosition(int /*cx*/, int /*cy*/)
-{
-    // Obsolete — magnifier is drawn inline in drawMagnifierInline
-}
-
-// ============================================================================
-// 准星线
-// ============================================================================
-
-void SnipOverlay::drawCrosshairLines(QPainter &painter, qreal cx, qreal cy)
-{
-    if (!m_crosshairEnabled)
-        return;
-
-    // 用物理像素定位三段互不重叠的线，避免分数缩放时偏移或交点被反色两次。
-    const auto d = dpr();
-    const qreal thickness = m_crosshairThickness / d;
-    const qreal x = (qRound(cx * d) - m_crosshairThickness / 2) / d;
-    const qreal y = (qRound(cy * d) - m_crosshairThickness / 2) / d;
-
-    painter.save();
-    if (m_state == Dragging && !m_selection.isEmpty()) {
-        // 边框以选区边界为中心绘制，外扩 1 个逻辑像素覆盖 1.5 像素宽的描边。
-        painter.setClipRegion(QRegion(rect()) - m_selection.adjusted(-1, -1, 1, 1), Qt::IntersectClip);
-    }
-    QColor color = Qt::white;
-    if (m_crosshairInvert) {
-        painter.setCompositionMode(QPainter::CompositionMode_Difference);
-    } else {
-        color = QColor(m_crosshairColorStr);
-        color.setAlphaF(m_crosshairAlpha / 100.0);
-    }
-    painter.fillRect(QRectF(0, y, width(), thickness), color);
-    painter.fillRect(QRectF(x, 0, thickness, y), color);
-    painter.fillRect(QRectF(x, y + thickness, thickness, height() - y - thickness), color);
-    painter.restore();
-}
-
-// ============================================================================
-// 层 4：底部提示
-// ============================================================================
-
 void SnipOverlay::drawHint(QPainter &painter)
 {
     if (m_state != Idle)
@@ -924,17 +804,29 @@ void SnipOverlay::drawHint(QPainter &painter)
 // 选区尺寸标签
 // ============================================================================
 
-void SnipOverlay::drawSizeLabel(QPainter &painter, const QRectF &sel)
+void SnipOverlay::drawSizeLabel(QPainter &painter, const QSize &pixels, const QRect &cross)
 {
-    const auto pixels = m_shot.pixelRect(sel.toRect());
+    const QRectF sel = m_selection;
     const auto text = QStringLiteral("%1 × %2").arg(pixels.width()).arg(pixels.height());
     QFontMetrics metrics = painter.fontMetrics();
     double w = metrics.horizontalAdvance(text) + 12;
     double h = metrics.height() + 8;
-    double x = sel.left();
-    double y = sel.top() - h - 4;
-    if (y < 0)
-        y = sel.top() + 4;
+    constexpr qreal gap = 4;
+    const qreal maxX = qMax(0.0, width() - w);
+    qreal x = qMin(sel.left(), maxX);
+    qreal y = sel.top() - h - gap;
+    if (!cross.isEmpty()) {
+        // 从十字线的实际外沿留白，贴近屏幕边缘时切换到另一侧。
+        const qreal left = cross.left() / dpr() - w - gap;
+        const qreal right = (cross.right() + 1) / dpr() + gap;
+        if (x > left && x < right)
+            x = left >= 0 && (right > maxX || x - left < right - x) ? left : right;
+        y = qMin(y, cross.top() / dpr() - h - gap);
+        if (y < 0)
+            y = (cross.bottom() + 1) / dpr() + gap;
+    }
+    x = qBound(0.0, x, maxX);
+    if (y < 0 || y + h > height()) y = sel.top() + gap;
 
     painter.fillRect(QRectF(x, y, w, h), QColor(0, 0, 0, 170));
     painter.setPen(QColor(255, 255, 255));

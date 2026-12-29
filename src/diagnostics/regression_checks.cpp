@@ -83,63 +83,6 @@ void settle(int milliseconds = 180)
     }
 }
 
-// 比较相同选区有无十字线时的像素，覆盖拖动中连续的物理坐标和非整数缩放。
-void checkDragCrosshair(QStringList& failures)
-{
-    Settings settings(Settings::defaultsDict());
-    settings.magnifier_enabled = settings.coord_label_enabled = settings.color_label_enabled = false;
-    settings.crosshair_invert = true;
-    for (qreal scale : {1.0, 1.25, 1.5, 1.75, 2.0}) {
-        ScreenShot shot;
-        shot.geometry = QRect(0, 0, 240, 200);
-        shot.devicePixelRatio = scale;
-        shot.pixmap = QPixmap(shot.geometry.size() * scale);
-        shot.pixmap.setDevicePixelRatio(scale);
-        shot.pixmap.fill(Qt::gray);
-        TestCursorProvider cursor;
-        for (int thickness : {1, 3}) {
-            settings.crosshair_thickness = thickness;
-            SnipOverlay overlay(shot, {}, &cursor, &settings);
-            QMouseEvent press(QEvent::MouseButtonPress, QPointF(120, 100), QPointF(120, 100),
-                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-            QApplication::sendEvent(&overlay, &press);
-            auto render = [&](bool guides) {
-                overlay.setAttribute(Qt::WA_UnderMouse, guides);
-                QImage image(shot.pixmap.size(), QImage::Format_RGB32);
-                image.setDevicePixelRatio(scale);
-                overlay.render(&image);
-                return image;
-            };
-            bool intact = true;
-            bool visible = true;
-            for (int dx : {-1, 1}) for (int dy : {-1, 1}) {
-                for (int step = 0; step < 6; ++step) {
-                    cursor.position = QPoint(120 + dx * 68, 100 + dy * 52) * scale + QPoint(dx, dy) * step;
-                    overlay.syncCursorPosition();
-                    const auto base = render(false);
-                    const auto actual = render(true);
-                    if (scale == 1.75 && thickness == 1 && dx == 1 && dy == 1 && step == 0)
-                        actual.save("regression/drag-crosshair.png");
-                    const auto x = cursor.position.x();
-                    const auto y = cursor.position.y();
-                    for (int offset = -5; offset <= 5; ++offset) {
-                        const QPoint edgeX(x + offset, qRound(100 * scale) + dy * 20);
-                        const QPoint edgeY(qRound(120 * scale) + dx * 20, y + offset);
-                        for (auto point : {edgeX, edgeY}) {
-                            if (base.pixel(point) == SnapUi::OverlayColor::selection.rgb() && actual.pixel(point) != base.pixel(point))
-                                intact = false;
-                        }
-                    }
-                    visible &= actual.pixel(x, 8) != base.pixel(x, 8) && actual.pixel(8, y) != base.pixel(8, y);
-                }
-            }
-            const auto context = QString(" (DPR %1, width %2)").arg(scale).arg(thickness);
-            if (!intact) failures << "inverted crosshair recolored the selection border" + context;
-            if (!visible) failures << "crosshair missed its physical pixel" + context;
-        }
-    }
-}
-
 void pressAndRelease(QWidget* widget, QPoint press, QPoint release)
 {
     QMouseEvent down(QEvent::MouseButtonPress, press, widget->mapToGlobal(press),
@@ -259,7 +202,7 @@ int runRegressionChecks(QApplication& app)
     window.grab().save(output + "/settings.png");
     check(window.settingsView()->pageCount() == 8, "settings categories missing");
     checkPopupCapture(window, failures);
-    checkDragCrosshair(failures);
+    checkSelectionRendering(failures);
     window.settingsView()->selectCategory("general");
 
     // 使用主窗口同款导航，保留搜索、折叠后跳转与主题视觉回归入口。

@@ -27,6 +27,7 @@ constexpr int MenuArrowWidth = 28;
 constexpr int ToolbarIcon = 19;
 constexpr int ToolbarButton = 34;
 constexpr int ToolbarRadius = 8;
+constexpr double SelectionBorder = 1.5;
 constexpr int SplitterWidth = 10;
 constexpr int TooltipMargin = 6;
 constexpr int ToolCardWidth = 260;

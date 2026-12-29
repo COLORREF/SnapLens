@@ -1,0 +1,149 @@
+#include "regression_checks.h"
+#include "capture/overlay.h"
+#include "capture/rendering/selection_geometry.h"
+#include "settings.h"
+#include "ui/theme/theme.h"
+
+#include <QApplication>
+#include <QMouseEvent>
+#include <QPainter>
+
+namespace {
+
+const QColor background(70, 70, 70);
+
+QRgb guideColor(const Settings& settings)
+{
+    QImage sample(1, 1, QImage::Format_RGB32);
+    sample.fill(background);
+    QPainter p(&sample);
+    p.fillRect(sample.rect(), SnapUi::OverlayColor::mask);
+    if (settings.crosshair_invert) {
+        p.setCompositionMode(QPainter::CompositionMode_Difference);
+        p.fillRect(sample.rect(), Qt::white);
+    } else {
+        QColor color(settings.crosshair_color);
+        color.setAlphaF(settings.crosshair_alpha / 100.0);
+        p.fillRect(sample.rect(), color);
+    }
+    p.end();
+    return sample.pixel(0, 0);
+}
+
+void mouse(SnipOverlay& overlay, QEvent::Type type, QPointF pos)
+{
+    QMouseEvent event(type, pos, pos, type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                      type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&overlay, &event);
+}
+
+QImage render(SnipOverlay& overlay)
+{
+    QImage image(overlay.m_shot.pixmap.size(), QImage::Format_RGB32);
+    image.setDevicePixelRatio(overlay.m_shot.dpr());
+    overlay.render(&image);
+    return image;
+}
+
+// 分别沿行、列采样。由鼠标位置和设置直接推算每个像素，不复用渲染器的几何函数。
+bool checkEdge(const QImage& image, QPoint cursor, QPoint anchor, bool vertical,
+               int direction, int thickness, int border, QRgb guide)
+{
+    const int pos = vertical ? cursor.x() : cursor.y();
+    const int mid = vertical ? (anchor.y() + cursor.y()) / 2 : (anchor.x() + cursor.x()) / 2;
+    const auto mask = image.pixel(8, 8);
+    const int first = pos - thickness / 2;
+    const int end = first + thickness;
+    for (int i = first - border - 2; i < end + border + 2; ++i) {
+        const bool onLine = first <= i && i < end;
+        const int inside = direction > 0 ? first - i : i - end + 1;
+        QRgb expected = mask;
+        if (onLine) expected = guide;
+        else if (inside > border) expected = background.rgb();
+        else if (inside > 0) expected = SnapUi::OverlayColor::selection.rgb();
+        if (image.pixel(vertical ? QPoint(i, mid) : QPoint(mid, i)) != expected) return false;
+        if (image.pixel(vertical ? QPoint(i, 8) : QPoint(8, i)) != (onLine ? guide : mask)) return false;
+    }
+    return true;
+}
+
+void checkDrag(const ScreenShot& shot, Settings& settings, QStringList& failures)
+{
+    const qreal scale = shot.dpr();
+    const int thickness = settings.crosshair_thickness;
+    const int border = qRound(1.5 * scale);
+    const QPoint start(160, 140);
+    const QPoint anchor = start * scale;
+    const QRgb guide = guideColor(settings);
+    SnipOverlay overlay(shot, {}, nullptr, &settings);
+    mouse(overlay, QEvent::MouseButtonPress, start);
+
+    // 跨象限跳转和连续单像素移动，覆盖快速反向拖动与奇偶线宽。
+    for (int dx : {-1, 1}) for (int dy : {-1, 1}) {
+        for (int step : {0, 1, 2, 3, 4, 5, 6, 7, 21}) {
+            const QPoint pos = anchor + QPoint(dx * 96, dy * 76) * scale + QPoint(dx, dy) * step;
+            mouse(overlay, QEvent::MouseMove, QPointF(pos) / scale);
+            const auto frame = render(overlay);
+            if (scale == 1.75 && thickness == 1 && dx == 1 && dy == 1 && step == 0)
+                frame.save("regression/drag-crosshair.png");
+            if (frame.pixel(pos) != guide
+                || !checkEdge(frame, pos, anchor, true, dx, thickness, border, guide)
+                || !checkEdge(frame, pos, anchor, false, dy, thickness, border, guide)) {
+                failures << QString("drag guide mismatch at %1,%2 (DPR %3, width %4, inverted %5)")
+                    .arg(pos.x()).arg(pos.y()).arg(scale).arg(thickness).arg(settings.crosshair_invert);
+                frame.save("regression/drag-failure.png");
+                return;
+            }
+        }
+    }
+
+    // 屏幕角落只截断越界部分，交点和屏幕内的两段仍需连续。
+    const QRect screen = shot.pixmap.rect();
+    for (const auto pos : {screen.topLeft(), screen.topRight(), screen.bottomLeft(), screen.bottomRight()}) {
+        mouse(overlay, QEvent::MouseMove, QPointF(pos) / scale);
+        const auto frame = render(overlay);
+        if (frame.pixel(pos) != guide || frame.pixel(pos.x(), anchor.y()) != guide
+            || frame.pixel(anchor.x(), pos.y()) != guide)
+            failures << QString("clipped crosshair at screen corner (%1,%2)").arg(pos.x()).arg(pos.y());
+    }
+
+    // 松开位置与最后一次移动不同。内缩只影响拖动预览，不能改变实际选区。
+    QRect selected;
+    QObject::connect(&overlay, &SnipOverlay::regionSelected, &overlay,
+                     [&](SnipOverlay*, QRect rect) { selected = rect; });
+    mouse(overlay, QEvent::MouseButtonRelease, {40, 50});
+    const QRect expected(40, 50, 121, 91);
+    if (selected != expected || CapturedDesktop::crop(shot, selected).size() != shot.pixelRect(expected).size())
+        failures << "drag preview changed the released crop";
+}
+
+} // namespace
+
+void checkSelectionRendering(QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.magnifier_enabled = settings.coord_label_enabled = settings.color_label_enabled = false;
+    for (qreal scale : {1.0, 1.25, 1.5, 1.75, 2.0}) {
+        ScreenShot shot;
+        shot.geometry = QRect(-640, -280, 320, 280);
+        shot.devicePixelRatio = scale;
+        shot.pixmap = QPixmap(shot.geometry.size() * scale);
+        shot.pixmap.setDevicePixelRatio(scale);
+        shot.pixmap.fill(background);
+        settings.crosshair_invert = true;
+        for (int width = 1; width <= 10; ++width) {
+            settings.crosshair_thickness = width;
+            checkDrag(shot, settings, failures);
+        }
+        settings.crosshair_invert = false;
+        settings.crosshair_color = "#ff8811";
+        settings.crosshair_alpha = 50;
+        checkDrag(shot, settings, failures);
+    }
+
+    const QRect tiny(30, 30, 2, 2);
+    if (!Capture::dragFrame(tiny, tiny.topLeft(), Capture::crosshairCenter({31, 31}, 10)).isEmpty())
+        failures << "tiny selection overlaps the crosshair";
+    if (Capture::dragFrame(tiny, tiny.topLeft(), Capture::crosshairCenter({31, 31}, 0)) != tiny)
+        failures << "disabled crosshair still shrinks the selection";
+}

@@ -40,6 +40,7 @@ endif()
 
 file(GLOB SNAPLENS_SOURCES CONFIGURE_DEPENDS
     src/*.cpp src/*.h src/capture/*.cpp src/capture/*.h
+    src/capture/rendering/*.cpp src/capture/rendering/*.h
     src/ui/*.cpp src/ui/*.h
     src/ui/dialogs/*.cpp src/ui/dialogs/*.h
     src/ui/theme/*.cpp src/ui/theme/*.h
