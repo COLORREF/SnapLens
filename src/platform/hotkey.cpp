@@ -1,145 +1,13 @@
 #include "hotkey.h"
 
 #include <QKeySequence>
-#include <QSemaphore>
-#include <QPointer>
-
-#include "../log/log_manager.h"
-
-// ============================================================================
-// HotkeyThread — 内部类：在独立线程中创建隐藏窗口，运行消息循环，注册全局热键
-// ============================================================================
-
-/** @brief 独立拥有热键窗口；不保存服务对象指针，超时分离后仍可安全退出。 */
-class HotkeyThread : public QThread
-{
-    Q_OBJECT
-public:
-    bool register_hotkey(UINT modifiers, UINT vk)
-    {
-        m_modifiers = modifiers;
-        m_vk = vk;
-        start();
-        // 限时等待线程完成注册：正常路径 run() 在数毫秒内 release 信号量；
-        // 3s 防御 QThread::start 失败/调度异常等极端情况，超时视为注册失败，
-        // 避免 acquire() 无限期阻塞主线程。
-        if (!m_started_sem.tryAcquire(1, 3000)) {
-            SNAP_LOG_WARNING("HotkeyThread: 等待热键注册超时");
-            // 线程可能仍存活：置停止标志让其退出消息循环并短等待，
-            // 确保返回后调用方不会对运行中的 QThread 对象执行 delete（UB）。
-            request_stop();
-            return false;
-        }
-        return m_register_result;
-    }
-
-    void request_stop()
-    {
-        m_stopped = true;
-        // 消息循环为 PeekMessageW 轮询（见 run()）：m_stopped 置位后最多 ~10ms
-        // 线程自行退出，无需 PostMessage 唤醒。
-        // 不使用 terminate()：QThread::terminate 会在任意指令位置强杀线程（Qt 反模式）。
-        if (isRunning()) {
-            wait(1000);   // 正常 ~10ms 退出；1s 为系统调用异常卡住的防御上限
-        }
-        if (isRunning()) {
-            SNAP_LOG_WARNING("HotkeyThread::request_stop: 线程未在预期时间内退出");
-        }
-    }
-
-signals:
-    void activated();
-
-protected:
-    void run() override
-    {
-        const wchar_t* className = L"SnapLens_HotkeyWindow";
-
-        WNDCLASSEXW wc = {};
-        wc.cbSize = sizeof(WNDCLASSEXW);
-        wc.lpfnWndProc = &HotkeyThread::wnd_proc;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = className;
-        RegisterClassExW(&wc);
-
-        m_hwnd = CreateWindowExW(0, className, L"", 0,
-                                  0, 0, 0, 0,
-                                  HWND_MESSAGE, nullptr,
-                                  GetModuleHandleW(nullptr), this);
-        if (!m_hwnd) {
-            m_register_result = false;
-            m_started_sem.release();
-            return;
-        }
-
-        constexpr int kHotkeyId = 1;
-        if (!RegisterHotKey(m_hwnd, kHotkeyId, m_modifiers, m_vk)) {
-            DestroyWindow(m_hwnd);
-            m_hwnd = nullptr;
-            UnregisterClassW(className, GetModuleHandleW(nullptr));
-            m_register_result = false;
-            m_started_sem.release();
-            return;
-        }
-
-        m_register_result = true;
-        m_started_sem.release();
-
-        MSG msg = {};
-        // 非阻塞轮询消息循环：m_stopped 置位后最多 ~10ms 内自行退出，
-        // 无需 PostMessage 唤醒，也不依赖 terminate。
-        // WM_HOTKEY 等消息由 PeekMessageW + DispatchMessageW 正常分发。
-        while (!m_stopped) {
-            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            Sleep(10);
-        }
-
-        UnregisterHotKey(m_hwnd, kHotkeyId);
-        DestroyWindow(m_hwnd);
-        UnregisterClassW(className, GetModuleHandleW(nullptr));
-        m_hwnd = nullptr;
-    }
-
-private:
-    static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
-    {
-        if (msg == WM_NCCREATE) {
-            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA,
-                              reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
-            return DefWindowProcW(hwnd, msg, wParam, lParam);
-        }
-
-        if (msg == WM_HOTKEY) {
-            auto* self = reinterpret_cast<HotkeyThread*>(
-                GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-            if (self && !self->m_stopped.load()) {
-                emit self->activated();
-            }
-            return 0;
-        }
-
-        return DefWindowProcW(hwnd, msg, wParam, lParam);
-    }
-
-    HWND m_hwnd = nullptr;
-    UINT m_modifiers = 0;
-    UINT m_vk = 0;
-    std::atomic<bool> m_register_result{false};
-    QSemaphore m_started_sem;
-    std::atomic<bool> m_stopped{false};
-};
-
-// ============================================================================
-// Win32HotkeyProvider
-// ============================================================================
+#include <QCoreApplication>
 
 Win32HotkeyProvider::Win32HotkeyProvider(QObject* parent)
     : IHotkeyProvider(parent)
 {
+    static int nextId = 0x5300;
+    m_id = nextId++;
 }
 
 Win32HotkeyProvider::~Win32HotkeyProvider()
@@ -150,61 +18,27 @@ Win32HotkeyProvider::~Win32HotkeyProvider()
 bool Win32HotkeyProvider::start(const QString& sequence_text)
 {
     stop();
-
-    UINT modifiers = 0;
-    UINT vk = 0;
-    if (!parse_sequence(sequence_text, modifiers, vk)) {
-        SNAP_LOG_WARNING("无法解析热键: " + sequence_text);
-        return false;
-    }
-
-    m_thread = new HotkeyThread;
-    connect(m_thread, &HotkeyThread::activated, this,
-            [this, thread = QPointer<HotkeyThread>(m_thread)] {
-                if (thread && m_thread == thread && m_registered) emit triggered();
-            }, Qt::QueuedConnection);
-    bool ok = m_thread->register_hotkey(modifiers, vk);
-    if (!ok) {
-        SNAP_LOG_WARNING("注册全局热键失败: " + sequence_text);
-        // 安全清理：register_hotkey 失败时线程可能仍未完全退出（极端异常），
-        // 对运行中的 QThread 对象 delete 是未定义行为（"Destroyed while running" 崩溃）。
-        // 先请求停止；仍未退出则分离线程对象，由 finished → deleteLater 自清理。
-        m_thread->request_stop();
-        if (m_thread->isRunning()) {
-            SNAP_LOG_WARNING("Win32HotkeyProvider::start: 注册失败但线程未退出，转为后台自清理");
-            m_thread->setParent(nullptr);
-            QObject::connect(m_thread, &QThread::finished,
-                             m_thread, &QObject::deleteLater);
-        } else {
-            delete m_thread;
-        }
-        m_thread = nullptr;
-        return false;
-    }
-
-    m_registered = true;
-    return true;
+    UINT modifiers, vk;
+    if (!parse_sequence(sequence_text, modifiers, vk)) return false;
+    m_registered = RegisterHotKey(nullptr, m_id, modifiers, vk);
+    if (m_registered) QCoreApplication::instance()->installNativeEventFilter(this);
+    return m_registered;
 }
 
 void Win32HotkeyProvider::stop()
 {
-    if (m_thread) {
-        disconnect(m_thread, nullptr, this, nullptr);
-        m_thread->request_stop();
-        if (m_thread->isRunning()) {
-            // 极端异常（系统调用卡死）：不能 delete 运行中的 QThread 对象
-            // （会触发 "QThread: Destroyed while thread is still running" 崩溃）。
-            // 分离线程对象，由 finished → deleteLater 在线程结束后自清理。
-            SNAP_LOG_WARNING("Win32HotkeyProvider::stop: 线程未退出，转为后台自清理");
-            m_thread->setParent(nullptr);
-            QObject::connect(m_thread, &QThread::finished,
-                             m_thread, &QObject::deleteLater);
-        } else {
-            delete m_thread;
-        }
-        m_thread = nullptr;
-    }
+    if (!m_registered) return;
+    QCoreApplication::instance()->removeNativeEventFilter(this);
+    UnregisterHotKey(nullptr, m_id);
     m_registered = false;
+}
+
+bool Win32HotkeyProvider::nativeEventFilter(const QByteArray&, void* message, qintptr*)
+{
+    const auto* msg = static_cast<MSG*>(message);
+    if (msg->message != WM_HOTKEY || msg->hwnd || msg->wParam != WPARAM(m_id)) return false;
+    emit triggered();
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -215,7 +49,7 @@ bool Win32HotkeyProvider::parse_sequence(const QString& sequence_text,
                                      UINT& out_modifiers, UINT& out_vk)
 {
     QKeySequence ks(sequence_text);
-    if (ks.isEmpty()) {
+    if (ks.count() != 1) {
         return false;
     }
 
@@ -286,5 +120,3 @@ UINT Win32HotkeyProvider::qt_key_to_vk(Qt::Key key)
 
     return 0;
 }
-
-#include "hotkey.moc"

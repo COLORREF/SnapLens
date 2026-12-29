@@ -10,6 +10,7 @@ class TrayIcon : public QSystemTrayIcon
 
 public:
     explicit TrayIcon(QObject* parent = nullptr);
+    ~TrayIcon() override;
     void setMode(const QString& mode);
     void setHotkeyText(const QString& hotkey);
 

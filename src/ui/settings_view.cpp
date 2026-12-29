@@ -59,6 +59,7 @@ QColor errorColor()
 QWidget* makeHotkeyField(const QString& sequence, QKeySequenceEdit** out, QWidget* parent)
 {
     auto* edit = new QKeySequenceEdit(QKeySequence(sequence));
+    edit->setMaximumSequenceLength(1);
     edit->setClearButtonEnabled(true);
     edit->setToolTip("点击后直接按下想要的组合键");
     if (out) *out = edit;

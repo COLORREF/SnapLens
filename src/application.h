@@ -37,8 +37,6 @@ public:
     ~AppController() override;
 
 private slots:
-    void startSnip();
-
     void openSettings();
 
     /// 设置页点击「保存设置」后的重新应用（热键 / 日志级别 / 启动模式 / 托盘文案）。
@@ -50,6 +48,7 @@ private slots:
 
 private:
     void initAfterSettings();
+    void startSnip(bool hideToolbox);
 
     /** @brief 幂等退出：关闭工具窗口、请求取消任务、释放热键后退出事件循环。 */
     void shutdown();
@@ -70,8 +69,6 @@ private:
     void onTranslate(const QPixmap &pixmap);
 
     void onOcr(const QPixmap &pixmap);
-
-    void cleanupTempDir();
 
     QString generateFileName(const QString &format) const;
 

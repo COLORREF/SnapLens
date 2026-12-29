@@ -6,8 +6,6 @@
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QWheelEvent>
-#include <QGuiApplication>
-#include <QClipboard>
 #include <QKeySequence>
 #include <QColor>
 
@@ -196,16 +194,26 @@ void SnipOverlay::showToolbar()
 // 鼠标事件
 // ============================================================================
 
+void SnipOverlay::closeEvent(QCloseEvent* event)
+{
+    emit cancelled();
+    QWidget::closeEvent(event);
+}
+
 void SnipOverlay::mousePressEvent(QMouseEvent *event)
 {
     m_colorShiftPending = false;
-    if (event->button() != Qt::LeftButton)
+    if (event->button() == Qt::RightButton) {
+        emit cancelled();
         return;
+    }
+    if (event->button() != Qt::LeftButton) return;
     emit selectionStarted(this);
     removeToolbar();
     m_state = Dragging;
     m_anchor = event->pos();
-    m_cursor = m_anchor;
+    m_cursor = event->position();
+    updateHover();
     m_selection = QRect();
     update();
 }
@@ -213,7 +221,15 @@ void SnipOverlay::mousePressEvent(QMouseEvent *event)
 void SnipOverlay::mouseMoveEvent(QMouseEvent *event)
 {
     m_cursor = event->position();
+    if (m_state == Idle && isVisible() && keyboardGrabber() != this) grabKeyboard();
     syncCursorPosition();
+}
+
+// QRect 的右/下边界包含最后一个像素。先排序再构造，四个方向应覆盖同一组选中像素。
+static QRect dragBounds(QPoint a, QPoint b)
+{
+    return QRect(QPoint(qMin(a.x(), b.x()), qMin(a.y(), b.y())),
+                 QPoint(qMax(a.x(), b.x()), qMax(a.y(), b.y())));
 }
 
 void SnipOverlay::syncCursorPosition()
@@ -224,7 +240,7 @@ void SnipOverlay::syncCursorPosition()
         m_cursor = (QPointF(x, y) - m_shot.physicalOrigin()) / dpr();
     }
     if (m_state == Dragging) {
-        m_selection = QRect(m_anchor, m_cursor.toPoint()).normalized().intersected(rect());
+        m_selection = dragBounds(m_anchor, m_cursor.toPoint()).intersected(rect());
     } else if (m_state == Idle) {
         updateHover();
     }
@@ -245,6 +261,8 @@ void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
             enterSelected(rect());
         }
     } else {
+        // 快速拖拽时，松开前的最后一次 move 可能被系统合并。
+        m_selection = dragBounds(m_anchor, pt).intersected(rect());
         if (m_selection.isEmpty()) {
             m_state = Idle;
             update();
@@ -254,9 +272,9 @@ void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
     }
 }
 
-void SnipOverlay::mouseDoubleClickEvent(QMouseEvent * /*event*/)
+void SnipOverlay::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (m_state == Selected)
+    if (event->button() == Qt::LeftButton && m_state == Selected)
         emit actionChosen(QStringLiteral("copy"));
 }
 
@@ -370,7 +388,7 @@ void SnipOverlay::keyPressEvent(QKeyEvent *event)
         int px, py;
         cursorPixmapPos(px, py);
         QColor c = pixelColor(px, py);
-        QGuiApplication::clipboard()->setText(formatColorCopy(c.red(), c.green(), c.blue()));
+        emit copyColorRequested(formatColorCopy(c.red(), c.green(), c.blue()));
     } else if (m_state == Selected) {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
             emit actionChosen(QStringLiteral("copy"));
@@ -472,15 +490,9 @@ SnipOverlay::MgFrame SnipOverlay::prepareMgFrame(qreal cx, qreal cy)
     f.zoom = m_magnifierZoom;
     f.half = m_magnifierSize;
 
-    int physCx, physCy;
-    if (m_cursorProvider) m_cursorProvider->getPos(physCx, physCy); else { physCx = 0; physCy = 0; }
-    physCx -= static_cast<int>(m_shot.physicalOrigin().x());
-    physCy -= static_cast<int>(m_shot.physicalOrigin().y());
-
-    const QPixmap &pm = m_shot.pixmap;
-    int pmW = pm.width(), pmH = pm.height();
-    f.physCx = qBound(0, physCx, pmW - 1);
-    f.physCy = qBound(0, physCy, pmH - 1);
+    cursorPixmapPos(f.physCx, f.physCy);
+    const auto& pm = m_shot.pixmap;
+    const int pmW = pm.width(), pmH = pm.height();
 
     f.isPad = (m_edgeMode == QStringLiteral("pad"));
     double zoom = f.zoom;
@@ -946,8 +958,8 @@ void SnipOverlay::drawHint(QPainter &painter)
 
 void SnipOverlay::drawSizeLabel(QPainter &painter, const QRectF &sel)
 {
-    QString text = QStringLiteral("%1 × %2").arg(static_cast<int>(sel.width()))
-                                            .arg(static_cast<int>(sel.height()));
+    const auto pixels = m_shot.pixelRect(sel.toRect());
+    const auto text = QStringLiteral("%1 × %2").arg(pixels.width()).arg(pixels.height());
     QFontMetrics metrics = painter.fontMetrics();
     double w = metrics.horizontalAdvance(text) + 12;
     double h = metrics.height() + 8;

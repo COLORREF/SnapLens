@@ -5,11 +5,11 @@
 #include <QRect>
 #include <QPixmap>
 #include <QVector>
-#include <functional>
+#include <memory>
 
 class CapturedDesktop;
 class SnipOverlay;
-class ICancelProvider;
+class IHotkeyProvider;
 class IClipCursorProvider;
 class ICursorProvider;
 class IWindowProvider;
@@ -23,17 +23,7 @@ class SnipSession : public QObject
     Q_OBJECT
 
 public:
-    /// 回调签名：void(QPixmap)
-    using PixmapCallback = std::function<void(QPixmap)>;
-
-    SnipSession(PixmapCallback onSave,
-                PixmapCallback onPin,
-                PixmapCallback onCopy,
-                PixmapCallback onTranslate = nullptr,
-                PixmapCallback onOcr = nullptr,
-                const Settings *settings = nullptr,
-                QObject *parent = nullptr);
-
+    explicit SnipSession(const Settings* settings, QObject* parent = nullptr);
     ~SnipSession() override;
 
     /** @brief 抓取桌面并显示覆盖层；失败时结束会话并返回 false。 */
@@ -43,6 +33,11 @@ public:
 
 signals:
     void finished();
+    void saveRequested(const QPixmap& image);
+    void pinRequested(const QPixmap& image);
+    void copyRequested(const QPixmap& image);
+    void translateRequested(const QPixmap& image);
+    void ocrRequested(const QPixmap& image);
 
 private slots:
     void onSelectionStarted(SnipOverlay *overlay);
@@ -50,20 +45,15 @@ private slots:
     void onAction(const QString &action);
 
 private:
-    PixmapCallback m_onSave;
-    PixmapCallback m_onPin;
-    PixmapCallback m_onCopy;
-    PixmapCallback m_onTranslate;
-    PixmapCallback m_onOcr;
     const Settings *m_settings = nullptr;
 
-    CapturedDesktop         *m_desktop = nullptr;
+    std::unique_ptr<CapturedDesktop> m_desktop;
     QVector<SnipOverlay *>   m_overlays;
     SnipOverlay             *m_activeOverlay = nullptr;
     QRect                    m_activeRect;
     bool                     m_closed = false;
 
-    ICancelProvider         *m_cancelProvider = nullptr;
+    IHotkeyProvider         *m_cancelProvider = nullptr;
     IClipCursorProvider     *m_clipProvider = nullptr;
     ICursorProvider         *m_cursorProvider = nullptr;
     IWindowProvider         *m_windowProvider = nullptr;

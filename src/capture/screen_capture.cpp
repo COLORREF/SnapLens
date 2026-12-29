@@ -1,7 +1,6 @@
 #include "screen_capture.h"
 #include <QGuiApplication>
 #include <QPoint>
-#include <algorithm>
 
 CapturedDesktop::CapturedDesktop()
 {
@@ -19,15 +18,18 @@ CapturedDesktop::CapturedDesktop()
     }
 }
 
+QRect ScreenShot::pixelRect(const QRect& localRect) const
+{
+    return QRectF(localRect.x() * dpr(), localRect.y() * dpr(),
+                  localRect.width() * dpr(), localRect.height() * dpr())
+        .toAlignedRect().intersected(pixmap.rect());
+}
+
 QPixmap CapturedDesktop::crop(const ScreenShot& shot, const QRect& localRect)
 {
-    qreal dpr = shot.dpr();
-    QRect phys = QRectF(
-        localRect.x() * dpr, localRect.y() * dpr,
-        localRect.width() * dpr, localRect.height() * dpr
-    ).toAlignedRect().intersected(QRect(QPoint(0, 0), shot.pixmap.size()));
+    const auto phys = shot.pixelRect(localRect);
     if (phys.isEmpty()) return {}; // Qt copy(empty) otherwise copies the whole screen.
     QPixmap out = shot.pixmap.copy(phys);
-    out.setDevicePixelRatio(dpr);
+    out.setDevicePixelRatio(shot.dpr());
     return out;
 }

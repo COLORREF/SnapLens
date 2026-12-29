@@ -6,7 +6,6 @@
 #ifdef _WIN32
 #include "hotkey.h"            // Win32HotkeyProvider
 #include "cursor.h"            // Win32CursorProvider / Win32ClipCursorProvider
-#include "cancel_intercept.h"  // Win32CancelProvider
 #include "window_enum.h"       // Win32WindowProvider
 #endif
 
@@ -38,15 +37,6 @@ ICursorProvider *createCursorProvider(QObject *parent)
     return new Win32CursorProvider(parent);
 #else
     return new NullCursorProvider(parent);
-#endif
-}
-
-ICancelProvider *createCancelProvider(QObject *parent)
-{
-#ifdef _WIN32
-    return new Win32CancelProvider(parent);
-#else
-    return new NullCancelProvider(parent);
 #endif
 }
 

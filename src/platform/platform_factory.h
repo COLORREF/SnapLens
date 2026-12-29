@@ -13,13 +13,11 @@ class QObject;
 class IHotkeyProvider;
 class IWindowProvider;
 class ICursorProvider;
-class ICancelProvider;
 class IClipCursorProvider;
 
 IHotkeyProvider*     createHotkeyProvider(QObject* parent = nullptr);
 IWindowProvider*     createWindowProvider(QObject* parent = nullptr);
 ICursorProvider*     createCursorProvider(QObject* parent = nullptr);
-ICancelProvider*     createCancelProvider(QObject* parent = nullptr);
 IClipCursorProvider* createClipCursorProvider(QObject* parent = nullptr);
 
 #endif // SNAPLENS_PLATFORM_FACTORY_H

@@ -1,25 +1,15 @@
 #include "snip_session.h"
 #include "screen_capture.h"
 #include "overlay.h"
+#include <QGuiApplication>
+#include <QClipboard>
 
 #include "platform/platform_base.h"
 #include "platform/platform_factory.h"
 #include "log/log_manager.h"
 
-SnipSession::SnipSession(PixmapCallback onSave,
-                         PixmapCallback onPin,
-                         PixmapCallback onCopy,
-                         PixmapCallback onTranslate,
-                         PixmapCallback onOcr,
-                         const Settings *settings,
-                         QObject *parent)
-    : QObject(parent)
-    , m_onSave(std::move(onSave))
-    , m_onPin(std::move(onPin))
-    , m_onCopy(std::move(onCopy))
-    , m_onTranslate(std::move(onTranslate))
-    , m_onOcr(std::move(onOcr))
-    , m_settings(settings)
+SnipSession::SnipSession(const Settings *settings, QObject *parent)
+    : QObject(parent), m_settings(settings)
 {
 }
 
@@ -35,10 +25,8 @@ SnipSession::~SnipSession()
 bool SnipSession::start()
 {
     if (m_closed || m_desktop) return false;
-    m_desktop = new CapturedDesktop();
+    m_desktop = std::make_unique<CapturedDesktop>();
     if (m_desktop->shots.isEmpty()) {
-        delete m_desktop;
-        m_desktop = nullptr;
         close();
         return false;
     }
@@ -62,6 +50,9 @@ bool SnipSession::start()
                 this, &SnipSession::close);
         connect(overlay, &SnipOverlay::actionChosen,
                 this, &SnipSession::onAction);
+        connect(overlay, &SnipOverlay::copyColorRequested, this, [](const QString& text) {
+            QGuiApplication::clipboard()->setText(text);
+        });
         m_overlays.append(overlay);
         connect(overlay, &SnipOverlay::cursorNudged, this, [this] {
             for (auto* item : m_overlays) item->syncCursorPosition();
@@ -71,19 +62,26 @@ bool SnipSession::start()
     for (auto *overlay : m_overlays)
         overlay->show();
 
-    // Esc 拦截
-    m_cancelProvider = createCancelProvider(this);
-    connect(m_cancelProvider, &ICancelProvider::escPressed, this, &SnipSession::close);
-    m_cancelProvider->install();
+    // 覆盖层失焦时也能取消。若 Esc 已被占用，仍由覆盖层处理按键。
+    m_cancelProvider = createHotkeyProvider(this);
+    connect(m_cancelProvider, &IHotkeyProvider::triggered, this, &SnipSession::close, Qt::QueuedConnection);
+    m_cancelProvider->start("Esc");
 
     // 光标限制
     m_clipProvider = createClipCursorProvider(this);
 
-    // 激活窗口并抓取键盘
-    m_overlays.first()->raise();
-    m_overlays.first()->activateWindow();
-    m_overlays.first()->setFocus();
-    m_overlays.first()->grabKeyboard();
+    auto* active = m_overlays.first();
+    int x, y;
+    m_cursorProvider->getPos(x, y);
+    for (auto* item : m_overlays) {
+        item->syncCursorPosition();
+        if (QRect(item->m_shot.geometry.topLeft(), item->m_shot.pixmap.size()).contains(x, y))
+            active = item;
+    }
+    active->raise();
+    active->activateWindow();
+    active->setFocus();
+    active->grabKeyboard();
 
     SNAP_LOG_DEBUG(QStringLiteral("SnipSession started with %1 overlay(s)").arg(m_overlays.size()));
     return true;
@@ -95,18 +93,11 @@ bool SnipSession::start()
 
 void SnipSession::onSelectionStarted(SnipOverlay *overlay)
 {
-    // 锁定光标在当前屏幕范围内（物理像素）
-    if (m_clipProvider) {
-        QPointF origin = overlay->m_shot.physicalOrigin();
-        const QPixmap &pm = overlay->m_shot.pixmap;
-        int left   = static_cast<int>(origin.x());
-        int top    = static_cast<int>(origin.y());
-        // ClipCursor 的 RECT 为半开区间（排他 right/bottom）：
-        // 必须传 left+width / top+height，否则光标可活动范围右/下少 1 像素。
-        int right  = left + pm.width();
-        int bottom = top + pm.height();
-        m_clipProvider->clipToScreen(left, top, right, bottom);
-    }
+    overlay->grabKeyboard();
+    const auto origin = overlay->m_shot.geometry.topLeft();
+    const auto size = overlay->m_shot.pixmap.size();
+    m_clipProvider->clipToScreen(origin.x(), origin.y(),
+                                 origin.x() + size.width(), origin.y() + size.height());
     for (auto *other : m_overlays) {
         if (other != overlay)
             other->clearSelection();
@@ -121,6 +112,7 @@ void SnipSession::onRegionSelected(SnipOverlay *overlay, QRect rect)
             other->hide();
         }
     }
+    m_clipProvider->release();
     m_activeOverlay = overlay;
     m_activeRect = rect;
 }
@@ -136,17 +128,12 @@ void SnipSession::onAction(const QString &action)
     QPixmap pixmap = m_desktop->crop(m_activeOverlay->m_shot, m_activeRect);
     close();
 
-    if (action == QStringLiteral("save") && m_onSave) {
-        m_onSave(pixmap);
-    } else if (action == QStringLiteral("pin") && m_onPin) {
-        m_onPin(pixmap);
-    } else if (action == QStringLiteral("copy") && m_onCopy) {
-        m_onCopy(pixmap);
-    } else if (action == QStringLiteral("translate") && m_onTranslate) {
-        m_onTranslate(pixmap);
-    } else if (action == QStringLiteral("ocr") && m_onOcr) {
-        m_onOcr(pixmap);
-    }
+    if (pixmap.isNull()) return;
+    if (action == "save") emit saveRequested(pixmap);
+    else if (action == "pin") emit pinRequested(pixmap);
+    else if (action == "copy") emit copyRequested(pixmap);
+    else if (action == "translate") emit translateRequested(pixmap);
+    else if (action == "ocr") emit ocrRequested(pixmap);
 }
 
 // ============================================================================
@@ -161,7 +148,7 @@ void SnipSession::close()
 
     // 先卸载 Esc 拦截
     if (m_cancelProvider) {
-        m_cancelProvider->uninstall();
+        m_cancelProvider->stop();
         m_cancelProvider = nullptr;
     }
 
@@ -177,8 +164,8 @@ void SnipSession::close()
     }
     m_overlays.clear();
 
-    delete m_desktop;
-    m_desktop = nullptr;
+    m_activeOverlay = nullptr;
+    m_desktop.reset();
 
     emit finished();
 }

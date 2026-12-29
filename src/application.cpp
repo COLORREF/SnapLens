@@ -28,6 +28,7 @@
 #include <QStandardPaths>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QTimer>
 
 // ============================================================================
 // AppController
@@ -47,17 +48,11 @@ AppController::AppController(QApplication* app, QObject* parent)
 
 AppController::~AppController()
 {
-    if (m_hotkey) {
-        m_hotkey->stop();
-    }
-    if (_session) {
-        auto* session = _session;
-        _session = nullptr;
-        disconnect(session, nullptr, this, nullptr);
-        session->close();
-        delete session;
-    }
-    cleanupTempDir();
+    if (_session) _session->close();
+    if (m_hotkey) m_hotkey->stop();
+    delete m_mainWindow;
+    delete _notifyManager;
+    delete _settings;
 }
 
 void AppController::createMainWindowIfNeeded()
@@ -66,7 +61,7 @@ void AppController::createMainWindowIfNeeded()
     m_mainWindow = new MainWindow(_settings, _notifyManager, _settings->app_mode);
     connect(m_mainWindow, &MainWindow::settingsSaved,
             this, &AppController::applySettingsAfterSave);
-    connect(m_mainWindow, &MainWindow::snipRequested, this, &AppController::startSnip);
+    connect(m_mainWindow, &MainWindow::snipRequested, this, [this] { startSnip(true); });
     connect(m_mainWindow, &MainWindow::quitRequested, this, &AppController::shutdown);
     _notifyManager->setDefaultParent(m_mainWindow);
 }
@@ -85,16 +80,13 @@ void AppController::showMainWindow()
 
 void AppController::initAfterSettings()
 {
-    // Clean temp directory on startup
-    cleanupTempDir();
 
     // Create tray
-    m_tray = new TrayIcon();
-    m_tray->setMode(_settings->app_mode);
+    m_tray = new TrayIcon(this);
     m_tray->show();
     _notifyManager->setTray(m_tray);
 
-    connect(m_tray, &TrayIcon::snipRequested, this, &AppController::startSnip);
+    connect(m_tray, &TrayIcon::snipRequested, this, [this] { startSnip(false); });
     connect(m_tray, &TrayIcon::settingsRequested, this, &AppController::openSettings);
     connect(m_tray, &TrayIcon::quitRequested, this, &AppController::quitApp);
     connect(m_tray, &TrayIcon::modeSwitchRequested, this, &AppController::switchMode);
@@ -104,38 +96,17 @@ void AppController::initAfterSettings()
     });
 
     // Register hotkey
-    m_hotkey = createHotkeyProvider();
-    QObject::connect(m_hotkey, &IHotkeyProvider::triggered, this, &AppController::startSnip);
-    if (!m_hotkey->start(_settings->hotkey)) {
-        SNAP_LOG_WARNING("热键注册失败: " + _settings->hotkey);
-        QKeySequence ks(_settings->hotkey);
-        QString native = ks.toString(QKeySequence::NativeText);
-        _notifyManager->notify("hotkey_fail", "SnapLens 截图",
-            QString("快捷键 %1 注册失败，可能被其它程序占用，请在设置中更换。").arg(native));
-    }
-    // Update tray hotkey text
-    if (m_tray) {
-        QKeySequence ks(_settings->hotkey);
-        m_tray->setHotkeyText(ks.toString(QKeySequence::NativeText));
-    }
-
-    // Apply log levels from settings
-    LogManager::instance().applySettings(
-        _settings->log_debug_enabled,
-        _settings->log_info_enabled,
-        _settings->log_warning_enabled,
-        _settings->log_error_enabled
-    );
+    m_hotkey = createHotkeyProvider(this);
+    connect(m_hotkey, &IHotkeyProvider::triggered, this, [this] { startSnip(false); }, Qt::QueuedConnection);
+    applySettingsAfterSave();
 
     // A missing tray must never leave a running app without an entry point.
     if (_settings->app_mode == "translate" || !QSystemTrayIcon::isSystemTrayAvailable()) {
         showMainWindow();
-    } else {
-        // 截图模式：主窗口按需创建，需要时从托盘打开
     }
 }
 
-void AppController::startSnip()
+void AppController::startSnip(bool hideToolbox)
 {
     if (_session || m_shuttingDown) {
         SNAP_LOG_DEBUG("startSnip: session already active, ignoring");
@@ -144,33 +115,28 @@ void AppController::startSnip()
 
     SNAP_LOG_DEBUG("startSnip: starting session");
 
-    _session = new SnipSession(
-        [this](const QPixmap& pixmap) { onSave(pixmap); },
-        [this](const QPixmap& pixmap) { onPin(pixmap); },
-        [this](const QPixmap& pixmap) { onCopy(pixmap); },
-        [this](const QPixmap& pixmap) { onTranslate(pixmap); },
-        [this](const QPixmap& pixmap) { onOcr(pixmap); },
-        _settings
-    );
-
-    connect(_session, &SnipSession::finished, this, [this]() {
-        // 判空防御：start() 失败路径中 finished 会先于此处被同步触发，
-        // 且对象析构时 close() 还可能再次 emit finished —— 成员可能已为 nullptr。
-        if (_session) {
-            _session->deleteLater();
-            _session = nullptr;
-        }
+    auto* session = new SnipSession(_settings, this);
+    _session = session;
+    connect(session, &SnipSession::saveRequested, this, &AppController::onSave);
+    connect(session, &SnipSession::pinRequested, this, &AppController::onPin);
+    connect(session, &SnipSession::copyRequested, this, &AppController::onCopy);
+    connect(session, &SnipSession::translateRequested, this, &AppController::onTranslate);
+    connect(session, &SnipSession::ocrRequested, this, &AppController::onOcr);
+    connect(session, &SnipSession::finished, this, [this, session, hideToolbox] {
+        _session = nullptr;
+        session->deleteLater();
+        if (hideToolbox && !m_shuttingDown) m_mainWindow->show();
     });
-
-    if (!_session->start()) {
-        SNAP_LOG_WARNING("startSnip: failed to start");
-        _notifyManager->notify("capture_fail", "SnapLens", "屏幕抓取失败，请重试。");
-        // start() 失败时内部已 emit finished()（上面的 lambda 已清理 _session），
-        // 这里仅作兜底：若指针仍有效则清理，避免对空指针 deleteLater（UB）。
-        if (_session) {
-            _session->deleteLater();
-            _session = nullptr;
-        }
+    auto capture = [this, session] {
+        if (!session->start())
+            _notifyManager->notify("capture_fail", "SnapLens", "屏幕抓取失败，请重试。");
+    };
+    if (hideToolbox) {
+        m_mainWindow->hide();
+        // 留出一帧让桌面合成器刷新，热键和托盘截图不改变窗口状态。
+        QTimer::singleShot(80, session, capture);
+    } else {
+        capture();
     }
 }
 
@@ -293,19 +259,13 @@ void AppController::applySettingsAfterSave()
         const QPixmap pending = m_pendingOcr;
         onOcr(pending);
     }
-    // Re-apply hotkey
-    if (m_hotkey) {
-        m_hotkey->stop();
-        bool ok = m_hotkey->start(_settings->hotkey);
-        QKeySequence ks(_settings->hotkey);
-        QString native = ks.toString(QKeySequence::NativeText);
-        if (m_tray) {
-            m_tray->setHotkeyText(native);
-        }
-        if (!ok) {
-            _notifyManager->notify("hotkey_fail", "SnapLens 截图",
-                QString("快捷键 %1 注册失败，可能被其它程序占用，请在设置中更换。").arg(native));
-        }
+    const auto native = QKeySequence(_settings->hotkey).toString(QKeySequence::NativeText);
+    m_tray->setHotkeyText(native);
+    m_tray->setMode(_settings->app_mode);
+    if (!m_hotkey->start(_settings->hotkey)) {
+        SNAP_LOG_WARNING("热键注册失败: " + _settings->hotkey);
+        _notifyManager->notify("hotkey_fail", "SnapLens 截图",
+            QString("快捷键 %1 注册失败，可能被其它程序占用，请在设置中更换。").arg(native));
     }
 
     // Re-apply log levels
@@ -315,11 +275,6 @@ void AppController::applySettingsAfterSave()
         _settings->log_warning_enabled,
         _settings->log_error_enabled
     );
-
-    // Update tray mode text
-    if (m_tray) {
-        m_tray->setMode(_settings->app_mode);
-    }
 
     // 轻提示：保存设置时仍有 OCR/翻译任务在运行 → 修改将在下次任务生效
     // （配置以快照方式在任务启动时读取，运行中的任务不受影响）
@@ -390,31 +345,8 @@ void AppController::shutdown()
         m_tray->hide();
     }
 
-    // Cleanup
-    cleanupTempDir();
 
     _app->quit();
-}
-
-void AppController::cleanupTempDir()
-{
-    QString tempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/SnapLens";
-    QDir dir(tempDir);
-    if (!dir.exists()) return;
-
-    int removed = 0;
-    const auto entries = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
-    for (const QFileInfo& entry : entries) {
-        if (entry.isFile() || entry.isSymLink()) {
-            QFile::remove(entry.absoluteFilePath());
-        } else if (entry.isDir()) {
-            QDir(entry.absoluteFilePath()).removeRecursively();
-        }
-        removed++;
-    }
-    if (removed > 0) {
-        SNAP_LOG_INFO(QString("temp cleanup: removed %1 item(s) from %2").arg(removed).arg(tempDir));
-    }
 }
 
 QString AppController::generateFileName(const QString& format) const

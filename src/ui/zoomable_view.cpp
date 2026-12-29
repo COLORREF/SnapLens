@@ -27,10 +27,14 @@ void ZoomableView::setPixmap(const QPixmap& pixmap)
 {
     m_scene->clear();
     m_pixmapItem = m_scene->addPixmap(pixmap);
-    m_scene->setSceneRect(QRectF(pixmap.rect()));
-    m_zoomLevel = 1.0;
-    resetTransform();
-    fitInView(m_scene->sceneRect(), Qt::KeepAspectRatio);
+    m_scene->setSceneRect(m_pixmapItem->boundingRect());
+    fitToWindow();
+}
+
+void ZoomableView::resizeEvent(QResizeEvent* event)
+{
+    QGraphicsView::resizeEvent(event);
+    if (m_zoomLevel == 1.0) fitToWindow();
 }
 
 void ZoomableView::wheelEvent(QWheelEvent* event)
@@ -40,17 +44,11 @@ void ZoomableView::wheelEvent(QWheelEvent* event)
         return;
     }
 
-    double delta = event->angleDelta().y();
-    double factor;
-    if (delta > 0 && m_zoomLevel < ZOOM_MAX) {
-        factor = ZOOM_STEP;
-        m_zoomLevel *= factor;
-    } else if (delta < 0 && m_zoomLevel > ZOOM_MIN) {
-        factor = 1.0 / ZOOM_STEP;
-        m_zoomLevel /= ZOOM_STEP;
-    } else {
-        return;
-    }
+    const auto delta = event->angleDelta().y();
+    if (!delta) return;
+    const double next = qBound(ZOOM_MIN, m_zoomLevel * (delta > 0 ? ZOOM_STEP : 1 / ZOOM_STEP), ZOOM_MAX);
+    const double factor = next / m_zoomLevel;
+    m_zoomLevel = next;
     scale(factor, factor);
 }
 

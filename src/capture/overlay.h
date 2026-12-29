@@ -43,8 +43,10 @@ signals:
     void cancelled();
     void actionChosen(const QString &action);
     void cursorNudged();
+    void copyColorRequested(const QString& text);
 
 protected:
+    void closeEvent(QCloseEvent* event) override;
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;

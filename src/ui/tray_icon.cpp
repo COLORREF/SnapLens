@@ -53,6 +53,12 @@ TrayIcon::TrayIcon(QObject* parent)
     });
 }
 
+TrayIcon::~TrayIcon()
+{
+    setContextMenu(nullptr);
+    delete m_menu;
+}
+
 void TrayIcon::setMode(const QString& mode)
 {
     if (mode == "screenshot") {

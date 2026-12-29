@@ -24,7 +24,12 @@
 #include "../translate/providers.h"
 #include "../capture/snip_session.h"
 #include "../capture/overlay.h"
-#include <QClipboard>
+#include "ui/zoomable_view.h"
+#include "ui/pin_window.h"
+#include "ocr/ocr_window.h"
+#include "platform/hotkey.h"
+#include <QSslSocket>
+#include <QWheelEvent>
 #include <QKeyEvent>
 #include <QKeySequenceEdit>
 #include "../capture/screen_capture.h"
@@ -303,6 +308,27 @@ int runRegressionChecks(QApplication& app)
     disk.config_dir = blocker.fileName() + "/invalid";
     check(!disk.save(), "failed settings save reported success");
 
+    // 使用未绑定的功能键测试热键注册、冲突、注销和重新注册。
+    {
+        Win32HotkeyProvider first, second;
+        check(!first.start("Ctrl+X, Ctrl+Y"), "multi-stroke global shortcut accepted");
+        const QString key = "Ctrl+Alt+Shift+F23";
+        check(first.start(key), "global hotkey registration failed");
+        check(!second.start(key), "duplicate global hotkey registered");
+        int activations = 0;
+        QObject::connect(&first, &IHotkeyProvider::triggered, &first, [&] { ++activations; });
+        auto dispatch = [&] {
+            PostThreadMessageW(GetCurrentThreadId(), WM_HOTKEY, first.registrationId(),
+                               MAKELPARAM(MOD_CONTROL | MOD_ALT | MOD_SHIFT, VK_F23));
+            settle(40);
+        };
+        dispatch();
+        check(activations == 1, "WM_HOTKEY was not dispatched by the GUI event loop");
+        first.stop();
+        dispatch();
+        check(activations == 1, "unregistered hotkey still received events");
+        check(second.start(key), "released hotkey still occupied");
+    }
     ScreenShot shot;
     shot.pixmap = QPixmap(200, 100);
     shot.pixmap.fill(Qt::white);
@@ -310,6 +336,51 @@ int runRegressionChecks(QApplication& app)
     check(CapturedDesktop::crop(shot, QRect(500, 500, 10, 10)).isNull(), "out-of-bounds crop exposed entire screen");
     check(CapturedDesktop::crop(shot, QRect(0, 0, 20, 10)).size() == QSize(40, 20), "high DPI crop dimensions incorrect");
 
+    {
+        ScreenShot left;
+        left.geometry = QRect(-1200, -200, 800, 600);
+        left.devicePixelRatio = 1.5;
+        left.pixmap = QPixmap(1200, 900);
+        left.pixmap.fill(Qt::white);
+        left.pixmap.setDevicePixelRatio(1.5);
+        check(left.physicalOrigin() == QPointF(-1200, -200), "negative desktop origin lost");
+        WindowInfo windowInfo;
+        windowInfo.rect = QRect(-1170, -170, 300, 150);
+        Settings defaults(Settings::defaultsDict());
+        SnipOverlay overlay(left, {windowInfo}, nullptr, &defaults);
+        QRect selected;
+        QObject::connect(&overlay, &SnipOverlay::regionSelected, &overlay,
+                         [&](SnipOverlay*, QRect rect) { selected = rect; });
+        auto mouse = [&](QEvent::Type type, QPointF pos) {
+            QMouseEvent event(type, pos, pos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(&overlay, &event);
+        };
+        mouse(QEvent::MouseButtonPress, {40, 35});
+        mouse(QEvent::MouseButtonRelease, {40, 35});
+        check(selected == QRect(20, 20, 200, 100), "click without mouse move missed the window on a left screen");
+        for (const auto& start : {QPoint(110, 110), QPoint(60, 60), QPoint(110, 60), QPoint(60, 110)}) {
+            selected = {};
+            mouse(QEvent::MouseButtonPress, start);
+            mouse(QEvent::MouseButtonRelease, QPoint(170, 170) - start);
+            check(selected == QRect(60, 60, 51, 51), "drag bounds differ by direction");
+        }
+        check(CapturedDesktop::crop(left, QRect(-5, -5, 15, 15)).size() == QSize(15, 15),
+              "fractional DPI crop was not clipped to screen");
+        ZoomableView view;
+        view.setPixmap(left.pixmap);
+        check(view.sceneRect().size() == QSizeF(800, 600), "preview used physical instead of logical bounds");
+        QPointer<PinWindow> pin = new PinWindow(left.pixmap, {});
+        pin->show();
+        const auto size = pin->size();
+        QWheelEvent wheel({100, 100}, {100, 100}, {}, {0, 120}, Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QApplication::sendEvent(pin, &wheel);
+        check(pin->width() > size.width(), "pin wheel zoom failed");
+        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(pin, &escape);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        check(!pin, "pin close did not release window");
+    }
     {
         Settings defaults(Settings::defaultsDict());
         check(defaults.coord_label_bg_alpha == 67 && defaults.cursor_keyboard_enabled
@@ -335,14 +406,15 @@ int runRegressionChecks(QApplication& app)
                 press(right);
                 check(cursor.position == QPoint(81, 80), "cursor did not move one physical pixel");
                 if (scale == 1.5 && mode == "both") {
-                    const QString savedClipboard = QApplication::clipboard()->text();
+                    QString copiedColor;
+                    QObject::connect(&overlay, &SnipOverlay::copyColorRequested, &overlay,
+                                     [&](const QString& text) { copiedColor = text; });
                     press(Qt::Key_C);
                     settle(80);
-                    check(QApplication::clipboard()->text() == "rgb(17, 34, 51)",
+                    check(copiedColor == "rgb(17, 34, 51)",
                           "color sampling rounded away a single physical pixel at 150 percent DPI");
                     overlay.setAttribute(Qt::WA_UnderMouse, true);
                     overlay.grab().save(output + "/cursor-keyboard-150-percent.png");
-                    QApplication::clipboard()->setText(savedClipboard);
                     settle(30);
                 }
                 press(right, Qt::NoModifier, true);
@@ -392,29 +464,31 @@ int runRegressionChecks(QApplication& app)
         Settings colorSettings(Settings::defaultsDict());
         colorSettings.copy_color_key = "Alt+C";
         SnipOverlay overlay(colorShot, {}, nullptr, &colorSettings);
-        const QString previousClipboard = QApplication::clipboard()->text();
+        QString copiedColor;
+        QObject::connect(&overlay, &SnipOverlay::copyColorRequested, &overlay,
+                         [&](const QString& text) { copiedColor = text; });
         auto key = [&](QEvent::Type type, int code, Qt::KeyboardModifiers modifiers, bool repeat = false) {
             QKeyEvent event(type, code, modifiers, {}, repeat);
             QApplication::sendEvent(&overlay, &event);
             settle(30);
         };
         key(QEvent::KeyPress, Qt::Key_C, Qt::AltModifier);
-        check(QApplication::clipboard()->text() == "rgb(26, 43, 60)", "custom color copy shortcut failed");
+        check(copiedColor == "rgb(26, 43, 60)", "custom color copy shortcut failed");
         key(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier);
         key(QEvent::KeyRelease, Qt::Key_Shift, Qt::NoModifier);
         key(QEvent::KeyPress, Qt::Key_C, Qt::AltModifier);
-        check(QApplication::clipboard()->text() == "#1a2b3c", "Shift did not switch copied color to Hex");
+        check(copiedColor == "#1a2b3c", "Shift did not switch copied color to Hex");
         key(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier);
         key(QEvent::KeyPress, Qt::Key_C, Qt::ShiftModifier);
         key(QEvent::KeyRelease, Qt::Key_Shift, Qt::NoModifier);
         key(QEvent::KeyPress, Qt::Key_C, Qt::AltModifier);
-        check(QApplication::clipboard()->text() == "#1a2b3c", "Shift chord unexpectedly toggled color format");
+        check(copiedColor == "#1a2b3c", "Shift chord unexpectedly toggled color format");
         key(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier);
         key(QEvent::KeyRelease, Qt::Key_Shift, Qt::NoModifier, true);
         key(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier, true);
         key(QEvent::KeyRelease, Qt::Key_Shift, Qt::NoModifier);
         key(QEvent::KeyPress, Qt::Key_C, Qt::AltModifier);
-        check(QApplication::clipboard()->text() == "rgb(26, 43, 60)", "Shift auto-repeat toggled more than once");
+        check(copiedColor == "rgb(26, 43, 60)", "Shift auto-repeat toggled more than once");
         overlay.setAttribute(Qt::WA_UnderMouse, true);
         overlay.grab().save(output + "/color-label-rgb.png");
         key(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier);
@@ -425,12 +499,14 @@ int runRegressionChecks(QApplication& app)
               "color label defaults must use 67 percent opacity and show swatch");
         colorSettings.color_format_key = "F2";
         SnipOverlay customOverlay(colorShot, {}, nullptr, &colorSettings);
+        QObject::connect(&customOverlay, &SnipOverlay::copyColorRequested, &customOverlay,
+                         [&](const QString& text) { copiedColor = text; });
         QKeyEvent customToggle(QEvent::KeyPress, Qt::Key_F2, Qt::NoModifier);
         QApplication::sendEvent(&customOverlay, &customToggle);
         QKeyEvent copyColor(QEvent::KeyPress, Qt::Key_C, Qt::AltModifier);
         QApplication::sendEvent(&customOverlay, &copyColor);
         settle(80);
-        check(QApplication::clipboard()->text() == "#1a2b3c", "custom color format shortcut failed: " + QApplication::clipboard()->text());
+        check(copiedColor == "#1a2b3c", "custom color format shortcut failed: " + copiedColor);
         QKeyEvent oldShiftPress(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier);
         QKeyEvent oldShiftRelease(QEvent::KeyRelease, Qt::Key_Shift, Qt::NoModifier);
         QApplication::sendEvent(&customOverlay, &oldShiftPress);
@@ -438,7 +514,7 @@ int runRegressionChecks(QApplication& app)
         settle(30);
         QApplication::sendEvent(&customOverlay, &copyColor);
         settle(80);
-        check(QApplication::clipboard()->text() == "#1a2b3c", "replaced Shift shortcut still toggles format: " + QApplication::clipboard()->text());
+        check(copiedColor == "#1a2b3c", "replaced Shift shortcut still toggles format: " + copiedColor);
         for (double zoom : {4.0, 7.0, 9.5, 10.0}) {
             for (bool swatch : {true, false}) {
                 colorSettings.magnifier_zoom = zoom;
@@ -461,14 +537,31 @@ int runRegressionChecks(QApplication& app)
             check(mode->currentIndex() == 1 && formatEdit->keySequence() == QKeySequence("F2"),
                   "custom color shortcut was not restored");
         }
-        QApplication::clipboard()->setText(previousClipboard);
     }
 
     {
-        SnipSession session(nullptr, nullptr, nullptr, nullptr, nullptr, &settings);
+        SnipSession session(&settings);
         int finished = 0;
         QObject::connect(&session, &SnipSession::finished, &window, [&] { ++finished; });
+        QPixmap copied;
+        QObject::connect(&session, &SnipSession::copyRequested, &window,
+                         [&](const QPixmap& image) { copied = image; });
         check(session.start(), "screen capture session could not start");
+        auto* overlay = qobject_cast<SnipOverlay*>(QWidget::keyboardGrabber());
+        if (overlay) {
+            const QRect region(30, 40, 120, 80);
+            const auto expected = overlay->m_shot.pixelRect(region).size();
+            QMouseEvent press(QEvent::MouseButtonPress, region.topLeft(), region.topLeft(),
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QMouseEvent release(QEvent::MouseButtonRelease, region.bottomRight(), region.bottomRight(),
+                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QKeyEvent copy(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(overlay, &press);
+            QApplication::sendEvent(overlay, &release);
+            QApplication::sendEvent(overlay, &copy);
+            check(copied.size() == expected, "desktop copy action cropped wrong pixels");
+        }
+        check(!copied.isNull() && finished == 1, "desktop copy did not finish session");
         session.close();
         session.close();
         check(finished == 1, "capture close must finish exactly once");

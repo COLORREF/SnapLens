@@ -116,31 +116,6 @@ public:
 };
 
 // ============================================================================
-// ICancelProvider — 截图取消拦截（对应 Python CancelProvider）
-// ============================================================================
-class ICancelProvider : public QObject {
-    Q_OBJECT
-public:
-    explicit ICancelProvider(QObject* parent = nullptr) : QObject(parent) {}
-    ~ICancelProvider() override = default;
-
-    // 安装原生 Esc 键拦截，成功返回 true。触发后由上层解除（uninstall）。
-    virtual bool install() = 0;
-    virtual void uninstall() = 0;
-
-signals:
-    void escPressed();
-};
-
-class NullCancelProvider : public ICancelProvider {
-    Q_OBJECT
-public:
-    using ICancelProvider::ICancelProvider;
-    bool install() override { return false; }
-    void uninstall() override {}
-};
-
-// ============================================================================
 // IClipCursorProvider — 光标移动范围限制（对应 Python ClipCursorProvider）
 // ============================================================================
 class IClipCursorProvider : public QObject {
