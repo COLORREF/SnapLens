@@ -13,6 +13,7 @@ class QLabel;
 class QSplitter;
 class Settings;
 class NotifyManager;
+class CaptureOptions;
 class ImageInput;
 
 /** @brief 后台识别任务，持有图像与配置快照，不读取界面状态。 */
@@ -39,7 +40,7 @@ private:
 class OcrPage : public QWidget {
     Q_OBJECT
 public:
-    OcrPage(Settings* settings, NotifyManager* notifyManager, bool embedded, QWidget* parent);
+    OcrPage(Settings* settings, NotifyManager* notifyManager, CaptureOptions* options, QWidget* parent);
     bool isBusy() const { return m_busy; }
     ImageInput* input() const { return m_input; }
 

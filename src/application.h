@@ -17,6 +17,7 @@
 class Settings;
 class NotifyManager;
 class TrayIcon;
+class CaptureOptions;
 class IHotkeyProvider;
 class MainWindow;
 class SnipSession;
@@ -78,6 +79,7 @@ private:
     SnipSession *_session = nullptr; // 进行中的截图会话（同时只允许有一个）
     Settings *_settings = nullptr;
     NotifyManager *_notifyManager = nullptr;
+    CaptureOptions *m_captureOptions = nullptr;
     TrayIcon *m_tray = nullptr;
     IHotkeyProvider *m_hotkey = nullptr;
     MainWindow *m_mainWindow = nullptr;

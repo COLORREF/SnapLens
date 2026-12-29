@@ -46,7 +46,7 @@ TranslateWindow::TranslateWindow(const QPixmap& pixmap, Settings* settings,
     setIsDefaultClosed(false);
     connect(this, &ElaWindow::closeButtonClicked, this, [this] { close(); });
 
-    m_page = new ImageTranslationPage(settings, notifyManager, false, this);
+    m_page = new ImageTranslationPage(settings, notifyManager, nullptr, this);
     addCentralWidget(m_page);
     setCurrentStackIndex(1);
     connect(m_page, &ImageTranslationPage::settingsRequested, this, &TranslateWindow::settingsRequested);
@@ -77,7 +77,7 @@ void ImageTranslationPage::prepareForQuit()
 }
 
 ImageTranslationPage::ImageTranslationPage(Settings* settings, NotifyManager* notifyManager,
-                                           bool embedded, QWidget* parent)
+                                           CaptureOptions* options, QWidget* parent)
     : QWidget(parent), m_settings(settings), m_preferImage(settings->ai_prefer_image),
       m_defaultLanguage(settings->ai_target_lang), m_notifyManager(notifyManager)
 {
@@ -156,7 +156,7 @@ ImageTranslationPage::ImageTranslationPage(Settings* settings, NotifyManager* no
     auto* splitter = new QSplitter(Qt::Horizontal, workspace);
     splitter->setChildrenCollapsible(false);
 
-    m_imageInput = new ImageInput(embedded, workspace);
+    m_imageInput = new ImageInput(options, workspace);
     splitter->addWidget(m_imageInput);
     connect(m_imageInput, &ImageInput::imageChanged, this, [this] {
         clearResults();

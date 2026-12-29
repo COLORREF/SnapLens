@@ -46,7 +46,7 @@ std::optional<int> runUiChecks(QApplication& app)
         testSettings->setPersistenceEnabled(false);
         auto* testNotify = new NotifyManager();
         testNotify->setSettings(testSettings);
-        auto* window = new MainWindow(testSettings, testNotify, "translate");
+        auto* window = new MainWindow(testSettings, testNotify);
         window->show();
         auto* wizard = new SetupWizard(testNotify);
         wizard->show();
@@ -148,7 +148,7 @@ std::optional<int> runUiChecks(QApplication& app)
         auto* previewNotify = new NotifyManager();
         previewNotify->setSettings(previewSettings);
 
-        auto* previewWindow = new MainWindow(previewSettings, previewNotify, "screenshot");
+        auto* previewWindow = new MainWindow(previewSettings, previewNotify);
         previewWindow->show();
 
         QTimer::singleShot(900, previewWindow, [=] {

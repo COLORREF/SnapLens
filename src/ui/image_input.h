@@ -3,6 +3,7 @@
 #include "snapkit.h"
 #include <QPixmap>
 
+class CaptureOptions;
 class QStackedWidget;
 class ZoomableView;
 
@@ -11,7 +12,7 @@ class ImageInput : public SnapUi::PanelCard
 {
     Q_OBJECT
 public:
-    explicit ImageInput(bool selectable, QWidget* parent);
+    explicit ImageInput(CaptureOptions* options, QWidget* parent);
     bool loadFile(const QString& path);
     void setImage(const QPixmap& image);
     const QPixmap& image() const { return m_image; }

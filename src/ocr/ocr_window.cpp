@@ -58,7 +58,7 @@ OcrWindow::OcrWindow(const QPixmap& pixmap, Settings* settings,
     setIsDefaultClosed(false);
     connect(this, &ElaWindow::closeButtonClicked, this, [this] { close(); });
 
-    m_page = new OcrPage(settings, notifyManager, false, this);
+    m_page = new OcrPage(settings, notifyManager, nullptr, this);
     addCentralWidget(m_page);
     setCurrentStackIndex(1);
     m_page->input()->setImage(pixmap);
@@ -71,7 +71,7 @@ void OcrWindow::closeEvent(QCloseEvent* event)
     ElaWindow::closeEvent(event);
 }
 
-OcrPage::OcrPage(Settings* settings, NotifyManager* notifyManager, bool embedded, QWidget* parent)
+OcrPage::OcrPage(Settings* settings, NotifyManager* notifyManager, CaptureOptions* options, QWidget* parent)
     : QWidget(parent), m_settings(settings), m_notifyManager(notifyManager)
 {
     this->setWindowTitle("OCR 识别");
@@ -85,7 +85,7 @@ OcrPage::OcrPage(Settings* settings, NotifyManager* notifyManager, bool embedded
         "OCR 文字识别",
         "在本机提取图片中的文字，无需配置 AI。",
         this), 1);
-    if (embedded) {
+    if (options) {
         auto* configure = secondaryButton("OCR 设置", this);
         connect(configure, &QPushButton::clicked, this, [this] { emit settingsRequested("ocr"); });
         headerRow->addWidget(configure, 0, Qt::AlignBottom);
@@ -109,7 +109,7 @@ OcrPage::OcrPage(Settings* settings, NotifyManager* notifyManager, bool embedded
     auto* splitter = new QSplitter(Qt::Horizontal, workspace);
     splitter->setChildrenCollapsible(false);
 
-    m_input = new ImageInput(embedded, workspace);
+    m_input = new ImageInput(options, workspace);
     splitter->addWidget(m_input);
     connect(m_input, &ImageInput::imageChanged, this, &OcrPage::startOcr);
 

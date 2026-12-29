@@ -3,6 +3,7 @@
 #include "../translate/translate_window.h"
 #include "../ocr/ocr_window.h"
 #include "image_input.h"
+#include "capture_options.h"
 #include "../settings.h"
 #include "../notify/notify_manager.h"
 #include "../log/log_manager.h"
@@ -84,8 +85,9 @@ std::pair<QVariant, bool> CloseDialog::ask(QWidget* parent)
 // ============================================================================
 
 MainWindow::MainWindow(Settings* settings, NotifyManager* notifyManager,
-                       const QString& appMode, QWidget* parent)
+                       CaptureOptions* options, QWidget* parent)
     : ElaWindow(parent)
+    , m_captureOptions(options ? options : new CaptureOptions(settings, this))
     , m_settings(settings)
     , m_notifyManager(notifyManager)
 {
@@ -102,7 +104,6 @@ MainWindow::MainWindow(Settings* settings, NotifyManager* notifyManager,
     connect(this, &ElaWindow::closeButtonClicked, this, [this] { close(); });
     setIsAllowPageOpenInNewWindow(false);
     buildUi();
-    Q_UNUSED(appMode);
     polishPopup(this);
 }
 
@@ -110,6 +111,7 @@ void MainWindow::buildUi()
 {
     // 设置是窗口内的一个普通页面（挂在页脚节点上），不再是独立弹窗。
     m_settingsView = new SettingsView(m_settings, m_notifyManager, this);
+    connect(m_settingsView, &SettingsView::settingsSaved, m_captureOptions, &CaptureOptions::refresh);
     connect(m_settingsView, &SettingsView::settingsSaved, this, &MainWindow::settingsSaved);
 
     m_tools = {
@@ -124,7 +126,7 @@ void MainWindow::buildUi()
         {"ocr", "OCR 文字识别", "从图片或截图中提取文字",
             "在本机识别，无需 AI 服务。", ElaIconType::Text,
             [this] {
-                m_ocrPage = new OcrPage(m_settings, m_notifyManager, true, this);
+                m_ocrPage = new OcrPage(m_settings, m_notifyManager, m_captureOptions, this);
                 connect(m_ocrPage->input(), &ImageInput::captureRequested, this, &MainWindow::imageCaptureRequested);
                 connect(m_ocrPage, &OcrPage::settingsRequested, this, &MainWindow::showSettings);
                 return m_ocrPage;
@@ -132,7 +134,7 @@ void MainWindow::buildUi()
         {"imageTranslate", "截图翻译", "用 AI 翻译截图或本地图片",
             "选择发送原图或 OCR 文字，可切换模型和深度思考。", ElaIconType::CameraViewfinder,
             [this] {
-                m_imageTranslationPage = new ImageTranslationPage(m_settings, m_notifyManager, true, this);
+                m_imageTranslationPage = new ImageTranslationPage(m_settings, m_notifyManager, m_captureOptions, this);
                 connect(m_imageTranslationPage->input(), &ImageInput::captureRequested, this, &MainWindow::imageCaptureRequested);
                 connect(m_imageTranslationPage, &ImageTranslationPage::settingsRequested, this, &MainWindow::showSettings);
                 connect(this, &MainWindow::settingsSaved, m_imageTranslationPage, &ImageTranslationPage::refreshSettings);
@@ -195,9 +197,9 @@ QWidget* MainWindow::buildHomePage()
     quickLayout->addWidget(shortcutHint);
     auto* actions = new QHBoxLayout();
     actions->setSpacing(10);
-    auto* capture = primaryButton("开始截图", quick);
+    auto* capture = new CaptureButton(m_captureOptions, "开始截图", quick);
     capture->setFixedWidth(140);
-    connect(capture, &QPushButton::clicked, this, &MainWindow::snipRequested);
+    connect(capture, &CaptureButton::captureRequested, this, &MainWindow::snipRequested);
     actions->addWidget(capture);
     auto* settings = secondaryButton("应用设置", quick);
     settings->setFixedWidth(120);
@@ -219,6 +221,15 @@ void MainWindow::layoutHomeCards()
         m_homeGrid->addWidget(m_homeCards[i], i / columns, i % columns);
     for (int col = 0; col < 3; ++col)
         m_homeGrid->setColumnStretch(col, col < columns ? 1 : 0);
+}
+
+ImageInput* MainWindow::activeCaptureTarget() const
+{
+    if (!isActiveWindow()) return nullptr;
+    if (m_ocrPage->isVisible() && !m_ocrPage->isBusy()) return m_ocrPage->input();
+    if (m_imageTranslationPage->isVisible() && !m_imageTranslationPage->isBusy())
+        return m_imageTranslationPage->input();
+    return nullptr;
 }
 
 void MainWindow::prepareForQuit()

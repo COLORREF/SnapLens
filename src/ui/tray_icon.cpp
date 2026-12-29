@@ -1,4 +1,5 @@
 #include "tray_icon.h"
+#include "capture_options.h"
 
 #include <QIcon>
 #include <QPainter>
@@ -13,19 +14,24 @@ static QIcon createTrayIcon()
     return QIcon(SnapUi::makeAppIcon(32));
 }
 
-TrayIcon::TrayIcon(QObject* parent)
+TrayIcon::TrayIcon(CaptureOptions* options, QObject* parent)
     : QSystemTrayIcon(parent)
 {
     setIcon(createTrayIcon());
-    setToolTip("SnapLens 工具箱");
 
     auto* fluentMenu = new ElaMenu();
     fluentMenu->setMenuItemHeight(34);
     m_menu = fluentMenu;
 
-    m_snipAction = fluentMenu->addElaIconAction(ElaIconType::CameraViewfinder, "截图");
-    connect(m_snipAction, &QAction::triggered, this, &TrayIcon::snipRequested);
-
+    auto* snip = fluentMenu->addElaIconAction(ElaIconType::CameraViewfinder, "截图");
+    connect(snip, &QAction::triggered, this, &TrayIcon::snipRequested);
+    m_menu->addAction(options->hideAction());
+    auto refresh = [this, options, snip] {
+        snip->setText("截图\t" + options->shortcut());
+        setToolTip("SnapLens 工具箱\n截图 " + options->shortcut() + " · 中键截图");
+    };
+    connect(options, &CaptureOptions::changed, this, refresh);
+    refresh();
     m_menu->addSeparator();
 
     m_translateAction = fluentMenu->addElaIconAction(ElaIconType::House, "打开工具箱");
@@ -65,14 +71,5 @@ void TrayIcon::setMode(const QString& mode)
         m_modeAction->setText("启动时打开工具箱");
     } else {
         m_modeAction->setText("启动时后台运行");
-    }
-}
-
-void TrayIcon::setHotkeyText(const QString& hotkey)
-{
-    if (!hotkey.isEmpty()) {
-        m_snipAction->setText(QString("截图 (%1)").arg(hotkey));
-    } else {
-        m_snipAction->setText("截图");
     }
 }

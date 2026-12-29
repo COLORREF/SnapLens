@@ -17,13 +17,14 @@ class Settings;
 class AiModelSelector;
 class NotifyManager;
 class TranslateService;
+class CaptureOptions;
 class ImageInput;
 
 class ImageTranslationPage : public QWidget
 {
     Q_OBJECT
 public:
-    ImageTranslationPage(Settings* settings, NotifyManager* notifyManager, bool embedded, QWidget* parent);
+    ImageTranslationPage(Settings* settings, NotifyManager* notifyManager, CaptureOptions* options, QWidget* parent);
     ~ImageTranslationPage() override;
     bool isBusy() const { return m_translating; }
     ImageInput* input() const { return m_imageInput; }

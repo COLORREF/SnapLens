@@ -9,6 +9,7 @@ class TranslationPage;
 class OcrPage;
 class ImageTranslationPage;
 class ImageInput;
+class CaptureOptions;
 class QGridLayout;
 class HomeToolCard;
 class CloseDialog : public ElaDialog
@@ -35,8 +36,9 @@ class MainWindow : public ElaWindow
     Q_OBJECT
 public:
     explicit MainWindow(Settings* settings, NotifyManager* notifyManager = nullptr,
-                        const QString& appMode = "translate", QWidget* parent = nullptr);
+                        CaptureOptions* options = nullptr, QWidget* parent = nullptr);
     bool isBusy() const;
+    ImageInput* activeCaptureTarget() const;
     void showSettings(const QString& category = {});
     void prepareForQuit();
     SettingsView* settingsView() const { return m_settingsView; }
@@ -54,6 +56,7 @@ private:
     void layoutHomeCards();
     OcrPage* m_ocrPage = nullptr;
     ImageTranslationPage* m_imageTranslationPage = nullptr;
+    CaptureOptions* m_captureOptions;
     Settings* m_settings;
     NotifyManager* m_notifyManager;
     SettingsView* m_settingsView = nullptr;

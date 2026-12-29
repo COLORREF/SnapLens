@@ -1,5 +1,7 @@
 #include "regression_checks.h"
 #include "../ui/main_window.h"
+#include "ui/capture_options.h"
+#include "ui/tray_icon.h"
 #include "../settings.h"
 #include "../notify/notify_manager.h"
 #include "../ui/settings_view.h"
@@ -76,7 +78,9 @@ int runRegressionChecks(QApplication& app)
     NotifyManager notify;
     notify.setSettings(&settings);
     qInfo("regression: construct window");
-    MainWindow window(&settings, &notify);
+    CaptureOptions captureOptions(&settings, &app);
+    TrayIcon tray(&captureOptions);
+    MainWindow window(&settings, &notify, &captureOptions);
     qInfo("regression: show window");
     notify.setDefaultParent(&window);
     window.show();
@@ -92,6 +96,45 @@ int runRegressionChecks(QApplication& app)
           !window.property("tool.imageTranslate").toString().isEmpty(),
           "home must offer text translation, OCR and screenshot translation");
     window.grab().save(output + "/home.png");
+    const auto buttons = window.findChildren<CaptureButton*>();
+    check(buttons.size() == 3, "capture split buttons missing");
+    auto* hideMain = captureOptions.hideAction();
+    check(hideMain->isChecked() && tray.contextMenu()->actions().contains(hideMain),
+          "tray does not share capture visibility");
+    int homeCaptures = 0;
+    QObject::connect(&window, &MainWindow::snipRequested, &window, [&] { ++homeCaptures; });
+    for (auto* button : buttons) {
+        auto* arrow = button->findChild<QToolButton*>("captureOptions");
+        auto* main = button->findChild<QPushButton*>("captureImage");
+        auto* menu = button->findChild<QMenu*>("captureMenu");
+        check(menu && arrow && main && menu->actions().contains(hideMain), "missing shared capture action");
+        if (button->isVisible() && arrow && main && menu) {
+            arrow->click();
+            settle(350);
+            check(menu->isVisible() && homeCaptures == 0, "arrow captured instead of opening popup");
+            menu->grab().save(output + "/capture-menu.png");
+            menu->hide();
+            main->click();
+            menu->actions().first()->trigger();
+            check(homeCaptures == 2, "home split button lost a capture action");
+        }
+    }
+    hideMain->trigger();
+    check(!settings.hide_main_on_capture && !Settings(settings.toDict()).hide_main_on_capture,
+          "capture preferences were not immediately persisted");
+    const auto originalKey = settings.hotkey;
+    settings.hotkey = "Ctrl+Alt+F9";
+    captureOptions.refresh();
+    for (auto* button : buttons) {
+        auto* main = button->findChild<QPushButton*>("captureImage");
+        auto* menu = button->findChild<QMenu*>("captureMenu");
+        check(main && menu && main->toolTip().contains(settings.hotkey)
+              && menu->actions().first()->text().contains(settings.hotkey)
+              && !hideMain->isChecked(), "button hotkey or menu state stale");
+    }
+    check(tray.toolTip().contains(settings.hotkey) &&
+          tray.contextMenu()->actions().first()->text().contains(settings.hotkey), "tray shortcut stale");
+    settings.hotkey = originalKey;
     window.showSettings("general");
     settle(400);
     window.grab().save(output + "/settings.png");
@@ -149,18 +192,11 @@ int runRegressionChecks(QApplication& app)
     }
 
     QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
-    auto* hideMain = window.settingsView()->findChild<ElaToggleSwitch*>("hideMainOnCapture");
-    check(hideMain && hideMain->getIsToggled(), "capture window visibility preference missing");
-    if (hideMain) {
-        hideMain->setIsToggled(false);
-        QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
-        check(!Settings(settings.toDict()).hide_main_on_capture, "capture visibility not saved");
-        hideMain->setIsToggled(true);
-        QMetaObject::invokeMethod(window.settingsView(), "onRevert", Qt::DirectConnection);
-        check(!hideMain->getIsToggled(), "capture visibility not restored");
-        hideMain->setIsToggled(true);
-        QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
-    }
+    check(!window.settingsView()->findChild<ElaToggleSwitch*>("hideMainOnCapture")
+          && !settings.hide_main_on_capture && !hideMain->isChecked()
+          && tray.toolTip().contains(originalKey), "settings save overwrote capture preference or shortcut");
+    hideMain->trigger();
+    check(settings.hide_main_on_capture && hideMain->isChecked(), "tray and split actions out of sync");
     check(settings.app_mode == "translate", "saving settings lost startup mode data");
     check(settings.ai_ocr_langs.contains("eng"), "saving unrelated settings lost OCR language selection");
     for (auto* combo : window.settingsView()->findChildren<QComboBox*>()) {

@@ -14,6 +14,7 @@
 #include "ui/snapkit.h"
 #include "capture/snip_session.h"
 #include "ui/image_input.h"
+#include "ui/capture_options.h"
 #include "translate/translator.h"
 #include "translate/translate_window.h"
 #include "ui/main_window.h"
@@ -59,7 +60,7 @@ AppController::~AppController()
 void AppController::createMainWindowIfNeeded()
 {
     if (m_mainWindow) return;
-    m_mainWindow = new MainWindow(_settings, _notifyManager, _settings->app_mode);
+    m_mainWindow = new MainWindow(_settings, _notifyManager, m_captureOptions);
     connect(m_mainWindow, &MainWindow::settingsSaved,
             this, &AppController::applySettingsAfterSave);
     connect(m_mainWindow, &MainWindow::snipRequested, this, [this] { startSnip(); });
@@ -86,7 +87,8 @@ void AppController::initAfterSettings()
 {
 
     // Create tray
-    m_tray = new TrayIcon(this);
+    m_captureOptions = new CaptureOptions(_settings, this);
+    m_tray = new TrayIcon(m_captureOptions, this);
     m_tray->show();
     _notifyManager->setTray(m_tray);
 
@@ -101,7 +103,9 @@ void AppController::initAfterSettings()
 
     // Register hotkey
     m_hotkey = createHotkeyProvider(this);
-    connect(m_hotkey, &IHotkeyProvider::triggered, this, [this] { startSnip(); }, Qt::QueuedConnection);
+    connect(m_hotkey, &IHotkeyProvider::triggered, this, [this] {
+        startSnip(m_mainWindow ? m_mainWindow->activeCaptureTarget() : nullptr);
+    }, Qt::QueuedConnection);
     applySettingsAfterSave();
 
     // A missing tray must never leave a running app without an entry point.
@@ -228,7 +232,6 @@ void AppController::applySettingsAfterSave()
         onOcr(pending);
     }
     const auto native = QKeySequence(_settings->hotkey).toString(QKeySequence::NativeText);
-    m_tray->setHotkeyText(native);
     m_tray->setMode(_settings->app_mode);
     if (!m_hotkey->start(_settings->hotkey)) {
         SNAP_LOG_WARNING("热键注册失败: " + _settings->hotkey);

@@ -1,4 +1,5 @@
 #include "image_input.h"
+#include "capture_options.h"
 #include "zoomable_view.h"
 
 #include <QDragEnterEvent>
@@ -11,18 +12,17 @@
 
 using namespace SnapUi;
 
-ImageInput::ImageInput(bool selectable, QWidget* parent)
+ImageInput::ImageInput(CaptureOptions* options, QWidget* parent)
     : PanelCard("图片预览", {}, parent)
 {
-    if (selectable) {
+    if (options) {
         m_actions = new QWidget(this);
         auto* row = new QHBoxLayout(m_actions);
         row->setContentsMargins(0, 0, 0, 0);
         row->setSpacing(8);
         auto* choose = secondaryButton("选择图片", m_actions);
         choose->setObjectName("chooseImage");
-        auto* capture = primaryButton("截取屏幕", m_actions);
-        capture->setObjectName("captureImage");
+        auto* capture = new CaptureButton(options, "截取屏幕", m_actions);
         row->addWidget(choose);
         row->addWidget(capture);
         addHeaderWidget(m_actions);
@@ -31,7 +31,7 @@ ImageInput::ImageInput(bool selectable, QWidget* parent)
                 "图片 (*.png *.jpg *.jpeg *.bmp);;所有文件 (*)");
             if (!path.isEmpty()) loadFile(path);
         });
-        connect(capture, &QPushButton::clicked, this, [this] { emit captureRequested(this); });
+        connect(capture, &CaptureButton::captureRequested, this, [this] { emit captureRequested(this); });
         setAcceptDrops(true);
     }
 
