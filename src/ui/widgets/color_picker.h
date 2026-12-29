@@ -20,8 +20,10 @@ signals:
 private slots:
     void pick();
 
+protected:
+    void paintEvent(QPaintEvent*) override;
+
 private:
-    void updateStyle();
     QString m_hex;
 };
 

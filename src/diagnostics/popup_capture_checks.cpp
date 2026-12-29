@@ -37,6 +37,53 @@ void clickOverlay(SnipOverlay* overlay, QPoint point)
     waitForUi(80);
 }
 
+void checkColorDialog(ElaColorDialog& dialog, QStringList& failures)
+{
+    const auto* bar = dialog.findChild<ElaAppBar*>();
+    for (auto* button : bar->findChildren<ElaIconButton*>()) {
+        if (button->getAwesome() != ElaIconType::Xmark) continue;
+        if (button->width() != 40 || button->mapTo(bar, button->rect().topRight()).x() < bar->width() - 3)
+            failures << QString("color dialog close button is misplaced (width %1)").arg(button->width());
+    }
+    for (auto* button : dialog.findChildren<ElaPushButton*>()) {
+        if (button->font().family() != dialog.font().family())
+            failures << "color dialog action font mismatch: " + button->font().family();
+    }
+
+    auto* picker = dialog.findChild<ElaColorPicker*>();
+    auto drag = [&](QPoint dest, QRgb expected) {
+        auto send = [&](QEvent::Type type, QPoint point) {
+            QMouseEvent event(type, point, picker->mapToGlobal(point),
+                              type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                              type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(picker, &event);
+        };
+        send(QEvent::MouseButtonPress, picker->rect().center());
+        send(QEvent::MouseMove, dest);
+        if (dialog.getCurrentColor().rgb() != expected)
+            failures << "color drag produced " + dialog.getCurrentColor().name();
+        send(QEvent::MouseButtonRelease, dest);
+        if (dialog.getCurrentColor().rgb() != expected)
+            failures << "color release produced " + dialog.getCurrentColor().name();
+    };
+    dialog.setCurrentColor(Qt::white);
+    const QRect edges = picker->rect().adjusted(3, 3, -3, -3);
+    drag(edges.topLeft(), qRgb(255, 0, 0));
+    drag(edges.topRight(), qRgb(255, 0, 0));
+    drag(edges.bottomRight(), qRgb(255, 255, 255));
+    drag(edges.bottomLeft(), qRgb(255, 255, 255));
+    dialog.setCurrentColor(QColor(128, 0, 0));
+    drag(picker->rect().topRight(), qRgb(128, 0, 0));
+    dialog.setCurrentColor(Qt::white);
+    drag(picker->rect().topRight(), qRgb(255, 0, 0));
+    auto* brightness = dialog.findChild<QSlider*>();
+    brightness->setValue(128);
+    if (dialog.getCurrentColor().rgb() != qRgb(128, 0, 0) || picker->getSelectedColor().hueF() != 1.f)
+        failures << "brightness change moved the color marker off the right edge";
+    brightness->setValue(255);
+    dialog.grab().save("regression/color-dialog.png");
+}
+
 void postCaptureKey(const Win32HotkeyProvider& hotkey)
 {
     PostMessageW(hotkey.registrationWindow(), WM_HOTKEY, hotkey.registrationId(),
@@ -156,7 +203,8 @@ void checkPopupCapture(MainWindow& window, QStringList& failures)
                 return;
             }
             setTopmost(*dialog, true);
-            if (qobject_cast<ElaColorDialog*>(dialog)) {
+            if (auto* colors = qobject_cast<ElaColorDialog*>(dialog)) {
+                checkColorDialog(*colors, failures);
                 capture(window, false, false);
                 capture(*dialog, false, true);
                 capture(*dialog, true, false);
