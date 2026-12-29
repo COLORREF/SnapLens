@@ -20,6 +20,7 @@ class TrayIcon;
 class IHotkeyProvider;
 class MainWindow;
 class SnipSession;
+class ImageInput;
 class TranslateWindow;
 class OcrWindow;
 class PinWindow;
@@ -48,7 +49,7 @@ private slots:
 
 private:
     void initAfterSettings();
-    void startSnip(bool hideToolbox);
+    void startSnip(bool hideToolbox, ImageInput* target = nullptr);
 
     /** @brief 幂等退出：关闭工具窗口、请求取消任务、释放热键后退出事件循环。 */
     void shutdown();

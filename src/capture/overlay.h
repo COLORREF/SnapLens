@@ -31,6 +31,7 @@ public:
                 const Settings *settings,
                 QWidget *parent = nullptr);
 
+    void setPickImage(bool enabled) { m_pickImage = enabled; }
     void clearSelection();
     void syncCursorPosition();
 
@@ -134,6 +135,7 @@ private:
     QPointF m_cursor;
     QRect  m_selection;
     QRectF m_hover;
+    bool m_pickImage = false;
     SnipToolbar     *m_toolbar = nullptr;
 
     // ---- 放大镜动画状态 ----

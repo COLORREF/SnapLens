@@ -170,7 +170,7 @@ void SnipOverlay::removeToolbar()
 void SnipOverlay::showToolbar()
 {
     removeToolbar();
-    auto *tb = new SnipToolbar(m_toolbarOpacity, this);
+    auto *tb = new SnipToolbar(m_toolbarOpacity, this, m_pickImage);
     connect(tb, &SnipToolbar::actionChosen, this, &SnipOverlay::actionChosen);
     tb->adjustSize();
     QSize size = tb->size();
@@ -275,7 +275,7 @@ void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
 void SnipOverlay::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton && m_state == Selected)
-        emit actionChosen(QStringLiteral("copy"));
+        emit actionChosen(m_pickImage ? QStringLiteral("pick") : QStringLiteral("copy"));
 }
 
 void SnipOverlay::wheelEvent(QWheelEvent *event)
@@ -391,8 +391,8 @@ void SnipOverlay::keyPressEvent(QKeyEvent *event)
         emit copyColorRequested(formatColorCopy(c.red(), c.green(), c.blue()));
     } else if (m_state == Selected) {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-            emit actionChosen(QStringLiteral("copy"));
-        } else if (event->matches(QKeySequence::Save)) {
+            emit actionChosen(m_pickImage ? QStringLiteral("pick") : QStringLiteral("copy"));
+        } else if (!m_pickImage && event->matches(QKeySequence::Save)) {
             emit actionChosen(QStringLiteral("save"));
         }
     }

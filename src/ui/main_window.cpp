@@ -1,5 +1,7 @@
 #include "main_window.h"
 #include "../translate/translation_page.h"
+#include "../ocr/ocr_window.h"
+#include "image_input.h"
 #include "../settings.h"
 #include "../notify/notify_manager.h"
 #include "../log/log_manager.h"
@@ -118,9 +120,14 @@ void MainWindow::buildUi()
                 connect(this, &MainWindow::settingsSaved, m_translationPage, &TranslationPage::refreshSettings);
                 return m_translationPage;
             }},
-        {"capture", "截图与识别", "截图、贴图、取色、OCR 与截图翻译",
-            "框选后可复制、保存、钉图或交给 OCR 与 AI。", ElaIconType::CameraViewfinder,
-            [this] { return buildCapturePage(); }},
+        {"ocr", "OCR 文字识别", "从图片或截图中提取文字",
+            "在本机识别，无需 AI 服务。", ElaIconType::Text,
+            [this] {
+                m_ocrPage = new OcrPage(m_settings, m_notifyManager, true, this);
+                connect(m_ocrPage->input(), &ImageInput::captureRequested, this, &MainWindow::imageCaptureRequested);
+                connect(m_ocrPage, &OcrPage::settingsRequested, this, &MainWindow::showSettings);
+                return m_ocrPage;
+            }},
     };
     QWidget* homePage = buildHomePage();
     addPageNode("首页", homePage, ElaIconType::House);
@@ -170,7 +177,7 @@ QWidget* MainWindow::buildHomePage()
     quickLayout->setSpacing(12);
     auto* shortcutHint = detailText({}, quick);
     auto refreshShortcut = [this, shortcutHint] {
-        shortcutHint->setText(QString("截图快捷键：%1   ·   可在设置中修改")
+        shortcutHint->setText(QString("截图快捷键 %1   ·   框选后可复制、保存、钉图、识别或翻译")
             .arg(hotkeyText(m_settings->hotkey)));
     };
     refreshShortcut();
@@ -202,82 +209,6 @@ void MainWindow::layoutHomeCards()
         m_homeGrid->addWidget(m_homeCards[i], i / columns, i % columns);
     for (int col = 0; col < 3; ++col)
         m_homeGrid->setColumnStretch(col, col < columns ? 1 : 0);
-}
-
-QWidget* MainWindow::buildCapturePage()
-{
-    auto* page = new QWidget(this);
-    page->setWindowTitle("截图");
-    auto* root = new QVBoxLayout(page);
-    root->setContentsMargins(Dim::PageHMargin, 18, Dim::PageHMargin, 22);
-    root->setSpacing(14);
-
-    root->addWidget(pageHeader(
-        "截图", "框选屏幕内容后，可直接复制、保存、钉图、OCR 或交给 AI 翻译。", page));
-
-    const QString hotkey = m_settings ? hotkeyText(m_settings->hotkey)
-                                      : QStringLiteral("Ctrl+Shift+Z");
-
-    auto* hero = new Card(page);
-    auto* heroLayout = new QVBoxLayout(hero);
-    heroLayout->setContentsMargins(24, 22, 24, 22);
-    heroLayout->setSpacing(10);
-
-    auto* glyph = iconGlyph(ElaIconType::CameraViewfinder, 30, hero);
-    glyph->setFixedSize(48, 48);
-    heroLayout->addWidget(glyph);
-    heroLayout->addWidget(sectionHeader("捕捉屏幕上的任意区域", hero));
-    heroLayout->addWidget(detailText(
-        "按下快捷键即可开始，或点击下方按钮。", hero));
-
-    auto* hotkeyRow = new QHBoxLayout();
-    hotkeyRow->setSpacing(10);
-    auto* captureButton = primaryButton("开始截图", hero);
-    captureButton->setMinimumWidth(140);
-    connect(captureButton, &QPushButton::clicked, this, &MainWindow::snipRequested);
-    hotkeyRow->addWidget(captureButton);
-    auto* shortcutHint = detailText(QStringLiteral("当前快捷键：%1").arg(hotkey), hero);
-    hotkeyRow->addWidget(shortcutHint);
-    connect(this, &MainWindow::settingsSaved, shortcutHint, [this, shortcutHint] {
-        shortcutHint->setText(QStringLiteral("当前快捷键：%1").arg(hotkeyText(m_settings->hotkey)));
-    });
-    hotkeyRow->addStretch();
-    heroLayout->addSpacing(4);
-    heroLayout->addLayout(hotkeyRow);
-    root->addWidget(hero);
-
-    auto* tips = new Card(page);
-    auto* tipsLayout = new QVBoxLayout(tips);
-    tipsLayout->setContentsMargins(24, 20, 24, 20);
-    tipsLayout->setSpacing(8);
-    tipsLayout->addWidget(sectionHeader("选区完成后的操作", tips));
-    for (const auto& line : QStringList{
-             "保存  ·  存为 PNG / JPG / BMP，目录与格式可在设置中调整",
-             "钉图  ·  生成置顶窗口，可拖动、滚轮缩放、右键另存",
-             "OCR  ·  Tesseract 进程内识别，支持多语言语言包",
-             "AI 翻译  ·  发送本地 OCR 文字，或确认后将选区直接发送给视觉模型",
-             "确认  ·  复制到剪贴板并退出截图",
-         }) {
-        tipsLayout->addWidget(detailText(line, tips));
-    }
-    root->addWidget(tips);
-
-    auto* shortcuts = new Card(page);
-    auto* shortcutsLayout = new QVBoxLayout(shortcuts);
-    shortcutsLayout->setContentsMargins(24, 20, 24, 20);
-    shortcutsLayout->setSpacing(8);
-    shortcutsLayout->addWidget(sectionHeader("键鼠操作", shortcuts));
-    for (const auto& line : QStringList{
-             "拖动鼠标框选区域；单击选中整个窗口；空白处单击选中全屏",
-             "双击或 Enter 直接复制并退出，Esc 取消截图",
-             "截图状态下按 C 复制光标下的像素颜色",
-             "滚轮实时调整放大镜倍率（需在设置中开启）",
-         }) {
-        shortcutsLayout->addWidget(detailText(line, shortcuts));
-    }
-    root->addWidget(shortcuts);
-    root->addStretch();
-    return page;
 }
 
 void MainWindow::prepareForQuit()
@@ -316,7 +247,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
 
 bool MainWindow::isBusy() const
 {
-    return m_translationPage && m_translationPage->isBusy();
+    return (m_translationPage && m_translationPage->isBusy()) || (m_ocrPage && m_ocrPage->isBusy());
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event)

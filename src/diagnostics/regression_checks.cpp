@@ -25,6 +25,7 @@
 #include "../translate/translate_window.h"
 #include "../translate/providers.h"
 #include "../capture/snip_session.h"
+#include "../ui/image_input.h"
 #include "../capture/overlay.h"
 #include "ui/zoomable_view.h"
 #include "ui/pin_window.h"
@@ -572,14 +573,17 @@ int runRegressionChecks(QApplication& app)
         }
     }
 
-    {
+    for (bool pick : {false, true}) {
         SnipSession session(&settings);
         int finished = 0;
         QObject::connect(&session, &SnipSession::finished, &window, [&] { ++finished; });
         QPixmap copied;
         QObject::connect(&session, &SnipSession::copyRequested, &window,
                          [&](const QPixmap& image) { copied = image; });
-        check(session.start(), "screen capture session could not start");
+        QPixmap picked;
+        QObject::connect(&session, &SnipSession::imagePicked, &window,
+                         [&](const QPixmap& image) { picked = image; });
+        check(session.start(pick), "screen capture session could not start");
         auto* overlay = qobject_cast<SnipOverlay*>(QWidget::keyboardGrabber());
         if (overlay) {
             const QRect region(30, 40, 120, 80);
@@ -592,9 +596,10 @@ int runRegressionChecks(QApplication& app)
             QApplication::sendEvent(overlay, &press);
             QApplication::sendEvent(overlay, &release);
             QApplication::sendEvent(overlay, &copy);
-            check(copied.size() == expected, "desktop copy action cropped wrong pixels");
+            check((pick ? picked : copied).size() == expected, "desktop action cropped wrong pixels");
+            check((pick ? copied : picked).isNull(), "page capture and clipboard actions overlapped");
         }
-        check(!copied.isNull() && finished == 1, "desktop copy did not finish session");
+        check(!(pick ? picked : copied).isNull() && finished == 1, "capture did not finish session");
         session.close();
         session.close();
         check(finished == 1, "capture close must finish exactly once");
@@ -818,6 +823,34 @@ int runRegressionChecks(QApplication& app)
         check(lastRequest.contains("HELLO") && !lastRequest.contains("base64")
               && !textRoute.isBusy(), "OCR translation failed or sent pixels");
         textRoute.hide();
+
+        const auto textPath = temp.filePath("ocr-page.png");
+        check(textImage.save(textPath), "cannot save OCR fixture");
+        window.show();
+        window.navigation(window.property("tool.ocr").toString());
+        auto* reader = window.findChild<OcrPage*>();
+        deadline.restart();
+        while (reader && !reader->isVisible() && deadline.elapsed() < 2000) settle(20);
+        check(reader && reader->isVisible(), "standalone OCR navigation failed");
+        if (reader) {
+            auto* capture = reader->findChild<QPushButton*>("captureImage");
+            ImageInput* target = nullptr;
+            const auto route = QObject::connect(&window, &MainWindow::imageCaptureRequested,
+                                                &window, [&](ImageInput* input) { target = input; });
+            if (capture) capture->click();
+            QObject::disconnect(route);
+            check(target == reader->input(), "OCR capture target missing");
+            lastRequest.clear();
+            settings.ocr_tessdata_dir.clear();
+            settings.ai_ocr_langs = "eng";
+            check(reader->input()->loadFile(textPath) && window.isBusy(), "OCR file did not start recognition");
+            deadline.restart();
+            while (reader->isBusy() && deadline.elapsed() < 10000) settle(20);
+            auto* recognized = reader->findChild<QPlainTextEdit*>();
+            check(recognized && recognized->toPlainText().contains("HELLO") && lastRequest.isEmpty(),
+                  "standalone OCR produced no result or contacted AI");
+            window.grab().save(output + "/ocr-page.png");
+        }
 
         textImage.fill(Qt::white);
         {

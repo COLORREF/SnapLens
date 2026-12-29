@@ -27,7 +27,7 @@ public:
     ~SnipSession() override;
 
     /** @brief 抓取桌面并显示覆盖层；失败时结束会话并返回 false。 */
-    bool start();
+    bool start(bool pickImage = false);
     /** @brief 幂等释放覆盖层和系统输入约束，并发送 finished。 */
     void close();
 
@@ -35,6 +35,7 @@ signals:
     void finished();
     void saveRequested(const QPixmap& image);
     void pinRequested(const QPixmap& image);
+    void imagePicked(const QPixmap& image);
     void copyRequested(const QPixmap& image);
     void translateRequested(const QPixmap& image);
     void ocrRequested(const QPixmap& image);

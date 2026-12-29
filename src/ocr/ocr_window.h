@@ -6,7 +6,6 @@
 #include <QImage>
 #include <QPixmap>
 #include <QString>
-#include <QPointer>
 
 class QPlainTextEdit;
 class QPushButton;
@@ -14,7 +13,7 @@ class QLabel;
 class QSplitter;
 class Settings;
 class NotifyManager;
-class ZoomableView;
+class ImageInput;
 
 /** @brief 后台识别任务，持有图像与配置快照，不读取界面状态。 */
 class OcrWorker : public QObject {
@@ -37,22 +36,15 @@ private:
     QString m_tessdataDir;
 };
 
-/** @brief OCR 结果窗口；销毁时分离尚未完成的任务，保持界面响应。 */
-class OcrWindow : public ElaWindow {
+class OcrPage : public QWidget {
     Q_OBJECT
 public:
-    explicit OcrWindow(const QPixmap& pixmap, Settings* settings,
-                       NotifyManager* notifyManager = nullptr, QWidget* parent = nullptr);
-    ~OcrWindow() override;
-
-    // 是否有 OCR 任务正在运行（供设置保存时"下次生效"提示检测）
-    bool isBusy() const;
+    OcrPage(Settings* settings, NotifyManager* notifyManager, bool embedded, QWidget* parent);
+    bool isBusy() const { return m_busy; }
+    ImageInput* input() const { return m_input; }
 
 signals:
-    void closed();
-
-protected:
-    void closeEvent(QCloseEvent* event) override;
+    void settingsRequested(const QString& category);
 
 private slots:
     void onResult(const QString& text);
@@ -60,25 +52,37 @@ private slots:
     void copyResult();
 
 private:
-    void buildUi();
     void startOcr();
-    /** @brief 断开结果回写并转移运行中线程的清理责任；允许重复调用。 */
-    void releaseWorker();
+    void setBusy(bool busy);
 
-    QPixmap        m_pixmap;
+    bool m_busy = false;
+    ImageInput* m_input = nullptr;
+    QPushButton* m_retry = nullptr;
     Settings*      m_settings = nullptr;
     NotifyManager* m_notifyManager = nullptr;
 
     QPushButton*   m_copyBtn = nullptr;
     QPlainTextEdit* m_textEdit = nullptr;
     QLabel*        m_statusLabel = nullptr;
-    ZoomableView*  m_imageView = nullptr;
     ElaProgressRing* m_progressRing = nullptr;
 
-    // 线程对象在 GUI 线程删除。worker 在后台删除，仅保留连接句柄以安全断开。
-    QPointer<QThread>   m_workerThread;
-    QMetaObject::Connection m_resultConnection;
-    QMetaObject::Connection m_errorConnection;
+};
+
+class OcrWindow : public ElaWindow {
+    Q_OBJECT
+public:
+    explicit OcrWindow(const QPixmap& pixmap, Settings* settings,
+                       NotifyManager* notifyManager = nullptr, QWidget* parent = nullptr);
+    bool isBusy() const { return m_page->isBusy(); }
+
+signals:
+    void closed();
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    OcrPage* m_page;
 };
 
 #endif // SNAPLENS_OCR_OCR_WINDOW_H

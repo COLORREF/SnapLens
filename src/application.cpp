@@ -13,6 +13,7 @@
 #include "ui/settings_view.h"
 #include "ui/snapkit.h"
 #include "capture/snip_session.h"
+#include "ui/image_input.h"
 #include "translate/translator.h"
 #include "translate/translate_window.h"
 #include "ui/main_window.h"
@@ -63,6 +64,9 @@ void AppController::createMainWindowIfNeeded()
     connect(m_mainWindow, &MainWindow::settingsSaved,
             this, &AppController::applySettingsAfterSave);
     connect(m_mainWindow, &MainWindow::snipRequested, this, [this] { startSnip(true); });
+    connect(m_mainWindow, &MainWindow::imageCaptureRequested, this, [this](ImageInput* target) {
+        startSnip(true, target);
+    });
     connect(m_mainWindow, &MainWindow::quitRequested, this, &AppController::shutdown);
     _notifyManager->setDefaultParent(m_mainWindow);
 }
@@ -107,7 +111,7 @@ void AppController::initAfterSettings()
     }
 }
 
-void AppController::startSnip(bool hideToolbox)
+void AppController::startSnip(bool hideToolbox, ImageInput* target)
 {
     if (_session || m_shuttingDown) {
         SNAP_LOG_DEBUG("startSnip: session already active, ignoring");
@@ -118,6 +122,7 @@ void AppController::startSnip(bool hideToolbox)
 
     auto* session = new SnipSession(_settings, this);
     _session = session;
+    if (target) connect(session, &SnipSession::imagePicked, target, &ImageInput::setImage);
     connect(session, &SnipSession::saveRequested, this, &AppController::onSave);
     connect(session, &SnipSession::pinRequested, this, &AppController::onPin);
     connect(session, &SnipSession::copyRequested, this, &AppController::onCopy);
@@ -128,8 +133,8 @@ void AppController::startSnip(bool hideToolbox)
         session->deleteLater();
         if (hideToolbox && !m_shuttingDown) m_mainWindow->show();
     });
-    auto capture = [this, session] {
-        if (!session->start())
+    auto capture = [this, session, pickImage = target != nullptr] {
+        if (!session->start(pickImage))
             _notifyManager->notify("capture_fail", "SnapLens", "屏幕抓取失败，请重试。");
     };
     if (hideToolbox) {

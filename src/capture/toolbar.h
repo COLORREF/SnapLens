@@ -16,7 +16,7 @@ class SnipToolbar : public QWidget
     Q_OBJECT
 
 public:
-    explicit SnipToolbar(double opacity = 1.0, QWidget *parent = nullptr);
+    explicit SnipToolbar(double opacity = 1.0, QWidget *parent = nullptr, bool pickImage = false);
 
 signals:
     void actionChosen(const QString &action);

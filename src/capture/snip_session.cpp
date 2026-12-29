@@ -22,7 +22,7 @@ SnipSession::~SnipSession()
 // start
 // ============================================================================
 
-bool SnipSession::start()
+bool SnipSession::start(bool pickImage)
 {
     if (m_closed || m_desktop) return false;
     m_desktop = std::make_unique<CapturedDesktop>();
@@ -42,6 +42,7 @@ bool SnipSession::start()
     // 每屏一个覆盖层
     for (const auto &shot : m_desktop->shots) {
         auto *overlay = new SnipOverlay(shot, windows, m_cursorProvider, m_settings);
+        overlay->setPickImage(pickImage);
         connect(overlay, &SnipOverlay::selectionStarted,
                 this, &SnipSession::onSelectionStarted);
         connect(overlay, &SnipOverlay::regionSelected,
@@ -131,6 +132,7 @@ void SnipSession::onAction(const QString &action)
     if (pixmap.isNull()) return;
     if (action == "save") emit saveRequested(pixmap);
     else if (action == "pin") emit pinRequested(pixmap);
+    else if (action == "pick") emit imagePicked(pixmap);
     else if (action == "copy") emit copyRequested(pixmap);
     else if (action == "translate") emit translateRequested(pixmap);
     else if (action == "ocr") emit ocrRequested(pixmap);

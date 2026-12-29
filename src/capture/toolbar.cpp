@@ -24,7 +24,7 @@ const QColor ACCENT        (0, 103, 192);
 
 } // namespace
 
-SnipToolbar::SnipToolbar(double opacity, QWidget *parent)
+SnipToolbar::SnipToolbar(double opacity, QWidget *parent, bool pickImage)
     : QWidget(parent)
 {
     setAttribute(Qt::WA_TranslucentBackground);
@@ -40,27 +40,29 @@ SnipToolbar::SnipToolbar(double opacity, QWidget *parent)
     layout->setContentsMargins(6, 5, 6, 5);
     layout->setSpacing(2);
 
-    layout->addWidget(makeButton(ElaIconType::FloppyDisk,
-                                 QStringLiteral("save"),
-                                 QStringLiteral("保存到文件（Ctrl+S）")));
-    layout->addWidget(makeButton(ElaIconType::Thumbtack,
-                                 QStringLiteral("pin"),
-                                 QStringLiteral("钉图置顶")));
-    layout->addWidget(makeButton(ElaIconType::Language,
-                                 QStringLiteral("translate"),
-                                 QStringLiteral("截图翻译（OCR 或直接发图）")));
-    layout->addWidget(makeButton(ElaIconType::Text,
-                                 QStringLiteral("ocr"),
-                                 QStringLiteral("OCR 识别文字")));
+    if (!pickImage) {
+        layout->addWidget(makeButton(ElaIconType::FloppyDisk,
+                                     QStringLiteral("save"),
+                                     QStringLiteral("保存到文件（Ctrl+S）")));
+        layout->addWidget(makeButton(ElaIconType::Thumbtack,
+                                     QStringLiteral("pin"),
+                                     QStringLiteral("钉图置顶")));
+        layout->addWidget(makeButton(ElaIconType::Language,
+                                     QStringLiteral("translate"),
+                                     QStringLiteral("截图翻译（OCR 或直接发图）")));
+        layout->addWidget(makeButton(ElaIconType::Text,
+                                     QStringLiteral("ocr"),
+                                     QStringLiteral("OCR 识别文字")));
 
-    layout->addWidget(makeSeparator());
+        layout->addWidget(makeSeparator());
 
+    }
     layout->addWidget(makeButton(ElaIconType::Xmark,
                                  QStringLiteral("cancel"),
                                  QStringLiteral("取消截图（Esc）")));
     layout->addWidget(makeButton(ElaIconType::Check,
-                                 QStringLiteral("copy"),
-                                 QStringLiteral("复制到剪贴板（Enter）"),
+                                 pickImage ? QStringLiteral("pick") : QStringLiteral("copy"),
+                                 pickImage ? QStringLiteral("使用选区（Enter）") : QStringLiteral("复制到剪贴板（Enter）"),
                                  true));
 }
 

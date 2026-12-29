@@ -6,6 +6,8 @@ class Settings;
 class NotifyManager;
 class SettingsView;
 class TranslationPage;
+class OcrPage;
+class ImageInput;
 class QGridLayout;
 class HomeToolCard;
 class CloseDialog : public ElaDialog
@@ -40,6 +42,7 @@ public:
 signals:
     void settingsSaved();
     void snipRequested();
+    void imageCaptureRequested(ImageInput* target);
     void quitRequested();
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -48,7 +51,7 @@ private:
     void buildUi();
     QWidget* buildHomePage();
     void layoutHomeCards();
-    QWidget* buildCapturePage();
+    OcrPage* m_ocrPage = nullptr;
     Settings* m_settings;
     NotifyManager* m_notifyManager;
     SettingsView* m_settingsView = nullptr;

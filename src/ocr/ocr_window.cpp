@@ -2,9 +2,9 @@
 #include "ocr_engine.h"
 #include "../settings.h"
 #include "../notify/notify_manager.h"
-#include "../ui/zoomable_view.h"
+#include "../ui/image_input.h"
 #include "../ui/snapkit.h"
-#include "../log/log_manager.h"
+#include "language_packs.h"
 
 #include <QClipboard>
 #include <QCloseEvent>
@@ -48,9 +48,6 @@ void OcrWorker::process()
 OcrWindow::OcrWindow(const QPixmap& pixmap, Settings* settings,
                      NotifyManager* notifyManager, QWidget* parent)
     : ElaWindow(parent)
-    , m_pixmap(pixmap)
-    , m_settings(settings)
-    , m_notifyManager(notifyManager)
 {
     setWindowTitle("SnapLens · OCR 识别");
     resize(1120, 700);
@@ -61,21 +58,24 @@ OcrWindow::OcrWindow(const QPixmap& pixmap, Settings* settings,
     setIsDefaultClosed(false);
     connect(this, &ElaWindow::closeButtonClicked, this, [this] { close(); });
 
-    buildUi();
-    startOcr();
+    m_page = new OcrPage(settings, notifyManager, false, this);
+    addCentralWidget(m_page);
+    setCurrentStackIndex(1);
+    m_page->input()->setImage(pixmap);
     polishPopup(this);
 }
 
-bool OcrWindow::isBusy() const
+void OcrWindow::closeEvent(QCloseEvent* event)
 {
-    return m_workerThread && m_workerThread->isRunning();
+    emit closed();
+    ElaWindow::closeEvent(event);
 }
 
-void OcrWindow::buildUi()
+OcrPage::OcrPage(Settings* settings, NotifyManager* notifyManager, bool embedded, QWidget* parent)
+    : QWidget(parent), m_settings(settings), m_notifyManager(notifyManager)
 {
-    auto* central = new QWidget(this);
-    central->setWindowTitle("OCR 识别");
-    auto* root = new QVBoxLayout(central);
+    this->setWindowTitle("OCR 识别");
+    auto* root = new QVBoxLayout(this);
     root->setContentsMargins(Dim::PageHMargin, 16, Dim::PageHMargin, 16);
     root->setSpacing(14);
 
@@ -83,17 +83,25 @@ void OcrWindow::buildUi()
     headerRow->setSpacing(16);
     headerRow->addWidget(pageHeader(
         "OCR 文字识别",
-        "左侧核对截图（滚轮缩放、拖动平移），右侧为识别结果，可整段复制。",
-        central), 1);
-    headerRow->addStretch();
+        "在本机提取图片中的文字，无需配置 AI。",
+        this), 1);
+    if (embedded) {
+        auto* configure = secondaryButton("OCR 设置", this);
+        connect(configure, &QPushButton::clicked, this, [this] { emit settingsRequested("ocr"); });
+        headerRow->addWidget(configure, 0, Qt::AlignBottom);
+    }
+    m_retry = secondaryButton("重新识别", this);
+    m_retry->setEnabled(false);
+    connect(m_retry, &QPushButton::clicked, this, &OcrPage::startOcr);
+    headerRow->addWidget(m_retry, 0, Qt::AlignBottom);
 
-    m_copyBtn = primaryButton("复制识别结果", central);
+    m_copyBtn = primaryButton("复制识别结果", this);
     m_copyBtn->setEnabled(false);
-    connect(m_copyBtn, &QPushButton::clicked, this, &OcrWindow::copyResult);
+    connect(m_copyBtn, &QPushButton::clicked, this, &OcrPage::copyResult);
     headerRow->addWidget(m_copyBtn, 0, Qt::AlignBottom);
     root->addLayout(headerRow);
 
-    auto* workspace = new Card(central);
+    auto* workspace = new Card(this);
     auto* workspaceLayout = new QVBoxLayout(workspace);
     workspaceLayout->setContentsMargins(10, 10, 10, 10);
     workspaceLayout->setSpacing(0);
@@ -101,17 +109,14 @@ void OcrWindow::buildUi()
     auto* splitter = new QSplitter(Qt::Horizontal, workspace);
     splitter->setChildrenCollapsible(false);
 
-    auto* imagePanel = new PanelCard("截图预览",
-                                     "滚轮缩放 · 按住拖动平移", workspace);
-    m_imageView = new ZoomableView();
-    m_imageView->setPixmap(m_pixmap);
-    imagePanel->setContent(m_imageView);
-    splitter->addWidget(imagePanel);
+    m_input = new ImageInput(embedded, workspace);
+    splitter->addWidget(m_input);
+    connect(m_input, &ImageInput::imageChanged, this, &OcrPage::startOcr);
 
     auto* textPanel = new PanelCard("识别结果", {}, workspace);
     m_textEdit = new ElaPlainTextEdit();
     m_textEdit->setReadOnly(true);
-    m_textEdit->setPlaceholderText("正在识别中，请稍候…");
+    m_textEdit->setPlaceholderText("选图后自动识别，结果将显示在这里");
     textPanel->setContent(m_textEdit);
     splitter->addWidget(textPanel);
 
@@ -121,58 +126,72 @@ void OcrWindow::buildUi()
 
     auto* statusRow = new QHBoxLayout();
     statusRow->setSpacing(8);
-    m_progressRing = new ElaProgressRing(central);
+    m_progressRing = new ElaProgressRing(this);
     m_progressRing->setFixedSize(18, 18);
     m_progressRing->setBusyingWidth(3);
-    m_progressRing->setIsBusying(true);
+    m_progressRing->hide();
     statusRow->addWidget(m_progressRing);
-    m_statusLabel = caption("正在识别图片中的文字…", central);
+    m_statusLabel = caption("等待选择图片", this);
     statusRow->addWidget(m_statusLabel);
     statusRow->addStretch();
     root->addLayout(statusRow);
-    addCentralWidget(central);
-    setCurrentStackIndex(1);
 }
 
-void OcrWindow::startOcr()
+void OcrPage::setBusy(bool busy)
 {
-    QString tessdata = m_settings ? m_settings->ocr_tessdata_dir : "";
-    QString langs = m_settings ? m_settings->ai_ocr_langs : "chi_sim+eng+jpn+kor";
-
-    // Convert QPixmap to QImage on the main thread (QPixmap is NOT thread-safe)
-    QImage image = m_pixmap.toImage();
-
-    m_workerThread = new QThread();
-    auto* worker = new OcrWorker(image, langs, tessdata);
-    worker->moveToThread(m_workerThread);
-
-    connect(m_workerThread, &QThread::started, worker, &OcrWorker::process);
-    m_resultConnection = connect(worker, &OcrWorker::finished, this, &OcrWindow::onResult);
-    m_errorConnection = connect(worker, &OcrWorker::error, this, &OcrWindow::onError);
-    // quit() 线程安全，直接调用使收尾不依赖主线程事件循环仍在运行。
-    connect(worker, &OcrWorker::finished, m_workerThread, &QThread::quit, Qt::DirectConnection);
-    connect(worker, &OcrWorker::error, m_workerThread, &QThread::quit, Qt::DirectConnection);
-    connect(m_workerThread, &QThread::finished, worker, &QObject::deleteLater);
-
-    connect(m_workerThread, &QThread::finished, m_workerThread, &QObject::deleteLater);
-    connect(qApp, &QCoreApplication::aboutToQuit, m_workerThread,
-            [thread = m_workerThread.data()] { thread->wait(); });
-    m_workerThread->start();
+    m_busy = busy;
+    m_input->setBusy(busy);
+    m_retry->setEnabled(!busy);
+    m_progressRing->setIsBusying(busy);
+    m_progressRing->setVisible(busy);
 }
 
-void OcrWindow::onResult(const QString& text)
+void OcrPage::startOcr()
+{
+    m_copyBtn->setEnabled(false);
+    m_textEdit->clear();
+    const auto langs = m_settings->ai_ocr_langs;
+    const auto dir = m_settings->ocr_tessdata_dir;
+    if (!LanguagePacks::ready(LanguagePacks::directory(dir), langs)) {
+        setBusy(false);
+        m_textEdit->setPlaceholderText("在 OCR 设置中启用语言包，保存后点击重新识别");
+        m_statusLabel->setText("缺少 OCR 语言包");
+        return;
+    }
+    setBusy(true);
+    m_textEdit->setPlaceholderText("正在识别中，请稍候…");
+    m_statusLabel->setText("正在本地识别 · " + langs);
+    auto* thread = new QThread();
+    auto* worker = new OcrWorker(m_input->image().toImage(), langs, dir);
+    worker->moveToThread(thread);
+
+    connect(thread, &QThread::started, worker, &OcrWorker::process);
+    connect(worker, &OcrWorker::finished, this, &OcrPage::onResult);
+    connect(worker, &OcrWorker::error, this, &OcrPage::onError);
+    // quit() 线程安全，直接调用使收尾不依赖主线程事件循环仍在运行。
+    connect(worker, &OcrWorker::finished, thread, &QThread::quit, Qt::DirectConnection);
+    connect(worker, &OcrWorker::error, thread, &QThread::quit, Qt::DirectConnection);
+    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
+
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    connect(qApp, &QCoreApplication::aboutToQuit, thread,
+            [thread] { thread->wait(); });
+    thread->start();
+}
+
+void OcrPage::onResult(const QString& text)
 {
     m_textEdit->setPlainText(text);
     m_copyBtn->setEnabled(!text.isEmpty());
-    m_statusLabel->setText("识别完成 · 可直接复制或继续截图");
-    m_progressRing->setVisible(false);
+    m_statusLabel->setText("识别完成 · 可复制全文或选中部分文字");
+    setBusy(false);
 }
 
-void OcrWindow::onError(const QString& msg)
+void OcrPage::onError(const QString& msg)
 {
     m_textEdit->setPlainText(QString("[识别失败]\n%1").arg(msg));
     m_statusLabel->setText("识别失败");
-    m_progressRing->setVisible(false);
+    setBusy(false);
     ElaMessageBar::error(ElaMessageBarType::TopRight,
                          "OCR 识别失败", msg, 4200, this);
     if (m_notifyManager) {
@@ -180,7 +199,7 @@ void OcrWindow::onError(const QString& msg)
     }
 }
 
-void OcrWindow::copyResult()
+void OcrPage::copyResult()
 {
     QString text = m_textEdit->toPlainText();
     if (!text.isEmpty() && !text.startsWith("[识别失败]")) {
@@ -189,23 +208,4 @@ void OcrWindow::copyResult()
         ElaMessageBar::success(ElaMessageBarType::TopRight,
                                "已复制", "识别结果已放入剪贴板。", 1800, this);
     }
-}
-
-OcrWindow::~OcrWindow()
-{
-    releaseWorker();
-}
-
-void OcrWindow::releaseWorker()
-{
-    disconnect(m_resultConnection);
-    disconnect(m_errorConnection);
-    m_workerThread.clear();
-}
-
-void OcrWindow::closeEvent(QCloseEvent* event)
-{
-    releaseWorker();
-    emit closed();
-    ElaWindow::closeEvent(event);
 }
