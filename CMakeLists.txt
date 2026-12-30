@@ -52,6 +52,7 @@ file(GLOB SNAPLENS_SOURCES CONFIGURE_DEPENDS
 qt_add_executable(SnapLens WIN32
     ${SNAPLENS_SOURCES}
     src/ocr/ocr_window.cpp src/ocr/ocr_window.h
+    src/translate/ai_catalog.cpp src/translate/ai_catalog.h
     src/translate/ai_request_options.cpp src/translate/ai_model_selector.cpp
     src/translate/translate_window.cpp src/translate/translation_page.cpp
     src/translate/translation_composer.cpp src/translate/translation_composer.h
@@ -75,6 +76,9 @@ include(cmake/SnapLensDeploy.cmake)
 snaplens_configure_deploy(SnapLens)
 
 if(SNAPLENS_BUILD_TESTS)
+    add_executable(ai_catalog_tests tests/ai_catalog_tests.cpp src/translate/ai_catalog.cpp)
+    target_link_libraries(ai_catalog_tests PRIVATE SnapLens::Ai)
+    add_test(NAME ai_catalog COMMAND ai_catalog_tests)
     add_test(NAME ui_painting COMMAND ${CMAKE_COMMAND}
         "-DAPP_DIR=${PROJECT_SOURCE_DIR}/src" "-DELA_DIR=${PROJECT_BINARY_DIR}/ela"
         -P "${PROJECT_SOURCE_DIR}/tests/ui_painting.cmake")
