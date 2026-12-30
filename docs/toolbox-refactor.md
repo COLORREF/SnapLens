@@ -11,7 +11,7 @@
 - `src/ui/main_window.*`：应用窗口、工具导航、首页、关闭策略。
 - `src/ui/tool_definition.h`：内置工具的稳定 ID、标题、描述、图标、页面工厂；首页与侧栏使用同一份描述。
 - `src/translate/translation_page.*` 管理 AI 翻译工作区、提示词和请求。截图工具栏的独立弹窗复用此页面。
-- `src/translate/translation_composer.*` 管理图片附件、可编辑的 OCR 原文和手动输入。切换发送方式不会把隐藏的 OCR 内容带入原图请求。
+- `src/translate/translation_composer.*` 按顺序管理多张图片与图间文字，串行执行本地识别。校订结果和任务绑定图片，移动图片不会打乱归属。原文预览与请求使用同一组有序内容。
 - `src/ui/image_input.*` 提供截图回填、图片解码和剪贴板导入。独立 OCR 页使用大图预览，翻译页用缩略图打开 `ZoomableView` 查看原图。
 - `src/application.*`：托盘、快捷键、截图结果分发、功能前置配置、统一退出。
 - `src/ui/settings/settings_view.*`：应用 / 共享服务 / 截图 / 翻译分类树、分类搜索与稳定 ID 定位；保留已有配置字段与重置机制。
