@@ -178,6 +178,7 @@ void AiModelSelector::openPopup()
     showModels();
     const QRect work = m_button->screen()->availableGeometry();
     m_popup->resize(QSize(350, 320).boundedTo(work.size()));
+    m_popup->setAttribute(Qt::WA_NoMouseReplay);
     const auto anchor = m_button->mapToGlobal(QPoint());
     const int x = anchor.x() + m_button->width() - m_popup->width();
     const int above = anchor.y() - m_popup->height() - 6;
@@ -229,8 +230,12 @@ void AiModelSelector::updateButton()
     const QString full = model + "  ·  思考 " + thinking + "  ·  档位 " + effort;
     m_button->setAccessibleName(model.isEmpty() ? title : full);
     m_button->setToolTip(m_model->toolTip() + "\n" + full);
-    const auto label = m_button->fontMetrics().elidedText(title, Qt::ElideMiddle, qMax(55, width() - 42));
-    m_button->setText(QString(label).replace("&", "&&") + "  ⌄");
+    const auto metrics = m_button->fontMetrics();
+    const int available = qMax(55, width() - 42);
+    // 先收起档位，避免长自定义档位把模型名截断到无法辨认。
+    if (!model.isEmpty() && metrics.horizontalAdvance(title) > available) title = model;
+    auto label = metrics.elidedText(title, Qt::ElideMiddle, available);
+    m_button->setText(label.replace("&", "&&") + "  ⌄");
 }
 
 void AiModelSelector::refresh()

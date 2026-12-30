@@ -89,8 +89,14 @@ TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* opt
     m_attachmentLayout->addWidget(m_imageRow, 0, Qt::AlignTop);
 
     m_ocrPanel = new QWidget(m_attachment);
-    auto* recognized = new QVBoxLayout(m_ocrPanel);
-    recognized->setContentsMargins(0, 0, 0, 0);
+    auto* group = new QHBoxLayout(m_ocrPanel);
+    group->setContentsMargins(0, 0, 0, 0);
+    group->setSpacing(10);
+    auto* stripe = new Separator(Qt::Vertical, m_ocrPanel);
+    stripe->setFixedWidth(2);
+    group->addWidget(stripe);
+    auto* recognized = new QVBoxLayout();
+    group->addLayout(recognized, 1);
     recognized->setSpacing(2);
     auto* tools = new QHBoxLayout();
     tools->addWidget(detailText("OCR 原文 · 可编辑", m_ocrPanel), 1);
@@ -110,6 +116,7 @@ TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* opt
     m_text = new TranslationEdit(m_images, this);
     m_text->setObjectName("translationSource");
     m_text->setAccessibleName("待翻译的原文");
+    setFocusProxy(m_text);
     m_text->setPlaceholderText("输入或粘贴文字、截图，也可以拖入图片…");
     body->addWidget(m_text, 2);
     m_hint = caption({}, this);
@@ -191,6 +198,7 @@ void TranslationComposer::setImageAllowed(bool allowed)
     if (auto* choices = qobject_cast<QStandardItemModel*>(m_route->model()))
         choices->item(1)->setEnabled(allowed);
     if (!allowed) m_route->setCurrentIndex(0);
+    m_route->setToolTip(allowed ? "本地 OCR 只发送文字，选择发送原图会上传完整图片" : "当前模型仅支持文字");
 }
 
 void TranslationComposer::setRecipient(const QString& destination, bool unknown)

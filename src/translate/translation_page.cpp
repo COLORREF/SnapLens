@@ -51,6 +51,7 @@ TranslationPage::TranslationPage(Settings* settings, NotifyManager* notify,
     m_splitter->setObjectName("translationSplitter");
     m_splitter->setChildrenCollapsible(false);
     m_composer = new TranslationComposer(settings, options, m_splitter);
+    setFocusProxy(m_composer);
     m_selector = new AiModelSelector(settings, m_composer);
     m_composer->footer()->addWidget(m_selector, 5);
     m_send = primaryButton("翻译", m_composer);
@@ -88,7 +89,14 @@ TranslationPage::TranslationPage(Settings* settings, NotifyManager* notify,
         m_autoPending = false;
         updateControls();
         m_status->setText(success ? "识别完成，可核对或修改原文" : "未能识别图片，请核对原文");
-        if (automatic) onTranslate();
+        if (automatic) {
+            // 本地识别期间，另一个窗口可能已经切换了服务或模型。
+            if (recipient(AiRequestOptions::fromSettings(*m_settings)) == m_recipient) onTranslate();
+            else {
+                m_selector->refresh();
+                m_status->setText("接收方已更改，请核对后点击翻译");
+            }
+        }
     });
     for (auto* combo : {m_language, m_scenario}) {
         connect(combo, &QComboBox::currentTextChanged, this, [this] {
@@ -259,9 +267,10 @@ void TranslationPage::refreshSettings()
         m_defaultLanguage = m_settings->ai_target_lang;
         m_language->setCurrentText(m_defaultLanguage);
     }
+    const bool resume = m_waitingForAi;
     m_selector->refresh();
     m_composer->refreshSettings();
-    if (m_waitingForAi && AiRequestOptions::fromSettings(*m_settings).isConfigured()) {
+    if (resume && AiRequestOptions::fromSettings(*m_settings).isConfigured()) {
         m_waitingForAi = false;
         m_status->setText("AI 服务已配置，请核对内容后点击翻译");
         emit configurationReady();
@@ -270,7 +279,10 @@ void TranslationPage::refreshSettings()
 
 void TranslationPage::updateModel(const QString& model)
 {
-    if (m_service) return;
+    if (m_service) {
+        m_refreshPending = true;
+        return;
+    }
     const auto ai = AiRequestOptions::fromSettings(*m_settings, model);
     if (m_recipient != recipient(ai)) m_autoPending = false;
     m_recipient = recipient(ai);
