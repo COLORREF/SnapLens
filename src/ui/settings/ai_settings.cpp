@@ -1,4 +1,5 @@
 #include "settings_view.h"
+#include "ui/widgets/model_combo.h"
 #include "settings.h"
 #include "translate/ai_client.h"
 #include "translate/ai_request_options.h"
@@ -57,7 +58,7 @@ QWidget* SettingsView::buildAiSettingsTab()
     customModelsCard->addControl(m_aiCustomModelsEdit);
     page->addBlock(customModelsCard);
 
-    auto* modelCard = new SettingsCard("初始模型", "选择或输入模型以编辑参数。翻译页优先使用最近选择。", page);
+    auto* modelCard = new SettingsCard("初始模型", "选择或输入模型 ID 以编辑参数。翻译页优先使用最近选择。", page);
     modelCard->setControlStretch(1);
     auto* modelHost = new QWidget(modelCard);
     auto* modelRow = new QHBoxLayout(modelHost);
@@ -65,10 +66,8 @@ QWidget* SettingsView::buildAiSettingsTab()
     modelRow->setSpacing(8);
     m_aiModelCombo = new ElaComboBox(modelHost);
     m_aiModelCombo->setObjectName("aiModelCombo");
-    m_aiModelCombo->setEditable(true);
+    setupModelIdCombo(m_aiModelCombo);
     m_aiModelCombo->setMinimumWidth(200);
-    m_aiModelCombo->setInsertPolicy(QComboBox::NoInsert);
-    m_aiModelCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_aiModelCombo->setPlaceholderText("输入模型 ID 或获取模型");
     connect(m_aiCustomModelsEdit, &QLineEdit::editingFinished, this, &SettingsView::refreshModelCombo);
     connect(m_aiModelCombo->lineEdit(), &QLineEdit::editingFinished, this, &SettingsView::refreshModelList);

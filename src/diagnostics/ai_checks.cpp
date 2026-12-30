@@ -75,7 +75,7 @@ void checkAiProviders(QStringList& failures)
 
     // 相同地址和模型 ID 下，菜单行仍需准确关联账号、偏好和密钥。
     list->setCurrentRow(0);
-    if (auto* entry = models->topLevelItem(0)) models->itemClicked(entry, 2);
+    if (auto* entry = models->topLevelItem(0)) models->itemClicked(entry, 3);
     save();
     check(settings.ai.providers.first().favorites.contains("shared"), "favorite not saved");
     auto disabled = second.duplicate();

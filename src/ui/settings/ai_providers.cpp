@@ -1,6 +1,7 @@
 #include "settings_view.h"
 #include "settings.h"
 #include "notify/notify_manager.h"
+#include "ui/widgets/model_combo.h"
 #include "translate/ai_request_options.h"
 #include "translate/model_capabilities.h"
 #include "translate/providers.h"
@@ -9,9 +10,44 @@
 #include <QHeaderView>
 #include <QListWidget>
 #include <QSignalBlocker>
+#include <QStyledItemDelegate>
 #include <QTreeWidget>
 
 using namespace SnapUi;
+
+namespace {
+enum ModelColumn { ModelId, DisplayName, InputType, Favorite };
+
+class ModelListDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem&, const QModelIndex& index) const override
+    {
+        if (index.column() != DisplayName) return nullptr;
+        auto* edit = new ElaLineEdit(parent);
+        edit->setAccessibleName("模型显示名称");
+        edit->setClearButtonEnabled(true);
+        edit->setPlaceholderText("留空使用模型 ID");
+        return edit;
+    }
+
+    void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (index.column() == DisplayName && option->text.isEmpty()) {
+            option->text = "双击设置";
+            option->palette.setColor(QPalette::Text, colorTextTertiary());
+        }
+    }
+};
+
+bool matchesModel(const QTreeWidgetItem* item, const QString& query)
+{
+    return item->text(ModelId).contains(query, Qt::CaseInsensitive)
+        || item->text(DisplayName).contains(query, Qt::CaseInsensitive);
+}
+}
 
 void SettingsView::buildProviderManager(SettingsPage* page)
 {
@@ -20,7 +56,7 @@ void SettingsView::buildProviderManager(SettingsPage* page)
     add->setObjectName("aiAddProvider");
     auto* copy = secondaryButton("复制", card);
     copy->setObjectName("aiCopyProvider");
-    copy->setToolTip("复制地址与参数，不复制密钥、历史选择和能力缓存");
+    copy->setToolTip("复制地址与参数，不复制密钥、模型别名、历史选择和能力缓存");
     auto* remove = subtleButton("删除", card);
     remove->setObjectName("aiDeleteProvider");
     for (auto* button : {add, copy, remove}) card->addHeaderWidget(button);
@@ -43,7 +79,7 @@ void SettingsView::buildProviderManager(SettingsPage* page)
     form->setSpacing(8);
     m_providerName = new ElaLineEdit(editor);
     m_providerName->setObjectName("aiProviderName");
-    m_providerName->setPlaceholderText("供应商名称");
+    m_providerName->setPlaceholderText("例如 DeepSeek-公司");
     m_providerName->setAccessibleName("供应商名称");
     auto addField = [form, editor](const QString& label, QWidget* widget) {
         auto* field = new QHBoxLayout;
@@ -255,22 +291,27 @@ void SettingsView::onProviderChanged(int)
 
 void SettingsView::buildModelManager(SettingsPage* page)
 {
-    auto* section = new AdvancedSection("管理模型", "勾选要在翻译页显示的模型，点击星标收藏。", page);
+    auto* section = new AdvancedSection("管理模型", "勾选显示，点击星标收藏。双击显示名称可改名，留空恢复模型 ID。", page);
     section->setObjectName("aiModelManager");
     auto* card = new Card(section);
     auto* layout = new QVBoxLayout(card);
     m_modelFilter = new ElaLineEdit(card);
-    m_modelFilter->setPlaceholderText("搜索此供应商的模型");
+    m_modelFilter->setObjectName("aiModelFilter");
+    m_modelFilter->setPlaceholderText("搜索模型 ID 或显示名称");
     layout->addWidget(m_modelFilter);
     m_modelList = new QTreeWidget(card);
     m_modelList->setObjectName("aiModelList");
     m_modelList->setRootIsDecorated(false);
     m_modelList->setFrameShape(QFrame::NoFrame);
-    m_modelList->setHeaderLabels({"显示模型", "输入", "收藏"});
+    m_modelList->setHeaderLabels({"模型 ID", "显示名称", "输入", "收藏"});
+    m_modelList->setItemDelegate(new ModelListDelegate(m_modelList));
+    m_modelList->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    m_modelList->setTextElideMode(Qt::ElideMiddle);
     m_modelList->header()->setStretchLastSection(false);
-    m_modelList->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_modelList->setColumnWidth(1, 90);
-    m_modelList->setColumnWidth(2, 65);
+    m_modelList->header()->setSectionResizeMode(ModelId, QHeaderView::Stretch);
+    m_modelList->header()->setSectionResizeMode(DisplayName, QHeaderView::Stretch);
+    m_modelList->setColumnWidth(InputType, 76);
+    m_modelList->setColumnWidth(Favorite, 56);
     m_modelList->setMinimumHeight(170);
     m_modelList->setUniformRowHeights(true);
     layout->addWidget(m_modelList);
@@ -280,26 +321,40 @@ void SettingsView::buildModelManager(SettingsPage* page)
     connect(m_modelFilter, &QLineEdit::textChanged, this, [this](const QString& text) {
         for (int i = 0; i < m_modelList->topLevelItemCount(); ++i) {
             auto* item = m_modelList->topLevelItem(i);
-            item->setHidden(!item->text(0).contains(text, Qt::CaseInsensitive));
+            item->setHidden(!matchesModel(item, text.trimmed()));
         }
     });
     connect(m_modelList, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
-        if (column != 0 || m_editing < 0) return;
-        auto& hidden = m_aiDraft.providers[m_editing].hidden;
-        hidden.removeAll(item->text(0));
-        if (item->checkState(0) != Qt::Checked) hidden.append(item->text(0));
+        if (m_editing < 0) return;
+        auto& p = m_aiDraft.providers[m_editing];
+        const auto id = item->text(ModelId);
+        if (column == DisplayName) {
+            p.setModelAlias(id, item->text(DisplayName));
+            const QSignalBlocker blocker(m_modelList);
+            item->setText(DisplayName, p.modelAliases.value(id).toString());
+            item->setToolTip(DisplayName, p.modelToolTip(id));
+            item->setHidden(!matchesModel(item, m_modelFilter->text().trimmed()));
+            // Qt 更新候选项数据时可能把当前行的 ID 写回编辑框，覆盖刚手输的初始模型。
+            const QSignalBlocker comboBlocker(m_aiModelCombo);
+            const auto initial = m_aiModelCombo->currentText();
+            updateModelLabel(m_aiModelCombo, m_aiModelCombo->findText(id), p);
+            if (m_aiModelCombo->currentText() != initial) m_aiModelCombo->setEditText(initial);
+        } else if (column == ModelId) {
+            p.hidden.removeAll(id);
+            if (item->checkState(ModelId) != Qt::Checked) p.hidden.append(id);
+        }
     });
     connect(m_modelList, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
         if (m_editing < 0) return;
-        const auto id = item->text(0);
-        if (column == 2) {
+        const auto id = item->text(ModelId);
+        if (column == Favorite) {
             auto& favorites = m_aiDraft.providers[m_editing].favorites;
             if (!favorites.removeAll(id)) favorites.append(id);
-            item->setText(2, favorites.contains(id) ? "★" : "☆");
+            item->setText(Favorite, favorites.contains(id) ? "★" : "☆");
         }
     });
     connect(m_modelList, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
-        if (column == 0) m_aiModelCombo->setCurrentText(item->text(0));
+        if (column == ModelId) m_aiModelCombo->setCurrentText(item->text(ModelId));
     });
 }
 
@@ -309,7 +364,7 @@ void SettingsView::refreshModelCombo()
     const auto p = m_aiDraft.providers.value(m_editing);
     const QSignalBlocker blocker(m_aiModelCombo);
     m_aiModelCombo->clear();
-    m_aiModelCombo->addItems(p.models(true));
+    addModelIds(m_aiModelCombo, p, true);
     m_aiModelCombo->setCurrentText(p.model);
     refreshModelList();
 }
@@ -325,12 +380,15 @@ void SettingsView::refreshModelList()
         const auto meta = ModelCapabilities::cachedModel(p.metadata, p.base, id);
         const auto caps = ModelCapabilities::suggestions(meta, p.base, id);
         const QString input = !caps.imageInput ? "未声明" : *caps.imageInput ? "图文" : "仅文字";
-        auto* item = new QTreeWidgetItem(m_modelList, {id, input, p.favorites.contains(id) ? "★" : "☆"});
-        item->setCheckState(0, p.hidden.contains(id) ? Qt::Unchecked : Qt::Checked);
-        item->setToolTip(0, id + "\n双击编辑此模型的参数");
-        item->setTextAlignment(2, Qt::AlignCenter);
-        item->setSizeHint(0, QSize(0, 30));
-        item->setHidden(!id.contains(m_modelFilter->text(), Qt::CaseInsensitive));
+        auto* item = new QTreeWidgetItem(m_modelList, {id, p.modelAliases.value(id).toString(),
+                                                      input, p.favorites.contains(id) ? "★" : "☆"});
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+        item->setCheckState(ModelId, p.hidden.contains(id) ? Qt::Unchecked : Qt::Checked);
+        item->setToolTip(ModelId, id + "\n双击编辑此模型的参数");
+        item->setToolTip(DisplayName, p.modelToolTip(id));
+        item->setTextAlignment(Favorite, Qt::AlignCenter);
+        item->setSizeHint(ModelId, QSize(0, 34));
+        item->setHidden(!matchesModel(item, m_modelFilter->text().trimmed()));
     }
 }
 
@@ -416,14 +474,18 @@ void SettingsView::refreshDefaultModels()
         int selected = 0;
         for (const auto& p : std::as_const(m_aiDraft.providers)) {
             if (!p.enabled) continue;
+            bool first = true;
             for (const auto& id : p.models()) {
                 if (it.key() == TranslationMode::Image) {
                     const auto meta = ModelCapabilities::cachedModel(p.metadata, p.base, id);
                     if (ModelCapabilities::suggestions(meta, p.base, id).imageInput == false) continue;
                 }
-                combo->addItem(p.name + " · " + id, p.id);
+                if (first && combo->count() > 1) combo->insertSeparator(combo->count());
+                first = false;
+                combo->addItem(p.name + " · " + p.modelDisplayName(id), p.id);
                 const int index = combo->count() - 1;
                 combo->setItemData(index, id, Qt::UserRole + 1);
+                combo->setItemData(index, p.modelToolTip(id), Qt::ToolTipRole);
                 if (ref == AiModelRef{p.id, id}) selected = index;
             }
         }
