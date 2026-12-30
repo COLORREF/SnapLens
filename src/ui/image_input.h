@@ -11,10 +11,10 @@ class ImageInput : public QObject
 {
     Q_OBJECT
 public:
-    explicit ImageInput(QWidget* host);
+    explicit ImageInput(QWidget* host, bool multiple = false);
     void chooseFile();
     bool loadFile(const QString& path);
-    static bool accepts(const QMimeData* data);
+    bool accepts(const QMimeData* data) const;
     bool importImage(const QMimeData* data);
     void setImage(const QPixmap& image);
     const QPixmap& image() const { return m_image; }
@@ -29,6 +29,7 @@ signals:
 private:
     QWidget* m_host;
     QPixmap m_image;
+    const bool m_multiple;
     bool m_busy = false;
 };
 

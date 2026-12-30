@@ -1134,29 +1134,32 @@ int runRegressionChecks(QApplication& app)
             composer.resize(470, 480);
             composer.show();
             auto* sourceEdit = composer.findChild<QTextEdit*>("translationSource");
-            auto* preview = composer.findChild<QToolButton*>("translationThumbnail");
-            auto* ocr = composer.findChild<QTextEdit*>("translationOcrText");
             auto* route = composer.findChild<QComboBox*>("screenshotInput");
             sourceEdit->setPlainText("typed content");
+            sourceEdit->moveCursor(QTextCursor::End);
             QMimeData paste;
             paste.setImageData(textImage.toImage());
             paste.setText("clipboard fallback must not be sent");
             check(composer.input()->importImage(&paste) && composer.recognizing(), "clipboard image did not trigger local OCR");
+            auto* preview = composer.findChild<QToolButton*>("translationThumbnail");
+            auto* ocr = composer.findChild<QTextEdit*>("translationOcrText");
             QMimeData file;
             file.setUrls({QUrl::fromLocalFile(textPath)});
             QDragEnterEvent drag(QPoint(10, 10), Qt::CopyAction, &file, Qt::LeftButton, Qt::NoModifier);
-            QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &file, Qt::LeftButton, Qt::NoModifier);
+            QDropEvent drop(QPointF(2, 10), Qt::CopyAction, &file, Qt::LeftButton, Qt::NoModifier);
             QApplication::sendEvent(sourceEdit->viewport(), &drag);
             QApplication::sendEvent(sourceEdit->viewport(), &drop);
             check(drag.isAccepted() && drop.isAccepted() && preview->isVisible(), "local file drop was not accepted");
             deadline.restart();
             while (composer.recognizing() && deadline.elapsed() < 10000) settle(20);
-            check(composer.ocrText().contains("HELLO") && composer.text() == "typed content", "replaced OCR job corrupted draft");
+            check(composer.imageCount() == 2 && composer.parts().size() >= 3
+                  && composer.parts().first().text.contains("HELLO")
+                  && composer.parts().last().text.contains("HELLO"), "queued OCR jobs lost a picture or changed order");
             ocr->setPlainText("corrected");
             route->setCurrentIndex(1);
             check(composer.sendsImage() && !ocr->isVisible(), "image route still exposed OCR editor");
             route->setCurrentIndex(0);
-            check(composer.ocrText() == "corrected" && !composer.recognizing(), "switching route lost OCR edits");
+            check(composer.parts().last().text == "corrected" && !composer.recognizing(), "switching route lost OCR edits");
             preview->click();
             settle();
             auto* viewer = composer.findChild<QDialog*>("imageViewer");
@@ -1169,13 +1172,13 @@ int runRegressionChecks(QApplication& app)
                 viewer->grab().save(output + "/translation-viewer.png");
                 viewer->reject();
             }
-            composer.findChild<QToolButton*>("removeTranslationImage")->click();
-            check(!composer.hasImage() && composer.ocrText().isEmpty() && composer.text() == "typed content",
+            for (auto* remove : composer.findChildren<QToolButton*>("removeTranslationImage")) remove->click();
+            check(!composer.hasImage() && composer.parts().size() == 1 && composer.parts().first().text == "typed content",
                   "image removal damaged typed text or retained OCR");
             composer.input()->setImage(textImage);
             composer.clear();
             settle(300);
-            check(!composer.hasImage() && composer.ocrText().isEmpty() && !composer.canTranslate(), "late OCR repopulated cleared draft");
+            check(!composer.hasImage() && composer.parts().isEmpty() && !composer.canTranslate(), "late OCR repopulated cleared draft");
         }
         window.show();
         window.navigation(window.property("tool.ocr").toString());
@@ -1338,6 +1341,9 @@ int runRegressionChecks(QApplication& app)
                 pressAndRelease(capture, capture->rect().center(), capture->rect().center());
                 QObject::disconnect(route);
                 check(target == page->input(), "image translation capture target missing");
+                QMetaObject::invokeMethod(page, "clearWorkspace", Qt::DirectConnection);
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                settle();
                 if (target) target->setImage(textImage);
                 auto* translated = page->findChild<QTextEdit*>("translationResult");
                 check(translated && translated->toPlainText().isEmpty(), "replaced image retained old result");
@@ -1387,7 +1393,7 @@ int runRegressionChecks(QApplication& app)
                       && settings.layout_orientation && lastRequest.isEmpty(), "switching layout changed route or sent a request");
                 const auto ocrMessages = sendDraft();
                 check(ocrMessages.size() == 2 && ocrMessages.at(1).toObject()["content"].toString()
-                      == "corrected OCR\n\nadditional text" && !lastRequest.contains("image_url"),
+                      == "additional text\n\ncorrected OCR" && !lastRequest.contains("image_url"),
                       "mixed OCR draft did not send only the edited text");
                 check(fold->isVisible() && !fold->isChecked(), "reasoning should be collapsed on arrival");
                 fold->click();
@@ -1405,8 +1411,8 @@ int runRegressionChecks(QApplication& app)
                 settle();
                 check(!page->isBusy() && lastRequest.isEmpty(), "shortcut bypassed image upload confirmation");
                 const auto mixed = sendDraft().at(1).toObject()["content"].toArray();
-                check(mixed.size() == 2 && mixed.at(0).toObject()["type"] == "image_url"
-                      && mixed.at(1).toObject()["text"].toString().contains("additional text")
+                check(mixed.size() == 2 && mixed.at(1).toObject()["type"] == "image_url"
+                      && mixed.at(0).toObject()["text"].toString().contains("additional text")
                       && !lastRequest.contains("corrected OCR"), "direct image leaked hidden OCR or omitted typed text");
 
                 page->findChild<QToolButton*>("removeTranslationImage")->click();
@@ -1441,6 +1447,79 @@ int runRegressionChecks(QApplication& app)
                 check(!fresh.isEmpty(), "Ctrl+Enter did not translate the text draft");
                 check(fresh.contains("fresh") && !fresh.contains("keep names") && !fresh.contains("Local English"),
                       "clearing the workspace retained custom instructions");
+                // 从段落中间一次插入两张不同的图，移动图后核对两种模式的线序。
+                QMetaObject::invokeMethod(page, "clearWorkspace", Qt::DirectConnection);
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                settle();
+                method->setCurrentIndex(1);
+                const auto secondPath = temp.filePath("second.png");
+                QPixmap second(480, 105);
+                second.fill(Qt::white);
+                {
+                    QPainter painter(&second);
+                    QFont font("Arial");
+                    font.setPixelSize(46);
+                    painter.setFont(font);
+                    painter.drawText(20, 70, "SECOND");
+                }
+                check(second.save(secondPath), "could not prepare second screenshot");
+                const QString prefix = "# Chapter 1\n\nStart **here**";
+                const QString suffix = "End with `code`";
+                typed->setPlainText(prefix + suffix);
+                typed->setFocus();
+                auto at = typed->textCursor();
+                at.setPosition(prefix.size());
+                typed->setTextCursor(at);
+                QMimeData pictures;
+                pictures.setUrls({QUrl::fromLocalFile(textPath), QUrl::fromLocalFile(secondPath)});
+                lastRequest.clear();
+                check(page->input()->importImage(&pictures), "multi-file insertion rejected");
+                settle();
+                const auto edits = page->findChildren<QTextEdit*>("translationSource");
+                const auto scans = page->findChildren<QTextEdit*>("translationOcrText");
+                auto* composer = page->findChild<TranslationComposer*>();
+                check(edits.size() == 3 && scans.size() == 2 && composer->imageCount() == 2
+                      && typed->toPlainText() == prefix && edits.last()->toPlainText() == suffix,
+                      "multi-file insertion lost surrounding text");
+                if (edits.size() == 3 && scans.size() == 2) {
+                    auto* up = page->findChildren<QToolButton*>("moveImageUp").last();
+                    auto* down = page->findChildren<QToolButton*>("moveImageDown").last();
+                    up->click();
+                    check(composer->parts().at(1).image.size() == second.size(), "unable to swap adjacent pictures");
+                    down->click();
+                    edits.at(1)->setPlainText("**Between**");
+                    up->click();
+                    check(composer->parts().at(2).image.size() == second.size(), "picture did not move before adjacent paragraph");
+                    down->click();
+                    check(composer->parts().size() == 5 && composer->parts().at(2).text == "**Between**"
+                          && composer->parts().last().text == suffix, "returning picture merged the surrounding paragraphs");
+                    method->setCurrentIndex(0);
+                    deadline.restart();
+                    while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
+                    check(scans[0]->toPlainText().contains("HELLO") && scans[1]->toPlainText().contains("SECOND"),
+                          "OCR results were assigned to the wrong screenshots");
+                    scans[0]->setPlainText("Corrected A");
+                    scans[1]->clear();
+                    check(!start->isEnabled(), "empty OCR section would be silently skipped");
+                    scans[1]->setPlainText("Corrected B");
+                    check(lastRequest.isEmpty(), "editing mixed draft sent an unsolicited request");
+                    const auto joined = sendDraft().at(1).toObject()["content"].toString();
+                    check(joined == prefix + "\n\nCorrected A\n\n**Between**\n\nCorrected B\n\n" + suffix
+                          && !lastRequest.contains("image_url"), "multi-OCR wire order differs from document");
+                    method->setCurrentIndex(1);
+                    settle();
+                    window.grab().save(output + "/translation-sequence.png");
+                    const auto sequence = sendDraft().at(1).toObject()["content"].toArray();
+                    auto sizeOnWire = [&](int index) {
+                        const auto url = sequence.at(index).toObject()["image_url"].toObject()["url"].toString();
+                        return QImage::fromData(QByteArray::fromBase64(url.section(',', 1).toLatin1())).size();
+                    };
+                    check(sequence.size() == 5 && sequence.at(0).toObject()["text"] == prefix
+                          && sizeOnWire(1) == textImage.size() && sequence.at(2).toObject()["text"] == "**Between**"
+                          && sizeOnWire(3) == second.size() && sequence.at(4).toObject()["text"] == suffix
+                          && !lastRequest.contains("Corrected"), "five-part direct request lost order or leaked OCR");
+                }
+                QMetaObject::invokeMethod(page, "clearWorkspace", Qt::DirectConnection);
                 payload = previousPayload;
             }
         }

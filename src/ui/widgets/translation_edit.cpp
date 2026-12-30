@@ -1,6 +1,8 @@
 #include "translation_edit.h"
 #include "ui/image_input.h"
+#include <QAbstractTextDocumentLayout>
 #include <QDragEnterEvent>
+#include <QScrollBar>
 #include <QMimeData>
 
 namespace {
@@ -26,18 +28,55 @@ TranslationEdit::TranslationEdit(ImageInput* images, QWidget* parent)
     auto f = font();
     f.setPixelSize(15);
     setFont(f);
+    connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
+            this, &TranslationEdit::fitSection);
+}
+
+void TranslationEdit::setSection(bool section, bool stretch)
+{
+    m_section = section;
+    m_stretch = stretch;
+    fitSection();
+}
+
+void TranslationEdit::fitSection()
+{
+    const int h = m_section ? qBound(32, qCeil(document()->size().height()) + 4, 280) : 40;
+    setMinimumHeight(h);
+    setMaximumHeight(m_stretch ? QWIDGETSIZE_MAX : h);
+}
+
+void TranslationEdit::focusInEvent(QFocusEvent* event)
+{
+    QTextEdit::focusInEvent(event);
+    emit activated();
+}
+
+void TranslationEdit::wheelEvent(QWheelEvent* event)
+{
+    auto* bar = verticalScrollBar();
+    const int dy = event->angleDelta().y();
+    if (m_section && ((dy > 0 && bar->value() == bar->minimum()) ||
+                      (dy < 0 && bar->value() == bar->maximum()))) {
+        event->ignore();
+        return;
+    }
+    QTextEdit::wheelEvent(event);
 }
 
 bool TranslationEdit::canInsertFromMimeData(const QMimeData* source) const
 {
     if (isReadOnly() || !source) return false;
-    return imagePayload(source) ? ImageInput::accepts(source) : source->hasText();
+    return imagePayload(source) ? m_images->accepts(source) : source->hasText();
 }
 
 void TranslationEdit::insertFromMimeData(const QMimeData* source)
 {
     if (!canInsertFromMimeData(source)) return;
-    if (imagePayload(source)) m_images->importImage(source);
+    if (imagePayload(source)) {
+        emit activated();
+        m_images->importImage(source);
+    }
     else insertPlainText(source->text());
 }
 
@@ -62,7 +101,10 @@ void TranslationEdit::dragMoveEvent(QDragMoveEvent* event)
 void TranslationEdit::dropEvent(QDropEvent* event)
 {
     if (!imagePayload(event->mimeData())) return QTextEdit::dropEvent(event);
-    if (canInsertFromMimeData(event->mimeData()) && m_images->importImage(event->mimeData())) {
+    if (!canInsertFromMimeData(event->mimeData())) return;
+    setTextCursor(cursorForPosition(event->position().toPoint()));
+    emit activated();
+    if (m_images->importImage(event->mimeData())) {
         event->setDropAction(Qt::CopyAction);
         event->accept();
     }

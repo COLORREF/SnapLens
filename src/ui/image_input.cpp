@@ -3,6 +3,7 @@
 #include "capture_options.h"
 #include "zoomable_view.h"
 
+#include <algorithm>
 #include <QDragEnterEvent>
 #include <QFileDialog>
 #include <QHBoxLayout>
@@ -13,14 +14,20 @@
 
 using namespace SnapUi;
 
-ImageInput::ImageInput(QWidget* host) : QObject(host), m_host(host) {}
+ImageInput::ImageInput(QWidget* host, bool multiple)
+    : QObject(host), m_host(host), m_multiple(multiple) {}
 
 void ImageInput::chooseFile()
 {
     if (m_busy) return;
-    const auto path = QFileDialog::getOpenFileName(m_host, "选择图片", {},
-        "图片 (*.png *.jpg *.jpeg *.bmp);;所有文件 (*)");
-    if (!path.isEmpty()) loadFile(path);
+    const QString filter = "图片 (*.png *.jpg *.jpeg *.bmp);;所有文件 (*)";
+    if (m_multiple) {
+        const auto files = QFileDialog::getOpenFileNames(m_host, "插入图片", {}, filter);
+        for (const auto& file : files) loadFile(file);
+    } else {
+        const auto path = QFileDialog::getOpenFileName(m_host, "选择图片", {}, filter);
+        if (!path.isEmpty()) loadFile(path);
+    }
 }
 
 bool ImageInput::loadFile(const QString& path)
@@ -37,18 +44,25 @@ bool ImageInput::loadFile(const QString& path)
     return true;
 }
 
-bool ImageInput::accepts(const QMimeData* data)
+bool ImageInput::accepts(const QMimeData* data) const
 {
     if (!data) return false;
     if (data->hasImage()) return true;
     const auto urls = data->urls();
-    return urls.size() == 1 && urls.first().isLocalFile();
+    return !urls.isEmpty() && (m_multiple || urls.size() == 1)
+        && std::all_of(urls.cbegin(), urls.cend(), [](const QUrl& url) { return url.isLocalFile(); });
 }
 
 bool ImageInput::importImage(const QMimeData* data)
 {
     if (m_busy || !accepts(data)) return false;
-    if (!data->hasImage()) return loadFile(data->urls().first().toLocalFile());
+    if (!data->hasImage()) {
+        bool loaded = false;
+        const auto urls = data->urls();
+        for (const auto& url : urls)
+            if (loadFile(url.toLocalFile())) loaded = true;
+        return loaded;
+    }
     const auto pixmap = qvariant_cast<QPixmap>(data->imageData());
     if (pixmap.isNull()) return false;
     setImage(pixmap);
@@ -118,7 +132,7 @@ ImagePanel::ImagePanel(CaptureOptions* options, QWidget* parent)
 
 void ImagePanel::dragEnterEvent(QDragEnterEvent* event)
 {
-    if (ImageInput::accepts(event->mimeData())) event->acceptProposedAction();
+    if (m_input->accepts(event->mimeData())) event->acceptProposedAction();
 }
 
 void ImagePanel::dropEvent(QDropEvent* event)

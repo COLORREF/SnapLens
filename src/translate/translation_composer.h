@@ -1,13 +1,14 @@
 #pragma once
+#include "translator.h"
 #include "ui/widgets/cards.h"
 
 class Settings;
 class CaptureOptions;
 class ImageInput;
 class TranslationEdit;
-class QToolButton;
+class QScrollArea;
+class QStackedWidget;
 
-// 一份草稿中手输原文、图片、可校订的 OCR 原文分别保存，切换发送方式不改写草稿。
 class TranslationComposer : public SnapUi::Card
 {
     Q_OBJECT
@@ -16,11 +17,11 @@ public:
 
     ImageInput* input() const { return m_images; }
     QHBoxLayout* footer() const { return m_footer; }
-    QString text() const;
-    QString ocrText() const;
+    QList<TranslationRequest::Part> parts() const;
+    int imageCount() const { return m_pictures.size(); }
     bool sendsImage() const;
-    bool hasImage() const;
-    bool recognizing() const { return m_recognizing; }
+    bool hasImage() const { return !m_pictures.isEmpty(); }
+    bool recognizing() const;
     bool canTranslate() const;
     void setBusy(bool busy);
     void setBottomLayout(bool bottom);
@@ -42,33 +43,37 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
-    void replaceImage();
+    class Picture;
+    TranslationEdit* createEditor();
+    void insertImage();
+    void removeImage(Picture* picture);
+    void moveImage(Picture* picture, int direction);
+    void arrange();
+    void updateOrder();
     void updateRoute();
-    void recognize();
-    void cancelRecognition();
+    void queueRecognition(Picture* picture);
+    void runNext();
+    void focusEditor(TranslationEdit* edit);
 
     Settings* m_settings;
     ImageInput* m_images;
-    TranslationEdit* m_text;
-    TranslationEdit* m_ocr;
     QComboBox* m_route;
-    QToolButton* m_thumbnail;
-    QWidget* m_attachment;
-    QWidget* m_imageRow;
-    QWidget* m_ocrPanel;
+    QWidget* m_imageBar;
+    QLabel* m_order;
     QWidget* m_add;
     QPushButton* m_prompt;
-    QLabel* m_dimensions;
     QLabel* m_hint;
-    QToolButton* m_retry;
-    QToolButton* m_remove;
-    QToolButton* m_copy;
-    QBoxLayout* m_attachmentLayout;
     QHBoxLayout* m_footer;
+    QScrollArea* m_scroll;
+    QVBoxLayout* m_body;
+
+    // 每张图前后都有输入位置。第 i 张图始终位于文本 i 与 i+1 之间。
+    QList<TranslationEdit*> m_texts;
+    QList<Picture*> m_pictures;
+    TranslationEdit* m_active = nullptr;
     bool m_allowed = true;
     bool m_preferImage;
-    bool m_recognizing = false;
     bool m_workerRunning = false;
-    bool m_missingPacks = false;
-    quint64 m_revision = 0;
+    bool m_busy = false;
+    bool m_bottom = false;
 };

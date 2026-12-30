@@ -98,13 +98,14 @@ TranslationPage::TranslationPage(Settings* settings, NotifyManager* notify,
         clearResults();
         updateControls();
         m_status->setText(m_composer->recognizing() ? "正在本地识别…" :
+                          m_composer->hasImage() && !m_composer->canTranslate() ? "请补全每张图片的 OCR 原文，或移除空白图片" :
                           m_composer->hasImage() ? "图片已就绪，尚未发送" : "就绪");
     });
     connect(m_composer, &TranslationComposer::recognitionFinished, this, [this](bool success) {
         const bool automatic = m_autoPending && success && mode() == Mode::Ocr;
         m_autoPending = false;
         updateControls();
-        m_status->setText(success ? "识别完成，可核对或修改原文" : "未能识别图片，请核对原文");
+        m_status->setText(success ? "识别完成，可核对或修改原文" : "请核对各张图片的 OCR 原文，补全空白内容后再翻译");
         if (automatic) {
             // 本地识别期间，另一个窗口可能已经切换了服务或模型。
             if (recipient(AiRequestOptions::fromSettings(*m_settings)) == m_recipient) onTranslate();
@@ -274,7 +275,7 @@ void TranslationPage::setCapture(const QPixmap& image, bool autoTranslate)
 {
     input()->setImage(image);
     m_autoPending = autoTranslate && !m_settings->ai_prefer_image && m_standalone
-        && m_composer->recognizing() && m_composer->text().isEmpty();
+        && m_composer->recognizing() && m_composer->imageCount() == 1 && m_composer->parts().size() == 1;
 }
 
 TranslationPage::Mode TranslationPage::mode() const
@@ -409,9 +410,7 @@ void TranslationPage::start(const AiRequestOptions& ai)
     request.mode = mode();
     request.language = m_language->currentText().trimmed();
     request.scenario = m_scenario->currentText();
-    if (request.mode == Mode::Image) request.parts.append(TranslationRequest::Part{{}, input()->image().toImage()});
-    if (request.mode == Mode::Ocr) request.parts.append(TranslationRequest::Part{m_composer->ocrText(), {}});
-    if (!m_composer->text().isEmpty()) request.parts.append(TranslationRequest::Part{m_composer->text(), {}});
+    request.parts = m_composer->parts();
     request.instructions = m_instructions;
     request.promptTemplate = m_templates[size_t(request.mode)];
     if (request.promptTemplate.isEmpty())
