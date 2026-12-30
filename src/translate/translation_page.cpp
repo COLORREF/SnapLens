@@ -38,7 +38,7 @@ void appendStream(Editor* editor, const QString& chunk)
 
 QString recipient(const AiRequestOptions& ai)
 {
-    return ai.apiBase + '\n' + ai.model;
+    return ai.providerId + '\n' + ai.apiBase + '\n' + ai.model;
 }
 }
 
@@ -309,7 +309,7 @@ void TranslationPage::updateModel(const QString& model)
     m_recipient = recipient(ai);
     const auto caps = ModelCapabilities::suggestions(ai.modelMetadata, ai.apiBase, ai.model);
     m_unknown = !caps.imageInput.has_value();
-    m_destination = ai.isConfigured() ? QUrl(ai.apiBase).toString(QUrl::RemoveUserInfo | QUrl::RemovePath
+    m_destination = ai.isConfigured() ? ai.providerName + " · " + QUrl(ai.apiBase).toString(QUrl::RemoveUserInfo | QUrl::RemovePath
         | QUrl::RemoveQuery | QUrl::RemoveFragment) : QString();
     m_composer->setImageAllowed(caps.imageInput != false);
     updateControls();

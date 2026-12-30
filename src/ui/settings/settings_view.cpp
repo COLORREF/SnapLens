@@ -74,10 +74,6 @@ SettingsView::SettingsView(Settings* settings, NotifyManager* notifyManager, QWi
     , m_settings(settings)
     , m_notifyManager(notifyManager)
 {
-    if (!settings->ai_api_key.isEmpty())
-        m_providerKeys[settings->ai_provider] = settings->ai_api_key;
-    m_currentProvider = settings->ai_provider;
-
     buildUi();
     buildResetTable();
     loadFromSettings();
@@ -886,25 +882,7 @@ bool SettingsView::saveToSettings()
         if (m_notifyManager) m_notifyManager->warn("设置", "保存目录不能为空。", this);
         return false;
     }
-    const QString aiBase = m_aiApiBaseEdit->text().trimmed();
-    if (!aiBase.isEmpty() && providerEndpoint(aiBase, QStringLiteral("models")).isEmpty()) {
-        if (m_notifyManager) m_notifyManager->warn("AI 服务", "接口根地址无效，请填写 http:// 或 https:// 地址。", this);
-        m_aiApiBaseEdit->setFocus();
-        return false;
-    }
-
-    switchAiProfile();
-    const auto aiProfile = captureAiProfile();
-    QString parameterError;
-    buildAiPreview(aiProfile, parameterError);
-    bool validSeed = false;
-    m_aiSeedEdit->text().trimmed().toInt(&validSeed);
-    if (m_aiParameterChecks.value("seed")->isChecked() && !validSeed)
-        parameterError = "随机种子必须为整数";
-    if (!parameterError.isEmpty()) {
-        if (m_notifyManager) m_notifyManager->warn("AI 参数", parameterError, this);
-        return false;
-    }
+    if (!saveCatalog()) return false;
 
     m_settings->hotkey = m_hotkeyEdit->keySequence().toString(QKeySequence::PortableText);
     m_settings->toolbar_opacity = m_toolbarOpacity->value();
@@ -960,19 +938,6 @@ bool SettingsView::saveToSettings()
 
     m_settings->ai_ocr_langs = m_ocrLangList->getSelectedLangs();
     m_settings->ocr_tessdata_dir = m_ocrTessdataEdit->text().trimmed();
-
-    m_settings->ai_provider = m_aiProviderCombo->currentData().toString();
-    m_settings->ai_api_key = m_aiApiKeyEdit->text().trimmed();
-    m_settings->ai_api_base = m_aiApiBaseEdit->text().trimmed();
-    m_settings->ai_model = m_aiModelCombo->currentText().trimmed();
-    m_settings->ai_custom_models = m_aiCustomModelsEdit->text().trimmed();
-    m_settings->ai_timeout = m_aiTimeout->value();
-    m_settings->ai_response_idle_timeout = m_aiResponseIdleTimeout->value();
-    m_settings->updateFromDict(aiProfile);
-    m_settings->ai_stop = AiRequestOptions::joinStop(AiRequestOptions::parseStop(m_settings->ai_stop));
-    m_aiProfiles[m_aiProfileKey] = aiProfile;
-    m_settings->ai_model_profiles = QString::fromUtf8(QJsonDocument(m_aiProfiles).toJson(QJsonDocument::Compact));
-    m_settings->ai_model_metadata = QString::fromUtf8(QJsonDocument(m_aiMetadata).toJson(QJsonDocument::Compact));
 
     m_settings->ai_target_lang = m_aiTargetLangCombo->currentText();
     m_settings->ai_prefer_image = m_aiPreferImage->getIsToggled();
@@ -1079,45 +1044,7 @@ void SettingsView::loadFromSettings()
     m_ocrTessdataEdit->setText(s.ocr_tessdata_dir);
     if (s.ocr_tessdata_dir.isEmpty()) m_ocrTessdataEdit->setPlaceholderText("留空则自动检测");
 
-    m_loadingAiProfile = true;
-    // AI 服务：先静默恢复服务商，再显式回填地址/Key，
-    // 避免 onProviderChanged 用服务商默认值覆盖已保存的自定义配置。
-    {
-        const bool blocked = m_aiProviderCombo->blockSignals(true);
-        const int pidx = m_aiProviderCombo->findData(s.ai_provider);
-        if (pidx >= 0) m_aiProviderCombo->setCurrentIndex(pidx);
-        m_aiProviderCombo->blockSignals(blocked);
-    }
-    m_currentProvider = s.ai_provider;
-    m_providerKeys.clear();
-    m_providerBases.clear();
-    m_providerModels.clear();
-    if (!s.ai_api_key.isEmpty()) m_providerKeys[s.ai_provider] = s.ai_api_key;
-    m_providerBases[s.ai_provider] = s.ai_api_base;
-    m_providerModels[s.ai_provider] = s.ai_model;
-    m_aiApiKeyEdit->setText(s.ai_api_key);
-    m_aiApiBaseEdit->setText(s.ai_api_base);
-    m_aiCustomModelsEdit->setText(s.ai_custom_models);
-    m_aiCustomModelsCard->setVisible(s.ai_provider == "custom");
-    m_aiMetadata = QJsonDocument::fromJson(s.ai_model_metadata.toUtf8()).object();
-    m_aiModelCombo->clear();
-    m_aiModelCombo->addItems(m_aiMetadata.value(providerEndpoint(s.ai_api_base, "models").toString())
-        .toObject().value("models").toObject().keys());
-    if (s.ai_provider == "custom") {
-        for (const QString& value : s.ai_custom_models.split(QRegularExpression("[,，;；]"), Qt::SkipEmptyParts)) {
-            const QString model = value.trimmed();
-            if (!model.isEmpty() && m_aiModelCombo->findText(model) < 0) m_aiModelCombo->addItem(model);
-        }
-    }
-    m_aiModelCombo->setCurrentText(s.ai_model);
-    m_aiTimeout->setValue(s.ai_timeout);
-    m_aiResponseIdleTimeout->setValue(s.ai_response_idle_timeout);
-    m_aiErrorRow->setVisible(false);
-    m_aiProfiles = QJsonDocument::fromJson(s.ai_model_profiles.toUtf8()).object();
-    m_aiProfileKey.clear();
-    applyAiProfile(s.toDict());
-    m_loadingAiProfile = false;
-    switchAiProfile();
+    loadCatalog(s.ai);
 
     // 翻译
     const int tli = m_aiTargetLangCombo->findText(s.ai_target_lang);
@@ -1165,6 +1092,10 @@ void SettingsView::loadFromSettings()
 void SettingsView::onSave()
 {
     if (!saveToSettings()) return;
+    m_aiDraft = m_settings->ai;
+    m_activeEdited = false;
+    m_presetDrafts.clear();
+    refreshProviderList();
     emit settingsSaved();
     ElaMessageBar::success(ElaMessageBarType::TopRight,
                            "设置已保存", "新的设置已立即生效。", 2200, this);
@@ -1279,39 +1210,9 @@ void SettingsView::buildResetTable() {
         // ---- OCR ----
         {"ocr", [this](const Settings& d){ m_ocrLangList->reload(d.ai_ocr_langs, d.ocr_tessdata_dir); m_ocrTessdataEdit->clear(); m_ocrTessdataEdit->setPlaceholderText("留空则自动检测"); }},
 
-        // ---- AI 设置 ----
-        // 先恢复默认服务商（触发 onProviderChanged 同步其默认 API 地址/Key），
-        // 避免"服务商保持用户所选、地址却恢复为默认"的错配（对齐 Python _reset_map）
-        {"ai_settings", [this](const Settings&){
-            m_providerKeys.clear(); m_providerBases.clear(); m_providerModels.clear();
-            m_currentProvider.clear();
-        }},
         {"ai_settings", [this](const Settings& d){
-            int idx = m_aiProviderCombo->findData(d.ai_provider);
-            if (idx >= 0) m_aiProviderCombo->setCurrentIndex(idx);
-        }},
-        {"ai_settings", [this](const Settings&){ m_aiApiKeyEdit->clear(); }},
-        {"ai_settings", [this](const Settings& d){ m_aiApiBaseEdit->setText(d.ai_api_base); }},
-        {"ai_settings", [this](const Settings&){ m_aiModelCombo->clearEditText(); }},
-        {"ai_settings", [this](const Settings&){ m_aiCustomModelsEdit->clear(); }},
-        {"ai_settings", [this](const Settings& d){ m_aiTimeout->setValue(d.ai_timeout); m_aiResponseIdleTimeout->setValue(d.ai_response_idle_timeout); }},
-        {"ai_settings", [this](const Settings& d){ m_aiTemperature->setValue(static_cast<int>(d.ai_temperature * 100)); }},
-        {"ai_settings", [this](const Settings& d){ m_aiMaxTokens->setValue(d.ai_max_tokens); }},
-        {"ai_settings", [this](const Settings& d){ m_aiTopP->setValue(static_cast<int>(d.ai_top_p * 100)); }},
-        {"ai_settings", [this](const Settings& d){ m_aiFrequencyPenalty->setValue(static_cast<int>(d.ai_frequency_penalty * 100)); }},
-        {"ai_settings", [this](const Settings& d){ m_aiPresencePenalty->setValue(static_cast<int>(d.ai_presence_penalty * 100)); }},
-        {"ai_settings", [this](const Settings& d){ m_aiSeedEdit->setText(QString::number(d.ai_seed)); }},
-        {"ai_settings", [this](const Settings& d){
-            const int idx = m_aiDoSampleCombo->findData(d.ai_do_sample);
-            m_aiDoSampleCombo->setCurrentIndex(idx >= 0 ? idx : 0);
-        }},
-        {"ai_settings", [this](const Settings& d){ m_aiStopEdit->setPlainText(d.ai_stop); }},
-        {"ai_settings", [this](const Settings& d){ setToggle(m_aiStreamUsage, d.ai_stream_usage); }},
-        {"ai_settings", [this](const Settings&){ m_aiErrorRow->setVisible(false); }},
-        {"ai_settings", [this](const Settings&){
-            m_aiProfiles = {}; m_aiMetadata = {};
-            applyAiProfile({});
-            refreshAiPage();
+            loadCatalog(d.ai);
+            m_activeEdited = true;
         }},
 
         // ---- 翻译 ----

@@ -1,14 +1,16 @@
 #pragma once
 
 #include "ai_client.h"
+#include "ai_catalog.h"
 
 class Settings;
 
 // 翻译页的即时选择与设置页尚未保存的连接、参数草稿分开存储。
 struct TranslationChoices {
+    QString providerId;
     QString model;
     QJsonObject models;
-    static TranslationChoices load(const Settings& settings);
+    static TranslationChoices load(const Settings& settings, const QString& providerId = {});
     bool save(Settings& settings) const;
 };
 
@@ -18,6 +20,8 @@ struct TranslationChoices {
  * ApiClient 只发送显式配置的可选字段。
  */
 struct AiRequestOptions {
+    QString providerId;
+    QString providerName;
     QString provider;
     QString apiKey;
     QString apiBase;
@@ -47,6 +51,8 @@ struct AiRequestOptions {
     /// 从配置快照提取 AI 请求参数（仅构造线程调用）。
     bool isConfigured() const;
     static AiRequestOptions fromSettings(const Settings& s, const QString& model = {});
+    static AiRequestOptions forModel(const Settings& s, const AiModelRef& ref);
+    static AiRequestOptions forProvider(const AiProvider& provider, const QString& model, bool stream);
     ApiClient::ChatParams toChatParams(const QJsonArray& messages, std::atomic<int>* cancelFlag = nullptr) const;
     /// 在当前工作线程执行；两种传输模式使用相同的累计内容/final 回调契约。
     int execute(const QJsonArray& messages, std::atomic<int>* cancelFlag,

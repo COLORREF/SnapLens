@@ -6,44 +6,56 @@
 #include <QRegularExpression>
 #include <utility>
 
-TranslationChoices TranslationChoices::load(const Settings& settings)
+TranslationChoices TranslationChoices::load(const Settings& settings, const QString& providerId)
 {
-    const auto endpoint = providerEndpoint(settings.ai_api_base, "chat/completions").toString();
-    const auto data = QJsonDocument::fromJson(settings.ai_translation_choices.toUtf8())
-                          .object().value(endpoint).toObject();
-    return {data.value("model").toString(settings.ai_model), data.value("models").toObject()};
+    const auto* p = settings.ai.find(providerId.isEmpty() ? settings.ai.activeId : providerId);
+    if (!p || !p->enabled) return {};
+    const auto data = p->choices.value(p->endpoint()).toObject();
+    return {p->id, p->recentModel(), data.value("models").toObject()};
 }
 
 bool TranslationChoices::save(Settings& settings) const
 {
-    const auto endpoint = providerEndpoint(settings.ai_api_base, "chat/completions").toString();
-    if (endpoint.isEmpty() || model.isEmpty()) return true;
-    const auto previous = settings.ai_translation_choices;
-    auto data = QJsonDocument::fromJson(previous.toUtf8()).object();
-    data[endpoint] = QJsonObject{{"model", model}, {"models", models}};
-    settings.ai_translation_choices = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
-    if (settings.ai_translation_choices == previous || settings.save()) return true;
-    settings.ai_translation_choices = previous;
+    const auto previous = settings.ai;
+    auto* p = settings.ai.find(providerId);
+    if (!p || !p->enabled || p->endpoint().isEmpty() || model.isEmpty() || p->hidden.contains(model))
+        return false;
+    const QJsonObject data{{"model", model}, {"models", models}};
+    if (settings.ai.activeId == providerId && p->choices.value(p->endpoint()) == data) return true;
+    p->choices[p->endpoint()] = data;
+    settings.ai.activeId = providerId;
+    if (settings.save()) return true;
+    settings.ai = previous;
     return false;
 }
 
 AiRequestOptions AiRequestOptions::fromSettings(const Settings& s, const QString& model)
 {
-    const auto choices = TranslationChoices::load(s);
-    const QString selectedModel = model.trimmed().isEmpty() ? choices.model : model.trimmed();
-    const auto profiles = QJsonDocument::fromJson(s.ai_model_profiles.toUtf8()).object();
-    // 旧配置首次使用保留显式思考等选项；有模型配置后，未知模型回到自动。
-    const Settings profile(profiles.isEmpty() && selectedModel == s.ai_model ? s.toDict()
-        : profiles.value(aiModelProfileKey(s.ai_api_base, selectedModel)).toObject());
+    auto ref = s.ai.selected();
+    if (!model.trimmed().isEmpty()) ref.model = model.trimmed();
+    return forModel(s, ref);
+}
+
+AiRequestOptions AiRequestOptions::forModel(const Settings& s, const AiModelRef& ref)
+{
+    const auto* p = s.ai.find(ref.providerId);
+    if (!p || !p->enabled || p->hidden.contains(ref.model)) return {};
+    return forProvider(*p, ref.model, s.ai_stream_thinking);
+}
+
+AiRequestOptions AiRequestOptions::forProvider(const AiProvider& p, const QString& model, bool stream)
+{
+    const Settings profile(p.profiles.value(aiModelProfileKey(p.base, model)).toObject());
     AiRequestOptions o;
-    o.provider          = s.ai_provider;
-    o.apiKey            = s.ai_api_key;
-    o.apiBase           = s.ai_api_base;
-    o.model             = selectedModel;
-    o.modelMetadata = ModelCapabilities::cachedModel(
-        QJsonDocument::fromJson(s.ai_model_metadata.toUtf8()).object(), s.ai_api_base, selectedModel);
-    o.timeout           = s.ai_timeout;
-    o.responseIdleTimeout = s.ai_response_idle_timeout;
+    o.providerId        = p.id;
+    o.providerName      = p.name;
+    o.provider          = p.type;
+    o.apiKey            = p.key;
+    o.apiBase           = p.base;
+    o.model             = model;
+    o.modelMetadata     = ModelCapabilities::cachedModel(p.metadata, p.base, model);
+    o.timeout           = p.timeout;
+    o.responseIdleTimeout = p.idleTimeout;
     o.temperature       = profile.ai_temperature;
     o.maxTokens         = profile.ai_max_tokens;
     o.topP              = profile.ai_top_p;
@@ -55,7 +67,7 @@ AiRequestOptions AiRequestOptions::fromSettings(const Settings& s, const QString
     o.maxTokensField = profile.ai_max_tokens_field;
     o.seed              = profile.ai_seed;
     o.doSample          = profile.ai_do_sample;
-    const auto choice = choices.models.value(selectedModel).toObject();
+    const auto choice = p.choices.value(p.endpoint()).toObject().value("models").toObject().value(model).toObject();
     o.overrideThinking = choice.contains("thinking");
     o.overrideEffort = choice.contains("effort");
     o.thinking = choice.value("thinking").toString(profile.ai_thinking);
@@ -69,7 +81,7 @@ AiRequestOptions AiRequestOptions::fromSettings(const Settings& s, const QString
     }
     o.stop              = AiRequestOptions::parseStop(profile.ai_stop);
     o.streamUsage       = profile.ai_stream_usage;
-    o.streamThinking    = s.ai_stream_thinking;
+    o.streamThinking    = stream;
     return o;
 }
 

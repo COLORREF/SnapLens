@@ -142,6 +142,8 @@ Settings::Settings(const QJsonObject& data)
         setMember(this, d.key, raw);
     }
 
+    ai = AiCatalog::fromSettings(data);
+    settings_version = qMax(settings_version, SETTINGS_VERSION);
     if (ai_translation_prompt == LEGACY_TRANSLATION_PROMPT)
         ai_translation_prompt = DEFAULT_TRANSLATION_PROMPT;
     if (text_translation_prompt == LEGACY_TEXT_TRANSLATION_PROMPT)
@@ -161,6 +163,7 @@ QJsonObject Settings::toDict() const
     for (const auto& d : SETTING_DEFS) {
         result[d.key] = QJsonValue::fromVariant(getMember(this, d.key));
     }
+    result["ai_catalog"] = ai.toJson();
     result["save_dir"] = save_dir;
     return result;
 }
@@ -176,6 +179,7 @@ void Settings::updateFromDict(const QJsonObject& data)
             setMember(this, d.key, raw);
         }
     }
+    if (data.contains("ai_catalog")) ai = AiCatalog::fromSettings(data);
     if (data.contains("save_dir")) {
         QJsonValue sv = data.value("save_dir");
         if (sv.isNull() || sv.toString().isEmpty()) {

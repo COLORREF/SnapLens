@@ -864,13 +864,15 @@ Settings SetupWizard::buildSettings() const
     // 外观主题：跟随系统时留 system；用户在标题栏手动切过则记为显式模式
     s.theme_mode  = themeModeToString(currentThemeMode());
 
-    s.ai_provider = m_stepAi->getProvider();
+    auto& provider = s.ai.providers.first();
+    provider = AiProvider::create(m_stepAi->getProvider());
+    s.ai.activeId = provider.id;
     if (!m_stepAi->getApiKey().isEmpty())
-        s.ai_api_key = m_stepAi->getApiKey();
+        provider.key = m_stepAi->getApiKey();
     if (!m_stepAi->getApiBase().isEmpty())
-        s.ai_api_base = m_stepAi->getApiBase();
+        provider.base = m_stepAi->getApiBase();
     if (!m_stepAi->getModel().isEmpty())
-        s.ai_model = m_stepAi->getModel();
+        provider.model = m_stepAi->getModel();
     s.ai_target_lang = m_stepAi->getTargetLang();
 
     s.ai_ocr_langs = m_stepOcr->getSelectedLangs();

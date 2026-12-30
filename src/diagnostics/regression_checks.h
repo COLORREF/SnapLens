@@ -2,6 +2,7 @@
 #include <QStringList>
 class MainWindow;
 void checkPopupCapture(MainWindow& window, QStringList& failures);
+void checkAiProviders(QStringList& failures);
 void checkSelectionRendering(QStringList& failures);
 
 class QApplication;

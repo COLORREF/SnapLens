@@ -14,6 +14,7 @@
 // ============================================================================
 
 #include "ui/snapkit.h"
+#include "translate/ai_catalog.h"
 
 #include <QMap>
 #include <QJsonObject>
@@ -24,6 +25,8 @@
 #include <functional>
 #include <memory>
 
+class QListWidget;
+class QTreeWidget;
 class QCheckBox;
 class QComboBox;
 class QKeySequenceEdit;
@@ -123,11 +126,6 @@ private:
     Settings*      m_settings      = nullptr;
     NotifyManager* m_notifyManager = nullptr;
 
-    QMap<QString, QString> m_providerKeys;
-    QMap<QString, QString> m_providerBases;
-    QMap<QString, QString> m_providerModels;
-    QString                m_currentProvider;
-
     QVector<ResetItem> m_resetItems;  // 表驱动重置注册表
 
     // ---- 页面骨架 ----
@@ -215,11 +213,32 @@ private:
     QLineEdit*         m_ocrTessdataEdit   = nullptr;
 
     // ---- AI 服务页 ----
+    AiCatalog m_aiDraft;
+    QMap<QString, QMap<QString, AiProvider>> m_presetDrafts;
+    int m_editing = -1;
+    bool m_activeEdited = false;
+    QListWidget* m_providerList = nullptr;
+    QLineEdit* m_providerName = nullptr;
+    ElaToggleSwitch* m_providerEnabled = nullptr;
+    QPushButton* m_useProvider = nullptr;
+    QPushButton* m_testConnection = nullptr;
+    QList<QWidget*> m_providerControls;
+    QTreeWidget* m_modelList = nullptr;
+    QLineEdit* m_modelFilter = nullptr;
+    void buildProviderManager(SnapUi::SettingsPage* page);
+    void buildModelManager(SnapUi::SettingsPage* page);
+    void loadCatalog(const AiCatalog& catalog);
+    void showProvider(int index);
+    void captureProvider();
+    void refreshProviderList();
+    void refreshModelList();
+    void refreshModelCombo();
+    void fetchModels(bool testOnly);
+    bool saveCatalog();
     QComboBox*         m_aiProviderCombo   = nullptr;
     QLineEdit*         m_aiApiKeyEdit      = nullptr;
     QLineEdit*         m_aiApiBaseEdit     = nullptr;
     QLineEdit*         m_aiCustomModelsEdit = nullptr;
-    QWidget*           m_aiCustomModelsCard = nullptr;
     QComboBox*         m_aiModelCombo      = nullptr;
     QPushButton*       m_fetchModelsBtn    = nullptr;
     SnapUi::TextLabel*           m_aiErrorLabel      = nullptr;
@@ -245,6 +264,7 @@ private:
     QPlainTextEdit*    m_aiMetadataPreview = nullptr;
     QMap<QString, QCheckBox*> m_aiParameterChecks;
     QJsonObject m_aiProfiles;
+    QJsonObject m_initialProfile;
     QJsonObject m_aiMetadata;
     QString m_aiProfileKey;
     bool m_loadingAiProfile = false;

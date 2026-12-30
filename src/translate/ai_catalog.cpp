@@ -102,10 +102,10 @@ QStringList AiProvider::models(bool includeHidden) const
     QSet<QString> seen;
     if (!includeHidden) seen = QSet<QString>(hidden.begin(), hidden.end());
     for (const auto& candidate : candidates) {
-        const QString id = candidate.trimmed();
-        if (id.isEmpty() || seen.contains(id)) continue;
-        seen.insert(id);
-        result.append(id);
+        const QString modelId = candidate.trimmed();
+        if (modelId.isEmpty() || seen.contains(modelId)) continue;
+        seen.insert(modelId);
+        result.append(modelId);
     }
     return result;
 }

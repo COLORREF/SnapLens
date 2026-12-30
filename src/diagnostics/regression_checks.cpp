@@ -116,6 +116,7 @@ int runRegressionChecks(QApplication& app)
     settle();
     QStringList failures;
     auto check = [&](bool value, const QString& message) { if (!value) failures << message; };
+    checkAiProviders(failures);
     check(QSslSocket::supportsSsl(), "no TLS backend available for AI and OCR downloads");
     check(QFile::exists(":/include/Font/ElaAwesome.ttf"), "embedded Ela icon font missing");
     const QString output = QDir::current().filePath("regression");
@@ -294,8 +295,8 @@ int runRegressionChecks(QApplication& app)
         customModels->setText("local-a, local-b");
         model->setCurrentText("local-b");
         QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
-        check(settings.ai_provider == "custom" && settings.ai_api_base.endsWith("/v1/")
-              && settings.ai_model == "local-b" && settings.ai_custom_models.contains("local-a"),
+        check(settings.ai.providers.first().type == "custom" && settings.ai.providers.first().base.endsWith("/v1/")
+              && settings.ai.providers.first().model == "local-b" && settings.ai.providers.first().manualModels.contains("local-a"),
               "custom AI settings were not saved");
         provider->setCurrentIndex(provider->findData("deepseek"));
         provider->setCurrentIndex(provider->findData("custom"));
@@ -386,9 +387,9 @@ int runRegressionChecks(QApplication& app)
             stop->setPlainText("END\n###\n\nSTOP");
             streamUsage->setIsToggled(false);
             QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);
-            check(settings.ai_stop == "END\n###\nSTOP",
-                  "stop sequences should be normalized (trim/blank dropped): " + settings.ai_stop);
-            check(!settings.ai_stream_usage, "stream usage toggle was not saved");
+            const auto savedOptions = AiRequestOptions::fromSettings(settings);
+            check(savedOptions.stop == QStringList{"END", "###", "STOP"}, "stop sequences were not normalized");
+            check(!savedOptions.streamUsage, "stream usage toggle was not saved");
 
             // 新模型默认自动；同一端点/模型恢复自己的高级参数。
             auto* sendTemp = window.settingsView()->findChild<QCheckBox*>("aiSend_temperature");
@@ -411,11 +412,11 @@ int runRegressionChecks(QApplication& app)
                 check(AiRequestOptions::fromSettings(settings).enabledParameters.contains("temperature"),
                       "runtime snapshot did not use saved profile");
                 Settings otherEndpoint(settings.toDict());
-                otherEndpoint.ai_api_base = "http://different.invalid/v1";
+                otherEndpoint.ai.providers.first().base = "http://different.invalid/v1";
                 check(AiRequestOptions::fromSettings(otherEndpoint).enabledParameters.isEmpty(),
                       "runtime snapshot leaked profile to another endpoint");
                 Settings sameEndpoint(settings.toDict());
-                sameEndpoint.ai_api_base += '/';
+                sameEndpoint.ai.providers.first().base += '/';
                 check(AiRequestOptions::fromSettings(sameEndpoint).enabledParameters.contains("temperature"),
                       "trailing slash changed profile identity");
                 settle();
@@ -922,9 +923,9 @@ int runRegressionChecks(QApplication& app)
               "explicit text-only upstream capability ignored");
         Settings local(Settings::defaultsDict());
         local.setPersistenceEnabled(false);
-        local.ai_provider = "custom";
-        local.ai_api_base = base;
-        local.ai_model = "image-fixture";
+        local.ai.providers.first().type = "custom";
+        local.ai.providers.first().base = base;
+        local.ai.providers.first().model = "image-fixture";
         local.ai_prefer_image = true;
         local.ocr_tessdata_dir = temp.filePath("missing");
         local.ai_ocr_langs.clear();
@@ -944,7 +945,7 @@ int runRegressionChecks(QApplication& app)
         auto* send = vision.findChild<QPushButton*>("startTranslation");
         check(send && input && input->currentIndex() == 1 && !vision.isBusy() && lastRequest.isEmpty(),
               "screenshot sent without explicit confirmation or image option unavailable");
-        local.ai_model = "new-model";
+        local.ai.providers.first().model = "new-model";
         if (send) send->click();
         check(!vision.isBusy() && lastRequest.isEmpty(), "sent image after external model change");
         if (send) send->click();
@@ -1222,9 +1223,9 @@ int runRegressionChecks(QApplication& app)
         {
             Settings initial(Settings::defaultsDict());
             initial.setPersistenceEnabled(false);
-            initial.ai_provider = "custom";
-            initial.ai_api_base.clear();
-            initial.ai_model.clear();
+            initial.ai.providers.first().type = "custom";
+            initial.ai.providers.first().base.clear();
+            initial.ai.providers.first().model.clear();
             initial.ai_ocr_langs = "eng";
             initial.ai_stream_thinking = false;
             MainWindow firstRun(&initial);
@@ -1271,7 +1272,7 @@ int runRegressionChecks(QApplication& app)
                 .save(output + "/translation-toolbar.png");
             TranslateWindow popup(textImage, &initial, false);
             checkSelection(&popup, "on", "high");
-            if (initial.ai_api_base == base) start->click();
+            if (initial.ai.providers.first().base == base) start->click();
             deadline.restart();
             while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
             const auto sent = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4)).object();
@@ -1293,7 +1294,7 @@ int runRegressionChecks(QApplication& app)
             checkSelection(&popup, "off", "low");
             checkSelection(firstRun.findChild<TranslationPage*>(), "off", "low");
             lastRequest.clear();
-            if (initial.ai_api_base == base) start->click();
+            if (initial.ai.providers.first().base == base) start->click();
             deadline.restart();
             while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
             const auto updated = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4)).object();
@@ -1304,15 +1305,15 @@ int runRegressionChecks(QApplication& app)
 
         const auto previousSettings = settings;
         settings = local;
-        settings.ai_model = "vision";
+        settings.ai.providers.first().model = "vision";
         settings.ai_prefer_image = true;
         const QJsonObject pageModels{
             {"text-only", QJsonObject{{"input_modalities", QJsonArray{"text"}}, {"supports_reasoning", false}}},
             {"vision", QJsonObject{{"input_modalities", QJsonArray{"text", "image"}},
                                    {"supported_parameters", QJsonArray{"enable_thinking"}}}}};
-        settings.ai_model_metadata = QString::fromUtf8(QJsonDocument(QJsonObject{
+        settings.ai.providers.first().metadata = QJsonObject{
             {providerEndpoint(base, "models").toString(), QJsonObject{{"models", pageModels}}}
-        }).toJson());
+        };
         window.settingsSaved();
         window.navigation(window.property("tool.translate").toString());
         auto* page = window.findChild<TranslationPage*>();
@@ -1744,17 +1745,17 @@ int runRegressionChecks(QApplication& app)
     {
         Settings localSettings(Settings::defaultsDict());
         localSettings.setPersistenceEnabled(false);
-        localSettings.ai_provider = "custom";
-        localSettings.ai_api_base = base;
-        localSettings.ai_model = "model-a";
-        localSettings.ai_custom_models = "model-a,model-b";
-        localSettings.ai_model_profiles = QString::fromUtf8(QJsonDocument(QJsonObject{
+        localSettings.ai.providers.first().type = "custom";
+        localSettings.ai.providers.first().base = base;
+        localSettings.ai.providers.first().model = "model-a";
+        localSettings.ai.providers.first().manualModels = "model-a,model-b";
+        localSettings.ai.providers.first().profiles = QJsonObject{
             {aiModelProfileKey(base, "model-a"), QJsonObject{
                 {"ai_reasoning_effort", "high"}, {"ai_thinking_format", "thinking"},
                 {"ai_extra_body", "{\"reasoning_effort\":\"max\",\"thinking\":{\"type\":\"enabled\"},\"vendor_flag\":true}"}}},
             {aiModelProfileKey(base, "model-b"), QJsonObject{{"ai_reasoning_effort", "low"}}}
-        }).toJson(QJsonDocument::Compact));
-        const auto before = localSettings.toDict();
+        };
+        const auto before = localSettings.ai.providers.first().profiles;
         AiModelSelector selector(&localSettings);
         auto* quickModel = selector.findChild<QComboBox*>("translationModel");
         auto* quickEffort = selector.findChild<QComboBox*>("translationEffort");
@@ -1811,14 +1812,14 @@ int runRegressionChecks(QApplication& app)
             const auto last = restored.snapshot();
             check(last.model == "model-b" && last.reasoningEffort == "vendor-deep",
                   "model and effort were not restored after settings reload");
-            check(reloaded.ai_model_profiles == before["ai_model_profiles"].toString()
-                  && reloaded.ai_model == "model-a", "quick choices changed the advanced profile");
-            reloaded.ai_api_base += '/';
+            check(reloaded.ai.providers.first().profiles == before
+                  && reloaded.ai.providers.first().model == "model-a", "quick choices changed the advanced profile");
+            reloaded.ai.providers.first().base += '/';
             check(AiRequestOptions::fromSettings(reloaded).model == "model-b", "trailing slash lost selection");
-            reloaded.ai_api_base = "http://other.invalid/v1";
+            reloaded.ai.providers.first().base = "http://other.invalid/v1";
             const auto other = AiRequestOptions::fromSettings(reloaded);
             check(other.model == "model-a" && other.reasoningEffort == "auto", "choice leaked across endpoints");
-            reloaded.ai_api_base = base;
+            reloaded.ai.providers.first().base = base;
             restored.refresh();
             restored.findChild<QComboBox*>("translationModel")->setCurrentText("model-a");
             body = ApiClient::buildRequestBody(restored.snapshot().toChatParams(messages), false, &quickError);
@@ -1829,10 +1830,10 @@ int runRegressionChecks(QApplication& app)
             body = ApiClient::buildRequestBody(restored.snapshot().toChatParams(messages), false, &quickError);
             check(body["thinking"].toObject()["type"] == "enabled" && body["reasoning_effort"] == "low",
                   "failed to reselect advanced JSON thinking independently");
-            reloaded.ai_model_metadata = QString::fromUtf8(QJsonDocument(QJsonObject{
+            reloaded.ai.providers.first().metadata = QJsonObject{
                 {providerEndpoint(base, "models").toString(), QJsonObject{{"models", QJsonObject{
                     {"model-a", QJsonObject{{"supports_reasoning", false}}}}}}}
-            }).toJson());
+            };
             body = ApiClient::buildRequestBody(restored.snapshot().toChatParams(messages), false, &quickError);
             check(!mode->isEnabled() && !body.contains("thinking") && !body.contains("reasoning_effort")
                   && body["vendor_flag"].toBool(), "unsupported thinking leaked through saved options or JSON");
@@ -2058,10 +2059,10 @@ int runRegressionChecks(QApplication& app)
     check(cancellation.elapsed() < 1500, "request cancellation did not stop promptly");
 
     auto* translation = window.findChild<TranslationPage*>();
-    settings.ai_api_key = "fixture-key";
-    settings.ai_api_base = base;
-    settings.ai_model = "fixture-model";
-    settings.ai_timeout = 10;
+    settings.ai.providers.first().key = "fixture-key";
+    settings.ai.providers.first().base = base;
+    settings.ai.providers.first().model = "fixture-model";
+    settings.ai.providers.first().timeout = 10;
     settings.close_to_tray = QVariant();
     window.show();
     if (translation) {

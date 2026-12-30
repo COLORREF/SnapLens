@@ -41,6 +41,7 @@ private:
     QComboBox* m_model;
     QComboBox* m_thinking;
     QComboBox* m_effort;
-    QString m_savedChoices;
+    AiModelRef m_savedRef;
+    QJsonObject m_savedChoices;
     bool m_refreshing = false;
 };

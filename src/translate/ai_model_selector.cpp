@@ -193,11 +193,12 @@ void AiModelSelector::openPopup()
 void AiModelSelector::showModels()
 {
     m_models->clear();
-    const auto cache = QJsonDocument::fromJson(m_settings->ai_model_metadata.toUtf8()).object();
+    const auto* p = m_settings->ai.find(m_savedRef.providerId);
+    if (!p) return;
     for (int i = 0; i < m_model->count(); ++i) {
         const auto id = m_model->itemText(i);
-        const auto base = m_settings->ai_api_base;
-        const auto metadata = ModelCapabilities::cachedModel(cache, base, id);
+        const auto base = p->base;
+        const auto metadata = ModelCapabilities::cachedModel(p->metadata, base, id);
         const auto caps = ModelCapabilities::suggestions(metadata, base, id);
         const QString type = !caps.imageInput ? "未声明" : *caps.imageInput ? "图文" : "仅文字";
         auto* item = new QTreeWidgetItem(m_models, {id, type, "❯"});
@@ -241,22 +242,17 @@ void AiModelSelector::updateButton()
 void AiModelSelector::refresh()
 {
     if (!m_settings || m_refreshing) return;
-    const auto choices = TranslationChoices::load(*m_settings);
-    m_savedChoices = m_settings->ai_translation_choices;
+    m_savedRef = m_settings->ai.selected();
+    const auto* p = m_settings->ai.find(m_savedRef.providerId);
+    m_savedChoices = p ? p->choices : QJsonObject{};
     m_refreshing = true;
-    const auto cache = QJsonDocument::fromJson(m_settings->ai_model_metadata.toUtf8()).object();
-    QStringList models = cache.value(providerEndpoint(m_settings->ai_api_base, "models").toString())
-        .toObject().value("models").toObject().keys();
-    if (m_settings->ai_provider == "custom")
-        models += m_settings->ai_custom_models.split(QRegularExpression("[,，;；\\r\\n]+"), Qt::SkipEmptyParts);
-    models += choices.models.keys();
-    models += QStringList{m_settings->ai_model, choices.model};
+    const auto models = p ? p->models() : QStringList{};
     m_model->clear();
     for (const auto& value : models) {
         const auto id = value.trimmed();
         if (!id.isEmpty() && m_model->findText(id) < 0) m_model->addItem(id);
     }
-    m_model->setCurrentIndex(m_model->findText(choices.model));
+    m_model->setCurrentIndex(m_model->findText(m_savedRef.model));
     m_refreshing = false;
     refreshChoices();
 }
@@ -356,7 +352,8 @@ void AiModelSelector::rememberChoice(const QString& field, const QString& value)
         return;
     }
     updateButton();
-    m_savedChoices = m_settings->ai_translation_choices;
+    m_savedRef = m_settings->ai.selected();
+    m_savedChoices = m_settings->ai.find(m_savedRef.providerId)->choices;
     if (m_model->findText(choices.model) < 0) {
         const QSignalBlocker blocker(m_model);
         m_model->addItem(choices.model);
@@ -367,7 +364,8 @@ void AiModelSelector::rememberChoice(const QString& field, const QString& value)
 AiRequestOptions AiModelSelector::snapshot()
 {
     if (!m_settings) return {};
-    if (m_savedChoices == m_settings->ai_translation_choices) {
+    const auto* p = m_settings->ai.find(m_savedRef.providerId);
+    if (p && m_savedRef == m_settings->ai.selected() && m_savedChoices == p->choices) {
         for (auto* combo : {m_model, m_effort})
             if (combo->lineEdit()->isModified()) saveEdit(combo);
         if (m_model->currentText().trimmed().isEmpty()) return {};
@@ -385,7 +383,9 @@ void AiModelSelector::showEvent(QShowEvent* event)
 
 bool AiModelSelector::event(QEvent* event)
 {
-    if (event->type() == QEvent::WindowActivate && m_settings
-        && m_savedChoices != m_settings->ai_translation_choices) refresh();
+    if (event->type() == QEvent::WindowActivate && m_settings) {
+        const auto* p = m_settings->ai.find(m_savedRef.providerId);
+        if (!p || !(m_savedRef == m_settings->ai.selected()) || m_savedChoices != p->choices) refresh();
+    }
     return QWidget::event(event);
 }
