@@ -889,6 +889,44 @@ int runRegressionChecks(QApplication& app)
         }
     });
     const QString base = QString("http://127.0.0.1:%1/v1").arg(server.serverPort());
+    // 同一网关下切换账号，旧响应既不能占用新账号的按钮，也不能覆盖新账号的缓存。
+    {
+        const auto originalPayload = payload;
+        Settings catalog({{"ai_provider", "custom"}, {"ai_api_base", base},
+                          {"ai_api_key", "fixture-a"}, {"ai_model", "same"}});
+        catalog.setPersistenceEnabled(false);
+        SettingsView editor(&catalog, nullptr);
+        auto* test = editor.findChild<QPushButton*>("aiTestConnection");
+        auto* copy = editor.findChild<QPushButton*>("aiCopyProvider");
+        auto* key = editor.findChild<QLineEdit*>("aiApiKeyEdit");
+        if (test && copy && key) {
+            payload = R"({"data":[{"id":"old-response"}]})";
+            responseDelayMs = 450;
+            lastRequest.clear();
+            QMetaObject::invokeMethod(&editor, "onFetchModels", Qt::DirectConnection);
+            settle(120);
+            check(!test->isEnabled() && lastRequest.contains("Bearer fixture-a"), "first fetch did not start");
+            copy->click();
+            key->setText("fixture-b");
+            check(test->isEnabled(), "old fetch blocked second account");
+            payload = R"({"data":[{"id":"test-only"}]})";
+            responseDelayMs = 0;
+            test->click();
+            settle(120);
+            check(lastRequest.contains("Bearer fixture-b") && lastRequest.startsWith("GET /v1/models"),
+                  "connection test used wrong credentials or endpoint");
+            payload = R"({"data":[{"id":"new-response"}]})";
+            QMetaObject::invokeMethod(&editor, "onFetchModels", Qt::DirectConnection);
+            settle(500);
+            QMetaObject::invokeMethod(&editor, "onSave", Qt::DirectConnection);
+            const auto items = catalog.ai.providers.last().models();
+            check(catalog.ai.providers.size() == 2 && items.contains("new-response")
+                  && !items.contains("old-response") && !items.contains("test-only")
+                  && catalog.ai.providers.first().metadata.isEmpty(), "stale fetch crossed account boundary");
+        } else failures << "connection test controls missing";
+        payload = originalPayload;
+        lastRequest.clear();
+    }
     ApiClient api;
     const QJsonArray messages{QJsonObject{{"role", "user"}, {"content", "fixture"}}};
     auto makeParams = [&](const QString& key, const QString& url,

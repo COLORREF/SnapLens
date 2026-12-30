@@ -101,7 +101,12 @@ void SettingsView::buildProviderManager(SettingsPage* page)
             return false;
         };
         while (used()) p.name = name + " " + QString::number(suffix++);
-        if (m_aiDraft.providers.isEmpty()) {
+        // 首次配置时，未填写的出厂条目不应挡住刚添加的首个账号。
+        const bool placeholder = m_aiDraft.providers.size() == 1
+            && m_aiDraft.providers.first().model.isEmpty() && m_aiDraft.providers.first().key.isEmpty()
+            && m_aiDraft.providers.first().manualModels.isEmpty() && m_aiDraft.providers.first().choices.isEmpty()
+            && m_aiDraft.providers.first().metadata.isEmpty() && m_aiDraft.providers.first().type == "deepseek";
+        if (m_aiDraft.providers.isEmpty() || placeholder) {
             m_aiDraft.activeId = p.id;
             m_activeEdited = true;
         }
@@ -131,6 +136,20 @@ void SettingsView::buildProviderManager(SettingsPage* page)
         }
         showProvider(qMin(m_editing, int(m_aiDraft.providers.size()) - 1));
     });
+}
+
+// 主窗口与独立翻译窗共用即时选择。保留设置页尚未保存的连接、参数和显式指定的当前账号。
+void SettingsView::syncTranslationChoices()
+{
+    const auto& live = std::as_const(m_settings->ai);
+    if (!m_activeEdited) m_aiDraft.activeId = live.activeId;
+    for (auto& p : m_aiDraft.providers) {
+        if (const auto* current = live.find(p.id); current && current->type == p.type)
+            p.choices = current->choices;
+    }
+    refreshProviderList();
+    refreshModelCombo();
+    refreshDefaultModels();
 }
 
 void SettingsView::refreshProviderList()
@@ -169,7 +188,7 @@ void SettingsView::loadCatalog(const AiCatalog& catalog)
 
 void SettingsView::showProvider(int index)
 {
-    ++m_fetchGen;
+    invalidateModelFetch();
     m_editing = index;
     m_loadingAiProfile = true;
     for (auto* control : std::as_const(m_providerControls)) control->setEnabled(index >= 0);
@@ -189,7 +208,7 @@ void SettingsView::showProvider(int index)
     m_aiModelCombo->clear();
     m_aiModelCombo->setCurrentText(p.model);
     m_modelFilter->clear();
-    applyAiProfile({});
+    if (index < 0) applyAiProfile({});
     m_loadingAiProfile = false;
     refreshProviderList();
     refreshModelCombo();
@@ -208,8 +227,9 @@ void SettingsView::captureProvider()
     p.manualModels = m_aiCustomModelsEdit->text().trimmed();
     p.timeout = m_aiTimeout->value();
     p.idleTimeout = m_aiResponseIdleTimeout->value();
-    if (!p.model.isEmpty() && captureAiProfile() != m_initialProfile) {
-        m_initialProfile = captureAiProfile();
+    const auto profile = captureAiProfile();
+    if (!p.model.isEmpty() && profile != m_initialProfile) {
+        m_initialProfile = profile;
         m_aiProfiles[m_aiProfileKey] = m_initialProfile;
     }
     p.profiles = m_aiProfiles;
@@ -316,19 +336,16 @@ void SettingsView::refreshModelList()
 
 bool SettingsView::saveCatalog()
 {
-    captureProvider();
-    auto draft = m_aiDraft;
-    const auto& live = std::as_const(m_settings->ai);
-    if (!m_activeEdited) draft.activeId = live.activeId;
+    syncTranslationChoices();
+    const auto& draft = std::as_const(m_aiDraft);
     QSet<QString> names;
     for (int i = 0; i < draft.providers.size(); ++i) {
-        auto& p = draft.providers[i];
+        const auto& p = draft.providers.at(i);
         QString error;
+        QString invalidModel;
         if (p.name.isEmpty() || names.contains(p.name)) error = "请为每个供应商填写不同的名称";
         else if (!p.base.isEmpty() && p.endpoint().isEmpty()) error = "接口根地址无效，请填写 http:// 或 https:// 地址";
         names.insert(p.name);
-        // 设置页的草稿可能早于翻译页的即时选择。
-        if (const auto* current = live.find(p.id); current && current->type == p.type) p.choices = current->choices;
         for (auto it = p.profiles.constBegin(); error.isEmpty() && it != p.profiles.constEnd(); ++it) {
             const auto parts = QJsonDocument::fromJson(it.key().toUtf8()).array();
             if (parts.size() != 2 || parts.at(0).toString() != p.endpoint()) continue;
@@ -343,10 +360,15 @@ bool SettingsView::saveCatalog()
                 auto options = AiRequestOptions::forProvider(p, model, m_aiStreamThinking->getIsToggled());
                 ApiClient::buildRequestBody(options.toChatParams({}), options.streamThinking, &error);
             }
-            if (!error.isEmpty()) error = model + " · " + error;
+            if (!error.isEmpty()) {
+                invalidModel = model;
+                error = model + " · " + error;
+            }
         }
         if (!error.isEmpty()) {
             showProvider(i);
+            if (!invalidModel.isEmpty()) m_aiModelCombo->setCurrentText(invalidModel);
+            selectCategory("ai");
             m_aiErrorLabel->setText(error);
             m_aiErrorRow->show();
             ElaMessageBar::warning(ElaMessageBarType::TopRight, "AI 服务", error, 3500, window());

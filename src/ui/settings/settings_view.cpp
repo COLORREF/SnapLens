@@ -237,6 +237,12 @@ QWidget* SettingsView::buildBody()
     return body;
 }
 
+void SettingsView::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    syncTranslationChoices();
+}
+
 void SettingsView::selectPage(int index)
 {
     if (index < 0 || index >= m_navPages.size()) return;
@@ -1110,7 +1116,6 @@ void SettingsView::onSave()
 
 void SettingsView::onRevert()
 {
-    ++m_fetchGen;       // 丢弃进行中的模型列表请求
     loadFromSettings(); // 从已保存的配置回填
     ElaMessageBar::information(ElaMessageBarType::TopRight,
                                "已放弃修改", "表单已恢复为当前已保存的配置。", 2200, this);
@@ -1119,7 +1124,6 @@ void SettingsView::onRevert()
 void SettingsView::onResetAll()
 {
     if (!confirmReset("全部")) return;
-    ++m_fetchGen;
     const Settings previous = *m_settings;
     Settings defaults(Settings::defaultsDict());
     defaults.config_dir = previous.config_dir;
@@ -1262,7 +1266,6 @@ void SettingsView::buildResetTable() {
 
 void SettingsView::resetTab(const QString& tab, const QString& scope) {
     if (!confirmReset(scope)) return;
-    ++m_fetchGen;  // 使进行中的模型获取失效
     Settings d(Settings::defaultsDict());
     for (const auto& item : m_resetItems)
         if (item.tab == tab) item.apply(d);

@@ -6,6 +6,8 @@
 #include <QListWidget>
 #include <QApplication>
 #include <QDir>
+#include <QTimer>
+#include <QDialog>
 #include <QTreeWidget>
 
 void checkAiProviders(QStringList& failures)
@@ -72,7 +74,10 @@ void checkAiProviders(QStringList& failures)
           "discard failed to restore provider list or active service");
 
     // 相同地址和模型 ID 下，菜单行仍需准确关联账号、偏好和密钥。
-    settings.ai.providers.first().favorites = {"shared"};
+    list->setCurrentRow(0);
+    if (auto* entry = models->topLevelItem(0)) models->itemClicked(entry, 2);
+    save();
+    check(settings.ai.providers.first().favorites.contains("shared"), "favorite not saved");
     auto disabled = second.duplicate();
     disabled.enabled = false;
     settings.ai.providers.append(disabled);
@@ -131,4 +136,20 @@ void checkAiProviders(QStringList& failures)
     check(selector.snapshot().apiKey == second.key, "OCR did not follow last selection");
     selector.setMode(TranslationMode::Text);
     check(selector.snapshot().model == "shared", "returning to text did not restore default");
+
+    view.selectCategory("ai");
+    auto* remove = view.findChild<QPushButton*>("aiDeleteProvider");
+    if (remove) {
+        list->setCurrentRow(1);
+        QTimer::singleShot(100, &view, [] {
+            if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) dialog->accept();
+        });
+        remove->click();
+        check(list->count() == 1 && settings.ai.providers.size() == 2, "deletion did not stay in draft");
+        save();
+        check(settings.ai.providers.size() == 1 && !settings.ai.find(second.id)
+              && settings.ai.forMode(TranslationMode::Image).providerId.isEmpty()
+              && !QJsonDocument(settings.toDict()).toJson().contains("second-key"),
+              "deleted provider survived save or fixed recipient silently changed");
+    } else failures << "missing delete button";
 }

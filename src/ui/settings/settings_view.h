@@ -64,6 +64,9 @@ signals:
     /// 配置已通过校验并成功落盘（宿主窗口据此重新应用热键/日志级别/启动模式等）。
     void settingsSaved();
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private slots:
     void onSave();
     void onRevert();
@@ -234,6 +237,8 @@ private:
     void refreshModelList();
     void refreshModelCombo();
     void fetchModels(bool testOnly);
+    void invalidateModelFetch();
+    void syncTranslationChoices();
     bool saveCatalog();
     QComboBox*         m_aiProviderCombo   = nullptr;
     QLineEdit*         m_aiApiKeyEdit      = nullptr;

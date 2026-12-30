@@ -191,7 +191,6 @@ QWidget* SettingsView::buildAiSettingsTab()
                                     "留空不发送；每行一项，数量限制由当前模型决定", m_aiAdvanced);
     m_aiStopEdit = new ElaPlainTextEdit(stopPanel);
     m_aiStopEdit->setObjectName(QStringLiteral("aiStopEdit"));
-    m_aiStopEdit->setPlainText(QString());
     m_aiStopEdit->setPlaceholderText("每行一个停止词，例如：\n###\n</answer>");
     m_aiStopEdit->setMinimumHeight(84);
     stopPanel->setContent(m_aiStopEdit);
@@ -286,10 +285,10 @@ QWidget* SettingsView::buildAiSettingsTab()
     connect(m_aiMaxTokens, &QSpinBox::valueChanged, m_aiRequestPreview, &QPlainTextEdit::clear);
     connect(m_aiStreamUsage, &ElaToggleSwitch::toggled, m_aiRequestPreview, &QPlainTextEdit::clear);
     connect(m_aiModelCombo, &QComboBox::currentTextChanged, this, [this] { switchAiProfile(); });
-    connect(m_aiApiKeyEdit, &QLineEdit::textChanged, this, [this] { ++m_fetchGen; });
+    connect(m_aiApiKeyEdit, &QLineEdit::textChanged, this, &SettingsView::invalidateModelFetch);
     connect(m_aiApiBaseEdit, &QLineEdit::textChanged, this, [this] {
         if (m_loadingAiProfile || m_editing < 0) return;
-        ++m_fetchGen;
+        invalidateModelFetch();
         const auto current = providerEndpoint(m_aiApiBaseEdit->text(), "chat/completions");
         if (current.isEmpty() || current.toString() != m_aiDraft.providers.at(m_editing).endpoint())
             m_aiApiKeyEdit->clear();
@@ -429,6 +428,16 @@ void SettingsView::previewAiRequest()
         ? QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Indented)) : error);
 }
 
+void SettingsView::invalidateModelFetch()
+{
+    ++m_fetchGen;
+    m_testConnection->setEnabled(true);
+    m_testConnection->setText("测试连接");
+    m_fetchModelsBtn->setEnabled(true);
+    m_fetchModelsBtn->setText("获取模型与能力");
+    m_aiErrorRow->hide();
+}
+
 void SettingsView::onFetchModels()
 {
     fetchModels(false);
@@ -456,21 +465,19 @@ void SettingsView::fetchModels(bool testOnly)
     // 异步获取；回调校验请求代次，避免切换服务后旧结果覆盖新配置。
     m_testConnection->setEnabled(false);
     m_fetchModelsBtn->setEnabled(false);
-    m_fetchModelsBtn->setText("获取中…");
+    if (testOnly) m_testConnection->setText("测试中…");
+    else m_fetchModelsBtn->setText("获取中…");
     const int gen = ++m_fetchGen;
 
     if (!m_aiClient) m_aiClient = std::make_unique<ApiClient>();
     m_aiClient->listModelsAsync(apiKey, apiBase, m_aiTimeout->value(),
         [this, gen, apiBase, testOnly](const ApiClient::ModelsResult& result) {
-            m_testConnection->setEnabled(true);
-            m_fetchModelsBtn->setEnabled(true);
-            m_fetchModelsBtn->setText("获取模型与能力");
-
             // 过期结果丢弃：期间用户已恢复默认/再次发起获取
             if (gen != m_fetchGen || apiBase != m_aiApiBaseEdit->text().trimmed()) {
                 SNAP_LOG_DEBUG("SettingsView: 丢弃过期的模型列表结果（代次不匹配）");
                 return;
             }
+            invalidateModelFetch();
             if (result.errorCode == 0 && !result.modelIds.isEmpty()) {
                 ElaMessageBar::success(ElaMessageBarType::TopRight, "连接成功",
                     QString("接口返回了 %1 个模型").arg(result.modelIds.size()), 2200, window());
