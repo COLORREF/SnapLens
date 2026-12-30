@@ -10,9 +10,10 @@
 | reply_waiter | 连接/发送、响应空闲、总时限与跨线程原子取消；不读取或拥有响应 |
 | model_capabilities | 从原始模型条目提取明确能力；带来源的展示候选与请求参数分开 |
 | providers | 接口地址、字段形式预设及端点/模型身份；不代表整家服务的模型能力 |
-| ai_request_options | **应用桥接层**：读取 Settings，复制模型配置，并将两种翻译任务转换成同一种客户端调用 |
-| ai_model_selector | **应用 UI 层**：文本/截图翻译共用的快捷选择；只生成请求快照，不持久化设置 |
-| translator | **应用任务层** 选择 OCR 或内存 PNG，生成提示词，统一管理 QThread、取消与进度信号 |
+| ai_request_options | 从 Settings 读取请求快照，按接口和模型存取翻译偏好 |
+| ai_model_selector | 管理快捷模型菜单、思考和档位，发送前重新核对配置 |
+| translation_composer | 保存手输原文、图片和校订后的 OCR 内容，管理本地识别任务 |
+| translator | 根据 TranslationRequest 生成纯文字、OCR 或图文消息，管理后台请求、取消和进度 |
 
 前三个模块和 providers.h 可以随目标单独引入其他 Qt 项目。其余模块可根据目标项目的设置结构、UI 库、任务调度方式替换。
 
