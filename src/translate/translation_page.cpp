@@ -409,9 +409,9 @@ void TranslationPage::start(const AiRequestOptions& ai)
     request.mode = mode();
     request.language = m_language->currentText().trimmed();
     request.scenario = m_scenario->currentText();
-    request.source = m_composer->text();
-    if (request.mode == Mode::Image) request.image = input()->image().toImage();
-    if (request.mode == Mode::Ocr) request.ocr = m_composer->ocrText();
+    if (request.mode == Mode::Image) request.parts.append(TranslationRequest::Part{{}, input()->image().toImage()});
+    if (request.mode == Mode::Ocr) request.parts.append(TranslationRequest::Part{m_composer->ocrText(), {}});
+    if (!m_composer->text().isEmpty()) request.parts.append(TranslationRequest::Part{m_composer->text(), {}});
     request.instructions = m_instructions;
     request.promptTemplate = m_templates[size_t(request.mode)];
     if (request.promptTemplate.isEmpty())

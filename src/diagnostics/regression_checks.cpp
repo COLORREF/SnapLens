@@ -953,12 +953,14 @@ int runRegressionChecks(QApplication& app)
         while (vision.isBusy() && deadline.elapsed() < 5000) settle(20);
         settle(600);
         const auto wire = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4)).object();
-        const auto parts = wire.value("messages").toArray().at(0).toObject().value("content").toArray();
+        const auto visionMessages = wire.value("messages").toArray();
+        const auto parts = visionMessages.at(1).toObject().value("content").toArray();
         const auto dataUrl = parts.at(0).toObject().value("image_url").toObject().value("url").toString();
         const auto decoded = QImage::fromData(QByteArray::fromBase64(dataUrl.section(',', 1).toLatin1()), "PNG");
-        check(!vision.isBusy() && parts.size() == 2 && dataUrl.startsWith("data:image/png;base64,")
+        check(!vision.isBusy() && parts.size() == 1 && dataUrl.startsWith("data:image/png;base64,")
               && decoded.convertToFormat(source.format()) == source
-              && parts.at(1).toObject().value("text").toString().contains(local.ai_target_lang)
+              && visionMessages.at(0).toObject()["role"] == "system"
+              && visionMessages.at(0).toObject()["content"].toString().contains(local.ai_target_lang)
               && !lastRequest.toLower().contains("\nauthorization:"),
               "keyless image translation did not preserve selected pixels, target or auth");
         bool sawText = false;
@@ -967,6 +969,35 @@ int runRegressionChecks(QApplication& app)
         check(sawText, "image translation result did not reach the window");
         vision.grab().save(output + "/vision.png");
         vision.hide();
+        {
+            TranslationRequest ordered;
+            ordered.mode = TranslationRequest::Mode::Image;
+            ordered.language = "English";
+            ordered.scenario = "计算机 / IT";
+            ordered.promptTemplate = TranslationRequest::defaultPrompt(local, ordered.mode);
+            QImage second(12, 18, QImage::Format_RGB32);
+            second.fill(Qt::green);
+            ordered.parts = {{"# Head", {}}, {{}, source}, {"**between**", {}}, {{}, second}, {"tail", {}}};
+            QString error;
+            const auto result = ordered.messages(ai, error);
+            const auto content = result.at(1).toObject()["content"].toArray();
+            const auto system = result.at(0).toObject()["content"].toString();
+            check(error.isEmpty() && system.contains("Markdown") && system.contains("计算机 / IT")
+                  && system.contains("文字 → 图片 1 → 文字 → 图片 2 → 文字") && !system.contains("**between**"),
+                  "mixed prompt omitted the reading order or merged source into the instructions");
+            check(content.size() == 5 && content.at(0).toObject()["text"] == "# Head"
+                  && content.at(1).toObject()["image_url"].toObject()["url"] == dataUrl
+                  && content.at(2).toObject()["text"] == "**between**"
+                  && content.at(3).toObject()["image_url"].toObject()["url"].toString().startsWith("data:image/png")
+                  && content.at(3).toObject()["image_url"].toObject()["url"] != dataUrl
+                  && content.at(4).toObject()["text"] == "tail", "ordered request scrambled images or Markdown");
+            Settings customized(QJsonObject{{"text_translation_prompt", "my custom {source_text}"},
+                                            {"ai_translation_prompt", "my custom {target_lang}"}});
+            check(customized.text_translation_prompt == "my custom {source_text}"
+                  && customized.ai_translation_prompt == "my custom {target_lang}"
+                  && DEFAULT_TEXT_TRANSLATION_PROMPT.contains("Markdown"),
+                  "upgrading built-in prompts overwrote user templates");
+        }
 
         // 分时送入长思考，覆盖展开、跟随、回看和手动回到底部。
         {
@@ -1373,7 +1404,7 @@ int runRegressionChecks(QApplication& app)
                 QApplication::sendEvent(typed, &confirm);
                 settle();
                 check(!page->isBusy() && lastRequest.isEmpty(), "shortcut bypassed image upload confirmation");
-                const auto mixed = sendDraft().at(0).toObject()["content"].toArray();
+                const auto mixed = sendDraft().at(1).toObject()["content"].toArray();
                 check(mixed.size() == 2 && mixed.at(0).toObject()["type"] == "image_url"
                       && mixed.at(1).toObject()["text"].toString().contains("additional text")
                       && !lastRequest.contains("corrected OCR"), "direct image leaked hidden OCR or omitted typed text");
@@ -1852,7 +1883,7 @@ int runRegressionChecks(QApplication& app)
         ai.maxTokens = 128;
         ai.streamThinking = true;
         TranslationRequest request;
-        request.source = "fixture";
+        request.parts.append(TranslationRequest::Part{"fixture", {}});
         request.language = "English";
         request.promptTemplate = "{source_text}";
         TranslationService service(request, ai);

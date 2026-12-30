@@ -110,6 +110,28 @@ static QVariant getMember(const Settings* s, const QString& key)
 // Settings 实现
 // ---------------------------------------------------------------------------
 
+// 旧版会把预置提示词也写入配置。仅升级完整匹配的旧默认值，保留用户的模板。
+namespace {
+constexpr auto LEGACY_TRANSLATION_PROMPT = R"PROMPT(请将以下文字内容翻译为{target_lang}。
+
+注意事项：
+1. 原文来自 OCR 识别，可能存在个别字符识别错误。如果遇到明显不合理的词语或字符，请根据上下文合理推测原文意图，并在翻译时自动修正补全。
+2. 如果遇到无法理解的乱码、无意义的符号串、或与上下文完全不相关的长串字母/数字（明显是 OCR 误识别产生的噪音），请在翻译结果末尾单独注明'[注：部分内容疑似 OCR 识别错误，已跳过]'，不要强行翻译无意义内容。
+3. 只输出翻译后的文本，保持原文的段落结构和换行，不要添加任何解释、注释或额外信息（上述 OCR 错误注解除外）。
+4. 如果原文为空或没有可翻译的内容，请回复'图片中未检测到文字'。)PROMPT";
+
+constexpr auto LEGACY_TEXT_TRANSLATION_PROMPT = R"PROMPT(你是一个{scenario}领域的专业翻译助手。
+请将以下文本翻译为{target_lang}，无论原文是什么语言。
+
+要求：
+1. 保持原文语义和专业术语的准确性
+2. 保持原文的段落结构和格式
+3. 只输出翻译结果，不要添加任何解释
+
+原文：
+{source_text})PROMPT";
+}
+
 Settings::Settings(const QJsonObject& data)
 {
     for (const auto& d : SETTING_DEFS) {
@@ -119,6 +141,11 @@ Settings::Settings(const QJsonObject& data)
         }
         setMember(this, d.key, raw);
     }
+
+    if (ai_translation_prompt == LEGACY_TRANSLATION_PROMPT)
+        ai_translation_prompt = DEFAULT_TRANSLATION_PROMPT;
+    if (text_translation_prompt == LEGACY_TEXT_TRANSLATION_PROMPT)
+        text_translation_prompt = DEFAULT_TEXT_TRANSLATION_PROMPT;
 
     if (data.contains("save_dir") && !data.value("save_dir").isNull()
         && !data.value("save_dir").toString().isEmpty()) {

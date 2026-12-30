@@ -9,14 +9,18 @@ class Settings;
 struct TranslationRequest {
     enum class Mode { Text, Ocr, Image };
     Mode mode = Mode::Text;
-    QString source;
-    QString ocr;
-    QImage image;
+    // 每段只包含文字或原图，按用户编辑顺序排列。
+    struct Part {
+        QString text;
+        QImage image;
+    };
+    QList<Part> parts;
     QString language;
     QString scenario;
     QString instructions;
     QString promptTemplate;
 
+    QString plainSource() const;
     static QString defaultPrompt(const Settings& settings, Mode mode);
     QJsonArray messages(const AiRequestOptions& ai, QString& error) const;
 };

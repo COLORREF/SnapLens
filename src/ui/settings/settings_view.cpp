@@ -673,11 +673,11 @@ QWidget* SettingsView::buildTranslateTab()
 
     page->addSection("提示词", "占位符会在翻译时被替换，可按需微调语气与术语偏好。");
     {
-        auto* panel = new PanelCard("图片翻译提示词",
-                                    "占位符：{target_lang} 目标语言、{scenario} 翻译场景", page);
+        auto* panel = new PanelCard("图文翻译提示词",
+                                    "本地 OCR 和发送原图共用，原文按编辑顺序单独发送。可用 {target_lang} 和 {scenario}", page);
         m_aiPromptEdit = new ElaPlainTextEdit(panel);
         m_aiPromptEdit->setPlainText(m_settings->ai_translation_prompt);
-        m_aiPromptEdit->setPlaceholderText(QString::fromUtf8(DEFAULT_TRANSLATION_PROMPT));
+        m_aiPromptEdit->setPlaceholderText(DEFAULT_TRANSLATION_PROMPT);
         m_aiPromptEdit->setMinimumHeight(140);
         panel->setContent(m_aiPromptEdit);
         page->addBlock(panel, Dim::SectionGap - Dim::RowGap);
@@ -688,7 +688,7 @@ QWidget* SettingsView::buildTranslateTab()
             "占位符：{source_text} 原文、{target_lang} 目标语言、{scenario} 翻译场景", page);
         m_textPromptEdit = new ElaPlainTextEdit(panel);
         m_textPromptEdit->setPlainText(m_settings->text_translation_prompt);
-        m_textPromptEdit->setPlaceholderText(QString::fromUtf8(DEFAULT_TEXT_TRANSLATION_PROMPT));
+        m_textPromptEdit->setPlaceholderText(DEFAULT_TEXT_TRANSLATION_PROMPT);
         m_textPromptEdit->setMinimumHeight(140);
         panel->setContent(m_textPromptEdit);
         page->addBlock(panel, Dim::SectionGap - Dim::RowGap);
