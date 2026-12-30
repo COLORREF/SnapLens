@@ -10,12 +10,30 @@
 #include <QClipboard>
 #include <QDragEnterEvent>
 #include <QGuiApplication>
+#include <QPainter>
 #include <QSignalBlocker>
 #include <QStandardItemModel>
 
 using namespace SnapUi;
 
 namespace {
+// 即使截图是纯白或透明的，也保留完整的预览命中区域和焦点边框。
+class ThumbnailButton final : public QToolButton
+{
+public:
+    using QToolButton::QToolButton;
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        const bool active = underMouse() || hasFocus();
+        paintPanel(painter, rect(), Dim::CardRadius, colorRail(),
+                   active ? colorPrimary() : colorBorder(), active ? 2 : 1);
+        icon().paint(&painter, rect().adjusted(4, 4, -4, -4), Qt::AlignCenter);
+    }
+};
+
 QToolButton* actionIcon(ElaIconType::IconName glyph, const QString& name, QWidget* parent)
 {
     auto* button = iconButton(glyph, name, parent);
@@ -55,10 +73,10 @@ TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* opt
     auto* row = new QHBoxLayout(m_imageRow);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(10);
-    m_thumbnail = new QToolButton(m_imageRow);
+    m_thumbnail = new ThumbnailButton(m_imageRow);
     m_thumbnail->setObjectName("translationThumbnail");
     m_thumbnail->setFixedSize(112, 68);
-    m_thumbnail->setIconSize(QSize(106, 62));
+    m_thumbnail->setFocusPolicy(Qt::StrongFocus);
     m_thumbnail->setAccessibleName("预览原图");
     m_thumbnail->setToolTip("点击查看完整图片");
     m_thumbnail->setCursor(Qt::PointingHandCursor);
@@ -194,6 +212,10 @@ void TranslationComposer::setBottomLayout(bool bottom)
 
 void TranslationComposer::setImageAllowed(bool allowed)
 {
+    if (allowed && !m_allowed && !hasImage() && m_preferImage) {
+        const QSignalBlocker block(m_route);
+        m_route->setCurrentIndex(1);
+    }
     m_allowed = allowed;
     if (auto* choices = qobject_cast<QStandardItemModel*>(m_route->model()))
         choices->item(1)->setEnabled(allowed);

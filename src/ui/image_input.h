@@ -4,9 +4,6 @@
 #include <QPixmap>
 
 class CaptureOptions;
-class QStackedWidget;
-class ZoomableView;
-
 class QMimeData;
 
 // 截图、文件与剪贴板共用同一个输入目标，不依赖具体的预览控件。
