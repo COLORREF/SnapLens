@@ -171,15 +171,16 @@ void AppController::onCopy(const QPixmap& pixmap)
 
 void AppController::onTranslate(const QPixmap& pixmap)
 {
-    if (!AiRequestOptions::fromSettings(*_settings).isConfigured()) {
+    const auto mode = _settings->ai_prefer_image ? TranslationMode::Image : TranslationMode::Ocr;
+    if (!AiRequestOptions::forModel(*_settings, _settings->ai.forMode(mode)).isConfigured()) {
         m_pendingTranslation = pixmap;
         showMainWindow();
         m_mainWindow->showSettings("ai");
         _notifyManager->info("配置 AI 服务", "请配置接口地址和模型，预设服务还需要 API Key。保存后将继续处理本次截图。", m_mainWindow);
         return;
     }
+    const bool autoTranslate = m_pendingTranslation.isNull() && !_settings->ai_confirm_before_translate;
     m_pendingTranslation = {};
-    const bool autoTranslate = !_settings->ai_confirm_before_translate;
     if (m_translateWin) m_translateWin->close();
     m_translateWin = new TranslateWindow(pixmap, _settings, autoTranslate, _notifyManager);
     connect(m_translateWin, &TranslateWindow::closed, this, [this]() {

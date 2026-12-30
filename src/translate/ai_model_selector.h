@@ -16,6 +16,8 @@ class AiModelSelector : public QWidget {
 public:
     explicit AiModelSelector(Settings* settings, QWidget* parent = nullptr);
     void refresh();
+    void setMode(TranslationMode mode, bool reset = false);
+    AiModelRef currentRef() const;
     AiRequestOptions snapshot();
 
 signals:
@@ -46,6 +48,8 @@ private:
     QComboBox* m_model;
     QComboBox* m_thinking;
     QComboBox* m_effort;
+    TranslationMode m_mode = TranslationMode::Text;
+    AiModelRef m_temporary;
     AiModelRef m_savedRef;
     QJsonObject m_savedChoices;
     bool m_refreshing = false;

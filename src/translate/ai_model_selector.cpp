@@ -315,10 +315,26 @@ void AiModelSelector::updateButton()
     m_button->setText(label.replace("&", "&&") + "  ⌄");
 }
 
+void AiModelSelector::setMode(TranslationMode mode, bool reset)
+{
+    if (m_mode == mode && !reset) return;
+    m_mode = mode;
+    m_temporary = {};
+    refresh();
+}
+
+AiModelRef AiModelSelector::currentRef() const
+{
+    const auto& catalog = m_settings->ai;
+    if (!m_temporary.providerId.isEmpty())
+        return catalog.available(m_temporary) ? m_temporary : AiModelRef{};
+    return catalog.forMode(m_mode);
+}
+
 void AiModelSelector::refresh()
 {
     if (!m_settings || m_refreshing) return;
-    m_savedRef = m_settings->ai.selected();
+    m_savedRef = currentRef();
     const auto* p = m_settings->ai.find(m_savedRef.providerId);
     m_savedChoices = p ? p->choices : QJsonObject{};
     m_refreshing = true;
@@ -430,14 +446,17 @@ bool AiModelSelector::rememberChoice(const QString& field, const QString& value)
         else entry[field] = value;
     }
     choices.models[choices.model] = entry;
-    if (!choices.save(*m_settings)) {
+    const bool fixed = m_settings->ai.defaults.contains(m_mode);
+    if (!choices.save(*m_settings, !fixed)) {
         refresh();
         ElaMessageBar::warning(ElaMessageBarType::TopRight, "保存失败", "无法保存翻译偏好，已恢复上次选择。", 3000, window());
         return false;
     }
+    if (fixed) m_temporary = {choices.providerId, choices.model};
     updateButton();
-    m_savedRef = m_settings->ai.selected();
-    m_savedChoices = m_settings->ai.find(m_savedRef.providerId)->choices;
+    m_savedRef = currentRef();
+    const auto* selected = m_settings->ai.find(m_savedRef.providerId);
+    m_savedChoices = selected ? selected->choices : QJsonObject{};
     if (m_model->findText(choices.model) < 0) {
         const QSignalBlocker blocker(m_model);
         m_model->addItem(choices.model);
@@ -450,14 +469,14 @@ AiRequestOptions AiModelSelector::snapshot()
 {
     if (!m_settings) return {};
     const auto* p = m_settings->ai.find(m_savedRef.providerId);
-    if (p && m_savedRef == m_settings->ai.selected() && m_savedChoices == p->choices) {
+    if (p && m_savedRef == currentRef() && m_savedChoices == p->choices) {
         for (auto* combo : {m_model, m_effort})
             if (combo->lineEdit()->isModified()) saveEdit(combo);
         if (m_model->currentText().trimmed().isEmpty()) return {};
     }
     // 发送前重新核对外部修改的接口、初始模型和能力，通知截图页检查接收方。
     refresh();
-    return AiRequestOptions::fromSettings(*m_settings);
+    return AiRequestOptions::forModel(*m_settings, currentRef());
 }
 
 void AiModelSelector::showEvent(QShowEvent* event)
@@ -470,7 +489,7 @@ bool AiModelSelector::event(QEvent* event)
 {
     if (event->type() == QEvent::WindowActivate && m_settings) {
         const auto* p = m_settings->ai.find(m_savedRef.providerId);
-        if (!p || !(m_savedRef == m_settings->ai.selected()) || m_savedChoices != p->choices) refresh();
+        if (!p || !(m_savedRef == currentRef()) || m_savedChoices != p->choices) refresh();
     }
     return QWidget::event(event);
 }

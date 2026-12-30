@@ -5,6 +5,10 @@
 #include <QUuid>
 
 namespace {
+const QMap<TranslationMode, QString> modeNames{
+    {TranslationMode::Text, "text"}, {TranslationMode::Ocr, "ocr"}, {TranslationMode::Image, "image"}
+};
+
 QString newId()
 {
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -132,6 +136,19 @@ AiModelRef AiCatalog::selected() const
     return {p->id, p->recentModel()};
 }
 
+bool AiCatalog::available(const AiModelRef& ref) const
+{
+    const auto* p = find(ref.providerId);
+    return p && p->enabled && !ref.model.isEmpty() && p->models().contains(ref.model);
+}
+
+AiModelRef AiCatalog::forMode(TranslationMode mode) const
+{
+    if (!defaults.contains(mode)) return selected();
+    const auto ref = defaults.value(mode);
+    return available(ref) ? ref : AiModelRef{};
+}
+
 AiCatalog AiCatalog::fromSettings(const QJsonObject& settings)
 {
     AiCatalog catalog;
@@ -166,6 +183,12 @@ AiCatalog AiCatalog::fromSettings(const QJsonObject& settings)
     }
     // 缺失、删除、停用的接收方不能静默落到其他账号。
     catalog.activeId = data.value("active_id").toString();
+    const auto defaults = data.value("defaults").toObject();
+    for (auto it = modeNames.cbegin(); it != modeNames.cend(); ++it) {
+        if (!defaults.contains(it.value())) continue;
+        const auto ref = defaults.value(it.value()).toObject();
+        catalog.defaults[it.key()] = {ref.value("provider_id").toString(), ref.value("model").toString()};
+    }
     return catalog;
 }
 
@@ -180,5 +203,9 @@ QJsonObject AiCatalog::toJson() const
             {"metadata", p.metadata}, {"choices", p.choices}, {"hidden", QJsonArray::fromStringList(p.hidden)},
             {"favorites", QJsonArray::fromStringList(p.favorites)}});
     }
-    return {{"providers", rows}, {"active_id", activeId}};
+    QJsonObject selections;
+    for (auto it = defaults.cbegin(); it != defaults.cend(); ++it)
+        selections[modeNames.value(it.key())] = QJsonObject{
+            {"provider_id", it->providerId}, {"model", it->model}};
+    return {{"providers", rows}, {"active_id", activeId}, {"defaults", selections}};
 }

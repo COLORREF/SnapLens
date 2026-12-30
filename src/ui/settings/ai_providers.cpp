@@ -164,6 +164,7 @@ void SettingsView::loadCatalog(const AiCatalog& catalog)
     for (int i = 0; i < catalog.providers.size(); ++i)
         if (catalog.providers.at(i).id == catalog.activeId) index = i;
     showProvider(index);
+    refreshDefaultModels();
 }
 
 void SettingsView::showProvider(int index)
@@ -354,4 +355,61 @@ bool SettingsView::saveCatalog()
     }
     m_settings->ai = draft;
     return true;
+}
+
+void SettingsView::buildDefaultModels(SettingsPage* page)
+{
+    page->addSection("默认模型", "选择固定模型后，翻译页临时切换只影响本次草稿。");
+    using Mode = TranslationMode;
+    const auto add = [this, page](Mode mode, const QString& label, const QString& name) {
+        auto* card = new SettingsCard(label, {}, page);
+        card->setControlStretch(1);
+        auto* combo = new ElaComboBox(card);
+        combo->setAccessibleName(label);
+        combo->setObjectName(name);
+        combo->setMinimumWidth(170);
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        card->addControl(combo);
+        page->addBlock(card);
+        m_modeDefaults[mode] = combo;
+        connect(combo, &QComboBox::currentIndexChanged, this, [this, mode, combo](int index) {
+            if (index == 0) m_aiDraft.defaults.remove(mode);
+            if (index > 0) m_aiDraft.defaults[mode] = {combo->currentData().toString(),
+                                                       combo->currentData(Qt::UserRole + 1).toString()};
+        });
+    };
+    add(Mode::Text, "纯文字", "aiDefaultText");
+    add(Mode::Ocr, "本地 OCR 后翻译", "aiDefaultOcr");
+    add(Mode::Image, "发送原图", "aiDefaultImage");
+}
+
+void SettingsView::refreshDefaultModels()
+{
+    for (auto it = m_modeDefaults.cbegin(); it != m_modeDefaults.cend(); ++it) {
+        auto* combo = it.value();
+        const QSignalBlocker blocker(combo);
+        combo->clear();
+        combo->addItem("跟随最近选择");
+        const auto ref = m_aiDraft.defaults.value(it.key());
+        int selected = 0;
+        for (const auto& p : std::as_const(m_aiDraft.providers)) {
+            if (!p.enabled) continue;
+            for (const auto& id : p.models()) {
+                if (it.key() == TranslationMode::Image) {
+                    const auto meta = ModelCapabilities::cachedModel(p.metadata, p.base, id);
+                    if (ModelCapabilities::suggestions(meta, p.base, id).imageInput == false) continue;
+                }
+                combo->addItem(p.name + " · " + id, p.id);
+                const int index = combo->count() - 1;
+                combo->setItemData(index, id, Qt::UserRole + 1);
+                if (ref == AiModelRef{p.id, id}) selected = index;
+            }
+        }
+        if (!selected && m_aiDraft.defaults.contains(it.key())) {
+            selected = combo->count();
+            combo->addItem("不可用，请重新选择 · " + ref.model, ref.providerId);
+            combo->setItemData(selected, ref.model, Qt::UserRole + 1);
+        }
+        combo->setCurrentIndex(selected);
+    }
 }

@@ -1123,6 +1123,54 @@ int runRegressionChecks(QApplication& app)
               && !textRoute.isBusy(), "OCR translation failed or sent pixels");
         textRoute.hide();
 
+        // 同地址同模型的另一账号也属于接收方变化。原图与 OCR 必须使用各自配置的账号。
+        {
+            Settings routes = local;
+            auto& first = routes.ai.providers.first();
+            first.key = "local-ocr";
+            const auto firstId = first.id;
+            const auto sameModel = first.model;
+            auto second = first.duplicate();
+            second.key = "local-image";
+            first.metadata[providerEndpoint(base, "models").toString()] =
+                QJsonObject{{"models", QJsonObject{{sameModel, textOnly}}}};
+            routes.ai.providers.append(second);
+            routes.ai.defaults[TranslationMode::Image] = {second.id, sameModel};
+            routes.ai.defaults[TranslationMode::Ocr] = {firstId, sameModel};
+            lastRequest.clear();
+            TranslateWindow routed(textImage, &routes, true);
+            deadline.restart();
+            while (routed.isBusy() && deadline.elapsed() < 10000) settle(20);
+            check(lastRequest.contains("Bearer local-ocr") && !lastRequest.contains("base64"),
+                  "OCR ignored configured account or sent pixels");
+            auto* route = routed.findChild<QComboBox*>("screenshotInput");
+            auto* start = routed.findChild<QPushButton*>("startTranslation");
+            if (route && start) {
+                lastRequest.clear();
+                check(route->model()->flags(route->model()->index(1, 0)).testFlag(Qt::ItemIsEnabled),
+                      "text-only OCR provider blocked separate vision account");
+                route->setCurrentIndex(1);
+                check(lastRequest.isEmpty() && start->text() == "发送原图", "mode change leaked original");
+                auto third = second.duplicate();
+                third.key = "local-other";
+                routes.ai.providers.append(third);
+                routes.ai.defaults[TranslationMode::Image] = {third.id, sameModel};
+                start->click();
+                check(lastRequest.isEmpty() && !routed.isBusy(), "same-model account switch skipped confirmation");
+                start->click();
+                deadline.restart();
+                while (routed.isBusy() && deadline.elapsed() < 5000) settle(20);
+                check(lastRequest.contains("Bearer local-other") && lastRequest.contains("image_url"),
+                      "image did not reach confirmed account");
+            } else failures << "screenshot route controls missing";
+
+            lastRequest.clear();
+            TranslateWindow delayed(textImage, &routes, true);
+            routes.ai.defaults[TranslationMode::Ocr] = {second.id, sameModel};
+            deadline.restart();
+            while (delayed.isBusy() && deadline.elapsed() < 10000) settle(20);
+            check(lastRequest.isEmpty(), "automatic OCR followed a changed account");
+        }
         // 识别期间若另一个窗口换了模型，不能把原文自动交给新接收方。
         {
             Settings changed(local.toDict());

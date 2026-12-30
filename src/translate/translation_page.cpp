@@ -84,6 +84,7 @@ TranslationPage::TranslationPage(Settings* settings, NotifyManager* notify,
     connect(m_composer, &TranslationComposer::draftChanged, this, [this] {
         m_autoPending = false;
         m_waitingForAi = false;
+        m_selector->setMode(mode());
         clearResults();
         updateControls();
         m_status->setText(m_composer->recognizing() ? "正在本地识别…" :
@@ -97,7 +98,7 @@ TranslationPage::TranslationPage(Settings* settings, NotifyManager* notify,
         m_status->setText(success ? "识别完成，可核对或修改原文" : "请核对各张图片的 OCR 原文，补全空白内容后再翻译");
         if (automatic) {
             // 本地识别期间，另一个窗口可能已经切换了服务或模型。
-            if (recipient(AiRequestOptions::fromSettings(*m_settings)) == m_recipient) onTranslate();
+            if (recipient(AiRequestOptions::forModel(*m_settings, m_selector->currentRef())) == m_recipient) onTranslate();
             else {
                 m_selector->refresh();
                 m_status->setText("接收方已更改，请核对后点击翻译");
@@ -121,7 +122,7 @@ TranslationPage::TranslationPage(Settings* settings, NotifyManager* notify,
             } else if (m_send->isEnabled()) onTranslate();
         });
     }
-    updateModel(settings->ai.selected());
+    updateModel(m_selector->currentRef());
 }
 
 void TranslationPage::buildHeader(QVBoxLayout* layout)
@@ -289,9 +290,9 @@ void TranslationPage::refreshSettings()
         m_language->setCurrentText(m_defaultLanguage);
     }
     const bool resume = m_waitingForAi;
-    m_selector->refresh();
+    m_selector->setMode(mode(), true);
     m_composer->refreshSettings();
-    if (resume && AiRequestOptions::fromSettings(*m_settings).isConfigured()) {
+    if (resume && AiRequestOptions::forModel(*m_settings, m_selector->currentRef()).isConfigured()) {
         m_waitingForAi = false;
         m_status->setText("AI 服务已配置，请核对内容后点击翻译");
         emit configurationReady();
@@ -311,7 +312,17 @@ void TranslationPage::updateModel(const AiModelRef& ref)
     m_unknown = !caps.imageInput.has_value();
     m_destination = ai.isConfigured() ? ai.providerName + " · " + QUrl(ai.apiBase).toString(QUrl::RemoveUserInfo | QUrl::RemovePath
         | QUrl::RemoveQuery | QUrl::RemoveFragment) : QString();
-    m_composer->setImageAllowed(caps.imageInput != false);
+    // 文字或 OCR 模型不支持图片时，仍允许切换到单独配置的视觉模型。
+    bool imageAllowed = caps.imageInput != false;
+    if (mode() != Mode::Image) {
+        const auto imageRef = m_settings->ai.forMode(Mode::Image);
+        if (!(imageRef == ref)) {
+            const auto target = AiRequestOptions::forModel(*m_settings, imageRef);
+            imageAllowed = !imageRef.providerId.isEmpty() &&
+                ModelCapabilities::suggestions(target.modelMetadata, target.apiBase, target.model).imageInput != false;
+        }
+    }
+    m_composer->setImageAllowed(imageAllowed);
     updateControls();
 }
 
@@ -369,6 +380,7 @@ void TranslationPage::clearWorkspace()
     m_templates = {};
     m_instructions.clear();
     m_composer->clear();
+    m_selector->setMode(Mode::Text, true);
     m_status->setText("工作区已清空");
 }
 

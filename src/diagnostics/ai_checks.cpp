@@ -108,4 +108,26 @@ void checkAiProviders(QStringList& failures)
     check(AiRequestOptions::fromSettings(settings).apiKey == second.key
           && AiRequestOptions::forModel(settings, {original.providerId, "shared"}).reasoningEffort == "high",
           "stale settings draft overwrote model preferences");
+
+    view.selectCategory("translate");
+    auto* textDefault = view.findChild<QComboBox*>("aiDefaultText");
+    auto* imageDefault = view.findChild<QComboBox*>("aiDefaultImage");
+    auto* ocrDefault = view.findChild<QComboBox*>("aiDefaultOcr");
+    if (!textDefault || !imageDefault || !ocrDefault) {
+        failures << "missing translation defaults";
+        return;
+    }
+    textDefault->setCurrentIndex(textDefault->findData(original.providerId));
+    imageDefault->setCurrentIndex(imageDefault->findData(second.id));
+    save();
+    selector.setMode(TranslationMode::Text, true);
+    check(selector.snapshot().apiKey == original.apiKey, "fixed text provider ignored");
+    selector.findChild<QComboBox*>("translationModel")->setCurrentText("a");
+    check(selector.snapshot().model == "a" && settings.ai.activeId == second.id
+          && settings.ai.forMode(TranslationMode::Text).model == "shared",
+          "temporary selection replaced saved default or global last choice");
+    selector.setMode(TranslationMode::Ocr);
+    check(selector.snapshot().apiKey == second.key, "OCR did not follow last selection");
+    selector.setMode(TranslationMode::Text);
+    check(selector.snapshot().model == "shared", "returning to text did not restore default");
 }

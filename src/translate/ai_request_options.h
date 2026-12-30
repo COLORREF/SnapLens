@@ -11,7 +11,7 @@ struct TranslationChoices {
     QString model;
     QJsonObject models;
     static TranslationChoices load(const Settings& settings, const QString& providerId = {});
-    bool save(Settings& settings) const;
+    bool save(Settings& settings, bool activate = true) const;
 };
 
 /** @brief 一次 AI 翻译请求的不可变参数快照。

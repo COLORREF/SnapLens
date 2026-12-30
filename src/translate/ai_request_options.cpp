@@ -14,16 +14,19 @@ TranslationChoices TranslationChoices::load(const Settings& settings, const QStr
     return {p->id, p->recentModel(), data.value("models").toObject()};
 }
 
-bool TranslationChoices::save(Settings& settings) const
+bool TranslationChoices::save(Settings& settings, bool activate) const
 {
     const auto previous = settings.ai;
     auto* p = settings.ai.find(providerId);
     if (!p || !p->enabled || p->endpoint().isEmpty() || model.isEmpty() || p->hidden.contains(model))
         return false;
-    const QJsonObject data{{"model", model}, {"models", models}};
-    if (settings.ai.activeId == providerId && p->choices.value(p->endpoint()) == data) return true;
+    auto data = p->choices.value(p->endpoint()).toObject();
+    data["models"] = models;
+    // 已指定场景默认时，临时选择仅影响本次草稿，保留全局最近模型。
+    if (activate) data["model"] = model;
+    if ((!activate || settings.ai.activeId == providerId) && p->choices.value(p->endpoint()) == data) return true;
     p->choices[p->endpoint()] = data;
-    settings.ai.activeId = providerId;
+    if (activate) settings.ai.activeId = providerId;
     if (settings.save()) return true;
     settings.ai = previous;
     return false;

@@ -289,6 +289,9 @@ private:
     int m_fetchGen = 0;
 
     // ---- 翻译页 ----
+    QMap<TranslationMode, QComboBox*> m_modeDefaults;
+    void buildDefaultModels(SnapUi::SettingsPage* page);
+    void refreshDefaultModels();
     QComboBox*         m_aiTargetLangCombo = nullptr;
     ElaToggleSwitch*   m_aiPreferImage = nullptr;
     ElaToggleSwitch*   m_aiConfirmBefore   = nullptr;

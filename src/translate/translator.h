@@ -7,7 +7,7 @@ class Settings;
 
 // OCR 模式只保存已核对的文字，只有用户选择直传才把像素交给网络任务。
 struct TranslationRequest {
-    enum class Mode { Text, Ocr, Image };
+    using Mode = TranslationMode;
     Mode mode = Mode::Text;
     // 每段只包含文字或原图，按用户编辑顺序排列。
     struct Part {

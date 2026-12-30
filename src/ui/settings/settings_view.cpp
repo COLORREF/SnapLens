@@ -194,6 +194,12 @@ QWidget* SettingsView::buildBody()
         m_navGroups.append(groupKey);
         m_categories.insert(QString::fromUtf8(def.id), index);
     }
+    connect(m_stack, &QStackedWidget::currentChanged, this, [this](int index) {
+        if (index == m_categories.value("translate")) {
+            captureProvider();
+            refreshDefaultModels();
+        }
+    });
     for (const auto& key : groups) m_nav->expandNode(key);
     connect(m_nav, &ElaNavigationBar::navigationNodeClicked, this,
             [this](ElaNavigationType::NavigationNodeType, const QString& key, bool) {
@@ -636,6 +642,7 @@ QWidget* SettingsView::buildTranslateTab()
 {
     auto* page = new SettingsPage("翻译", "默认目标语言、翻译行为与提示词模板。");
 
+    buildDefaultModels(page);
     page->addSection("默认行为");
     auto* langCard = new SettingsCard("默认目标语言", "AI 翻译页面和截图工具栏弹窗预选的语言", page);
     m_aiTargetLangCombo = new ElaComboBox(langCard);
@@ -1216,6 +1223,10 @@ void SettingsView::buildResetTable() {
         }},
 
         // ---- 翻译 ----
+        {"translate", [this](const Settings&){
+            m_aiDraft.defaults.clear();
+            refreshDefaultModels();
+        }},
         {"translate", [this](const Settings& d){
             int idx = m_aiTargetLangCombo->findText(d.ai_target_lang);
             if (idx >= 0) m_aiTargetLangCombo->setCurrentIndex(idx);
