@@ -29,9 +29,9 @@ public:
     void requestCancel() { m_cancelFlag.store(1); }
 
 signals:
-    void progress(const QString& text);
+    void translationDelta(const QString& text);
     void translated(const QString& text);
-    void thinking(const QString& text);
+    void thinkingDelta(const QString& text);
     void error(const QString& message);
 
 private:

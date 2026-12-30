@@ -89,7 +89,8 @@ void TranslationService::run()
         emit error(problem);
         return;
     }
-    QString lastContent, lastThinking;
+    // 客户端给出累计内容，跨线程只排队新增片段，结束时另发完整译文。
+    qsizetype contentSize = 0, thinkingSize = 0;
     m_ai.execute(request, &m_cancelFlag,
         [&](const QString& content, const QString& reasoning, bool final, int code, const QString& message) {
             if (m_cancelFlag.load()) return;
@@ -97,14 +98,14 @@ void TranslationService::run()
                 emit error(message);
                 return;
             }
-            if (reasoning != lastThinking) {
-                lastThinking = reasoning;
-                emit thinking(reasoning);
+            if (reasoning.size() > thinkingSize) {
+                emit thinkingDelta(reasoning.mid(thinkingSize));
+                thinkingSize = reasoning.size();
             }
             if (final) emit translated(content);
-            else if (content != lastContent) {
-                lastContent = content;
-                emit progress(content);
+            else if (content.size() > contentSize) {
+                emit translationDelta(content.mid(contentSize));
+                contentSize = content.size();
             }
         });
 }

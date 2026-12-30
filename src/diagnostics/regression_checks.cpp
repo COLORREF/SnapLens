@@ -967,6 +967,57 @@ int runRegressionChecks(QApplication& app)
         check(sawText, "image translation result did not reach the window");
         vision.grab().save(output + "/vision.png");
         vision.hide();
+
+        // 分时送入长思考，覆盖展开、跟随、回看和手动回到底部。
+        {
+            Settings options(local.toDict());
+            options.setPersistenceEnabled(false);
+            options.ai_stream_thinking = true;
+            TranslationPage stream(&options, nullptr, nullptr, nullptr);
+            stream.resize(940, 570);
+            stream.show();
+            auto* fold = stream.findChild<QPushButton*>("translationThinkingToggle");
+            auto* outputEdit = stream.findChild<QPlainTextEdit*>("translationThinkingText");
+            auto* thinkingScroll = outputEdit->verticalScrollBar();
+            auto reasoning = [](const QString& part) {
+                QJsonObject delta{{"reasoning_content", part}};
+                QJsonObject packet{{"choices", QJsonArray{QJsonObject{{"delta", delta}}}}};
+                return "data: " + QJsonDocument(packet).toJson(QJsonDocument::Compact) + "\n\n";
+            };
+            const auto first = QString("first line\n").repeated(60);
+            const auto next = QString("next line\n").repeated(15);
+            pacedChunks = {reasoning(first), reasoning(next), reasoning("reading\n"), reasoning("last line"),
+                           "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"};
+            stream.findChild<QTextEdit*>("translationSource")->setPlainText("fixture");
+            stream.findChild<QPushButton*>("startTranslation")->click();
+            auto waitFor = [&](const QString& suffix) {
+                deadline.restart();
+                while (stream.isBusy() && !outputEdit->toPlainText().endsWith(suffix) && deadline.elapsed() < 5000)
+                    settle(15);
+                settle(50);
+                check(outputEdit->toPlainText().endsWith(suffix), "stream thinking missing " + suffix.right(12));
+            };
+            waitFor("first line\n");
+            fold->click();
+            settle(60);
+            const int previous = thinkingScroll->maximum();
+            check(previous > 0 && thinkingScroll->value() == previous, "expanding thinking missed the latest line");
+            waitFor("next line\n");
+            check(thinkingScroll->maximum() > previous && thinkingScroll->value() == thinkingScroll->maximum(), "thinking stopped following output");
+            thinkingScroll->setValue(4);
+            waitFor("reading\n");
+            check(thinkingScroll->value() == 4, "new thinking moved the reader away from earlier lines");
+            thinkingScroll->setValue(thinkingScroll->maximum());
+            waitFor("last line");
+            check(thinkingScroll->value() == thinkingScroll->maximum() && outputEdit->toPlainText() == first + next + "reading\nlast line",
+                  "thinking did not resume or repeated a streamed fragment");
+            stream.grab().save(output + "/translation-thinking.png");
+            deadline.restart();
+            while (stream.isBusy() && deadline.elapsed() < 5000) settle(20);
+            check(!stream.isBusy() && stream.findChild<QTextEdit*>("translationResult")->toPlainText() == "ok",
+                  "streaming translation did not finish");
+            pacedChunks.clear();
+        }
         // 对官方模型验证文档提示。实际网络始终使用本地服务器。
         const QMap<QString, QString> visionModels{
             {"openai", "gpt-4o-mini"}, {"deepseek", "deepseek-flash"},

@@ -10,7 +10,9 @@
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QScrollBar>
 #include <QShortcut>
+#include <QTimer>
 #include <QSplitter>
 #include <QTextEdit>
 #include <QUrl>
@@ -30,6 +32,20 @@ public:
         return blank;
     }
 };
+
+// 使用独立光标追加片段，保留用户正在查看的位置和选区。
+template<class Editor>
+void appendStream(Editor* editor, const QString& chunk)
+{
+    auto* bar = editor->verticalScrollBar();
+    const int position = bar->value();
+    const bool follow = position == bar->maximum() && !bar->isSliderDown()
+                        && !editor->textCursor().hasSelection();
+    QTextCursor tail(editor->document());
+    tail.movePosition(QTextCursor::End);
+    tail.insertText(chunk);
+    bar->setValue(follow ? bar->maximum() : position);
+}
 
 QString recipient(const AiRequestOptions& ai)
 {
@@ -179,6 +195,7 @@ void TranslationPage::buildResult()
     m_target->setAccessibleName("译文");
     m_target->setDocument(new ResultDocument(m_target));
     m_target->setReadOnly(true);
+    m_target->setUndoRedoEnabled(false);
     m_target->setFrameShape(QFrame::NoFrame);
     m_target->viewport()->setAutoFillBackground(false);
     m_target->setMinimumSize(80, 44);
@@ -193,12 +210,23 @@ void TranslationPage::buildResult()
     m_fold->hide();
     body->addWidget(m_fold, 0, Qt::AlignLeft);
     m_think = new ElaPlainTextEdit(m_result);
+    m_think->setObjectName("translationThinkingText");
+    m_think->setAccessibleName("AI 思考");
     m_think->setReadOnly(true);
+    m_think->setUndoRedoEnabled(false);
     m_think->setMinimumHeight(45);
     m_think->hide();
     body->addWidget(m_think, 2);
     connect(m_fold, &QPushButton::toggled, this, [this](bool expanded) {
         m_think->setVisible(expanded);
+        if (expanded) {
+            // 展开后等布局确定视口高度，再定位到最近的片段。
+            QTimer::singleShot(0, m_think, [this] {
+                auto* bar = m_think->verticalScrollBar();
+                if (!bar->isSliderDown() && !m_think->textCursor().hasSelection())
+                    bar->setValue(bar->maximum());
+            });
+        }
         m_fold->setText(expanded ? "收起 AI 思考" : "展开 AI 思考");
     });
     connect(m_markdown, &QCheckBox::toggled, this, &TranslationPage::renderResult);
@@ -394,23 +422,23 @@ void TranslationPage::start(const AiRequestOptions& ai)
     m_service = new TranslationService(request, ai);
     setBusy(true);
     // 已排队的信号不会因 disconnect 撤销，只接收当前任务的结果。
-    connect(m_service, &TranslationService::progress, this, [this](const QString& text) {
+    connect(m_service, &TranslationService::translationDelta, this, [this](const QString& text) {
         if (!m_service || sender() != m_service.data()) return;
-        m_target->setPlainText(text);
+        appendStream(m_target, text);
         m_status->setText("正在翻译…");
     });
-    connect(m_service, &TranslationService::thinking, this, [this](const QString& text) {
+    connect(m_service, &TranslationService::thinkingDelta, this, [this](const QString& text) {
         if (!m_service || sender() != m_service.data()) return;
-        m_think->setPlainText(text);
-        m_fold->setVisible(!text.isEmpty());
-        if (text.isEmpty()) m_fold->setChecked(false);
-        else m_status->setText("AI 正在思考…");
+        appendStream(m_think, text);
+        m_fold->show();
+        m_status->setText("AI 正在思考…");
     });
     connect(m_service, &TranslationService::translated, this, [this, language = request.language](const QString& text) {
         if (!m_service || sender() != m_service.data()) return;
         m_service.clear();
         m_translation = text;
-        renderResult();
+        if (m_markdown->isChecked() || m_target->toPlainText() != text)
+            renderResult();
         m_copy->setEnabled(!text.isEmpty());
         setBusy(false);
         m_status->setText("翻译完成 · " + language);
