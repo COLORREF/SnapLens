@@ -10,8 +10,9 @@
 | reply_waiter | 连接/发送、响应空闲、总时限与跨线程原子取消；不读取或拥有响应 |
 | model_capabilities | 从原始模型条目提取明确能力；带来源的展示候选与请求参数分开 |
 | providers | 接口地址、字段形式预设及端点/模型身份；不代表整家服务的模型能力 |
-| ai_request_options | 从 Settings 读取请求快照，按接口和模型存取翻译偏好 |
-| ai_model_selector | 管理快捷模型菜单、思考和档位，发送前重新核对配置 |
+| ai_catalog | 保存供应商实例、场景默认模型和各账号的模型资料，迁移历史配置 |
+| ai_request_options | 按实例和模型生成请求快照，读写翻译偏好 |
+| ai_model_selector | 管理跨供应商搜索、收藏、场景选择、思考和档位，发送前重新核对配置 |
 | translation_composer | 保存手输原文、图片和校订后的 OCR 内容，管理本地识别任务 |
 | translator | 根据 TranslationRequest 生成纯文字、OCR 或图文消息，管理后台请求、取消和进度 |
 
@@ -56,6 +57,8 @@ const auto body = ApiClient::buildRequestBody(request, true, &error);
 chatCreateStream 的回调接收累计正文、累计思考文本、final、错误码与错误信息；每次请求恰好一次 final，调用方不要再依据返回码重复通知。传入 cancelFlag 时，其生命周期必须覆盖整个调用；取消或超时会 abort 当前网络响应。停止本地连接不保证供应商立即停止已接收的服务端任务。
 
 ## 资料与请求配置
+
+应用层用 `AiModelRef` 保存供应商实例 ID 和模型 ID。`AiCatalog::forMode` 解析当前输入方式的默认选择，`AiRequestOptions::forModel` 在 GUI 线程把该账号的连接、参数、能力和思考偏好合并成请求快照。固定模型不可用时结果为空。库本身不访问目录或应用配置。
 
 模型列表接口只在明确的 GET 路径上发现资料，不通过试发会话推测能力。parseModels 保留原始条目，ModelCapabilities::fromMetadata 解析明确声明；未声明与空列表区分。suggestions 才会加入带来源的文档候选，它只用于展示，不用于启用参数或自动填写输出预算。
 
