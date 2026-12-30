@@ -1,4 +1,5 @@
 #include "translation_composer.h"
+#include "translation_document.h"
 #include "ocr/language_packs.h"
 #include "ocr/ocr_engine.h"
 #include "settings.h"
@@ -14,6 +15,7 @@
 #include <QPointer>
 #include <QScrollArea>
 #include <QSignalBlocker>
+#include <QTextBrowser>
 #include <QTimer>
 #include <QStandardItemModel>
 
@@ -159,18 +161,24 @@ TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* opt
     auto* body = new QVBoxLayout(this);
     body->setContentsMargins(14, 10, 14, 12);
     body->setSpacing(7);
-    auto* top = new QHBoxLayout();
-    top->addWidget(cardTitle("原文", this), 1);
+    m_titleRow = new QHBoxLayout();
+    m_titleRow->addWidget(cardTitle("原文", this), 1);
+    m_markdown = new ElaCheckBox("Markdown", this);
+    m_markdown->setAccessibleName("预览原文 Markdown");
+    m_markdown->setToolTip("预览将要发送的原文，取消勾选可继续编辑源码");
+    m_markdown->setObjectName("translationSourceMarkdown");
+    m_markdown->setEnabled(false);
+    m_titleRow->addWidget(m_markdown);
     m_prompt = subtleButton("补充要求", this);
     m_prompt->setObjectName("translationPrompt");
     m_prompt->setToolTip("编辑本次翻译的补充要求和提示词模板");
     connect(m_prompt, &QPushButton::clicked, this, &TranslationComposer::editPromptRequested);
-    top->addWidget(m_prompt);
+    m_titleRow->addWidget(m_prompt);
     auto* clear = actionIcon(ElaIconType::TrashCan, "清空工作区", this);
     clear->setObjectName("clearTranslation");
     connect(clear, &QToolButton::clicked, this, &TranslationComposer::clearRequested);
-    top->addWidget(clear);
-    body->addLayout(top);
+    m_titleRow->addWidget(clear);
+    body->addLayout(m_titleRow);
 
     m_imageBar = new QWidget(this);
     auto* bar = new QHBoxLayout(m_imageBar);
@@ -201,6 +209,34 @@ TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* opt
     m_scroll->setWidget(content);
     content->setAutoFillBackground(false);
     body->addWidget(m_scroll, 1);
+    m_preview = new QTextBrowser(this);
+    m_preview->setObjectName("translationSourcePreview");
+    m_preview->setAccessibleName("原文 Markdown 预览");
+    m_preview->setDocument(new TranslationDocument(m_preview));
+    m_preview->setOpenLinks(false);
+    m_preview->setOpenExternalLinks(false);
+    m_preview->setFrameShape(QFrame::NoFrame);
+    m_preview->setMinimumSize(60, 60);
+    m_preview->viewport()->setAutoFillBackground(false);
+    auto font = m_preview->font();
+    font.setPixelSize(16);
+    m_preview->document()->setDefaultFont(font);
+    m_preview->hide();
+    body->addWidget(m_preview, 1);
+    connect(m_preview, &QTextBrowser::anchorClicked, this, [this](const QUrl& url) {
+        if (url.scheme() != "snaplens-image" || !sendsImage()) return;
+        bool ok = false;
+        const int i = url.path().toInt(&ok);
+        if (ok && i >= 0 && i < imageCount()) showImageViewer(m_pictures[i]->image, this);
+    });
+    connect(m_markdown, &QCheckBox::toggled, this, &TranslationComposer::setPreview);
+    connect(this, &TranslationComposer::draftChanged, this, [this] {
+        m_markdown->setChecked(false);
+        m_markdown->setEnabled(canTranslate());
+    });
+    connect(this, &TranslationComposer::recognitionFinished, this, [this] {
+        m_markdown->setEnabled(canTranslate());
+    });
     m_active = createEditor();
     m_texts << m_active;
     setFocusProxy(m_active);
@@ -251,6 +287,58 @@ TranslationEdit* TranslationComposer::createEditor()
         m_scroll->ensureVisible(point.x(), point.y(), 4, 24);
     });
     return edit;
+}
+
+void TranslationComposer::setPreview(bool enabled)
+{
+    m_scroll->setVisible(!enabled);
+    m_preview->setVisible(enabled);
+    if (!enabled) {
+        m_preview->clear();
+        focusEditor(m_active);
+        return;
+    }
+
+    TranslationRequest draft;
+    draft.parts = parts();
+    auto* doc = m_preview->document();
+    if (!sendsImage()) {
+        doc->setMarkdown(draft.plainSource(), TranslationDocument::features());
+    } else {
+        doc->clear();
+        QTextCursor cursor(doc);
+        int index = 0;
+        for (const auto& part : draft.parts) {
+            if (cursor.position()) cursor.insertBlock(QTextBlockFormat(), QTextCharFormat());
+            if (part.image.isNull()) {
+                cursor.insertMarkdown(part.text, TranslationDocument::features());
+                cursor.movePosition(QTextCursor::End);
+                continue;
+            }
+            QTextBlockFormat spacing;
+            spacing.setTopMargin(10);
+            spacing.setBottomMargin(10);
+            cursor.setBlockFormat(spacing);
+            const QUrl link(QString("snaplens-image:%1").arg(index++));
+            const auto bounds = QSize(270, 160);
+            auto size = part.image.size();
+            if (size.width() > bounds.width() || size.height() > bounds.height())
+                size.scale(bounds, Qt::KeepAspectRatio);
+            const auto thumbnail = part.image.scaled(size * devicePixelRatioF(),
+                                                      Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            doc->addResource(QTextDocument::ImageResource, link, thumbnail);
+            QTextImageFormat format;
+            format.setName(link.toString());
+            format.setWidth(size.width());
+            format.setHeight(size.height());
+            format.setAnchor(true);
+            format.setAnchorHref(link.toString());
+            format.setToolTip("点击预览原图");
+            cursor.insertImage(format);
+        }
+    }
+    m_preview->moveCursor(QTextCursor::Start);
+    m_preview->setFocus();
 }
 
 void TranslationComposer::focusEditor(TranslationEdit* edit)
@@ -311,7 +399,21 @@ void TranslationComposer::setBusy(bool busy)
 
 void TranslationComposer::setBottomLayout(bool bottom)
 {
+    if (m_bottom != bottom) {
+        // 宽布局将图片方式并入标题行，为上下分栏保留编辑高度。
+        auto* body = static_cast<QVBoxLayout*>(layout());
+        if (bottom) {
+            body->removeWidget(m_imageBar);
+            m_titleRow->insertWidget(1, m_imageBar);
+        } else {
+            m_titleRow->removeWidget(m_imageBar);
+            body->insertWidget(1, m_imageBar);
+        }
+    }
     m_bottom = bottom;
+    const int minimum = bottom && hasImage() ? 162 : 60;
+    m_scroll->setMinimumHeight(minimum);
+    m_preview->setMinimumHeight(minimum);
     for (auto* picture : m_pictures)
         picture->layout->setDirection(bottom ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
 }
@@ -367,6 +469,7 @@ void TranslationComposer::refreshSettings()
 
 void TranslationComposer::clear()
 {
+    m_markdown->setChecked(false);
     m_images->setImage({});
     for (auto* picture : m_pictures) {
         picture->hide();

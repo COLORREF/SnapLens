@@ -1503,12 +1503,46 @@ int runRegressionChecks(QApplication& app)
                     check(!start->isEnabled(), "empty OCR section would be silently skipped");
                     scans[1]->setPlainText("Corrected B");
                     check(lastRequest.isEmpty(), "editing mixed draft sent an unsolicited request");
+                    auto* previewToggle = page->findChild<QCheckBox*>("translationSourceMarkdown");
+                    auto* preview = page->findChild<QTextEdit*>("translationSourcePreview");
+                    previewToggle->click();
+                    settle();
+                    const auto rendered = preview->toPlainText();
+                    check(preview->isVisible() && !typed->isVisible() && rendered.contains("Start here")
+                          && rendered.indexOf("Corrected A") < rendered.indexOf("Between")
+                          && rendered.indexOf("Between") < rendered.indexOf("Corrected B")
+                          && !rendered.contains("**") && lastRequest.isEmpty(),
+                          "Markdown source did not preview edited OCR in place");
+                    window.grab().save(output + "/translation-ocr-markdown.png");
                     const auto joined = sendDraft().at(1).toObject()["content"].toString();
                     check(joined == prefix + "\n\nCorrected A\n\n**Between**\n\nCorrected B\n\n" + suffix
                           && !lastRequest.contains("image_url"), "multi-OCR wire order differs from document");
                     method->setCurrentIndex(1);
                     settle();
                     window.grab().save(output + "/translation-sequence.png");
+                    check(!previewToggle->isChecked(), "switching input routes retained stale OCR preview");
+                    const auto savedPosition = edits.last()->textCursor().position();
+                    previewToggle->click();
+                    settle();
+                    const auto visual = preview->toPlainText();
+                    check(visual.count(QChar::ObjectReplacementCharacter) == 2
+                          && visual.indexOf(QChar::ObjectReplacementCharacter) < visual.indexOf("Between")
+                          && visual.lastIndexOf(QChar::ObjectReplacementCharacter) > visual.indexOf("Between")
+                          && !visual.contains("Corrected") && visual.contains("Start here"),
+                          "image source preview lost picture positions or leaked OCR");
+                    window.grab().save(output + "/translation-markdown.png");
+                    const auto lastImage = visual.lastIndexOf(QChar::ObjectReplacementCharacter);
+                    if (lastImage >= 0) {
+                        QTextCursor imageCursor(preview->document());
+                        imageCursor.setPosition(lastImage);
+                        const auto spot = preview->cursorRect(imageCursor).center() + QPoint(12, 0);
+                        pressAndRelease(preview->viewport(), spot, spot);
+                        settle(120);
+                        auto* viewer = page->findChild<QDialog*>("imageViewer");
+                        check(viewer && viewer->isVisible() && viewer->windowTitle().contains("480 × 105"),
+                              "clicking the second Markdown thumbnail did not open its original");
+                        if (viewer) viewer->reject();
+                    }
                     const auto sequence = sendDraft().at(1).toObject()["content"].toArray();
                     auto sizeOnWire = [&](int index) {
                         const auto url = sequence.at(index).toObject()["image_url"].toObject()["url"].toString();
@@ -1518,6 +1552,11 @@ int runRegressionChecks(QApplication& app)
                           && sizeOnWire(1) == textImage.size() && sequence.at(2).toObject()["text"] == "**Between**"
                           && sizeOnWire(3) == second.size() && sequence.at(4).toObject()["text"] == suffix
                           && !lastRequest.contains("Corrected"), "five-part direct request lost order or leaked OCR");
+                    previewToggle->click();
+                    check(typed->isVisible() && typed->toPlainText() == prefix
+                          && edits.at(1)->toPlainText() == "**Between**" && edits.last()->toPlainText() == suffix
+                          && edits.last()->textCursor().position() == savedPosition,
+                          "switching source Markdown rewrote the draft or moved the insertion point");
                 }
                 QMetaObject::invokeMethod(page, "clearWorkspace", Qt::DirectConnection);
                 payload = previousPayload;
@@ -2081,6 +2120,9 @@ int runRegressionChecks(QApplication& app)
         switchLayout->click();
         settle();
         window.grab().save(output + "/translation-bottom-small.png");
+        auto* thumbnail = translation->findChild<QToolButton*>("translationThumbnail");
+        check(thumbnail && !thumbnail->visibleRegion().isEmpty(),
+              "small bottom layout left no room for a screenshot");
         switchLayout->click();
         QMetaObject::invokeMethod(translation, "clearWorkspace", Qt::DirectConnection);
     }

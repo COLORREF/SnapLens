@@ -2,6 +2,7 @@
 #include "ai_model_selector.h"
 #include "model_capabilities.h"
 #include "translation_composer.h"
+#include "translation_document.h"
 #include "translation_task.h"
 #include "notify/notify_manager.h"
 #include "settings.h"
@@ -20,19 +21,6 @@
 using namespace SnapUi;
 
 namespace {
-// 译文只用于阅读。Markdown 中的外部图片、文件引用均不加载。
-class ResultDocument final : public QTextDocument
-{
-public:
-    using QTextDocument::QTextDocument;
-    QVariant loadResource(int, const QUrl&) override
-    {
-        QImage blank(1, 1, QImage::Format_ARGB32);
-        blank.fill(Qt::transparent);
-        return blank;
-    }
-};
-
 // 使用独立光标追加片段，保留用户正在查看的位置和选区。
 template<class Editor>
 void appendStream(Editor* editor, const QString& chunk)
@@ -194,7 +182,7 @@ void TranslationPage::buildResult()
     m_target = new QTextEdit(m_result);
     m_target->setObjectName("translationResult");
     m_target->setAccessibleName("译文");
-    m_target->setDocument(new ResultDocument(m_target));
+    m_target->setDocument(new TranslationDocument(m_target));
     m_target->setReadOnly(true);
     m_target->setUndoRedoEnabled(false);
     m_target->setFrameShape(QFrame::NoFrame);
@@ -348,8 +336,7 @@ void TranslationPage::renderResult()
 {
     if (m_service || m_translation.isEmpty()) return;
     if (m_markdown->isChecked())
-        m_target->document()->setMarkdown(m_translation,
-            QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+        m_target->document()->setMarkdown(m_translation, TranslationDocument::features());
     else m_target->setPlainText(m_translation);
 }
 

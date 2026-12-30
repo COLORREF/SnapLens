@@ -7,7 +7,8 @@ class CaptureOptions;
 class ImageInput;
 class TranslationEdit;
 class QScrollArea;
-class QStackedWidget;
+class QTextBrowser;
+class QCheckBox;
 
 class TranslationComposer : public SnapUi::Card
 {
@@ -53,6 +54,7 @@ private:
     void updateRoute();
     void queueRecognition(Picture* picture);
     void runNext();
+    void setPreview(bool enabled);
     void focusEditor(TranslationEdit* edit);
 
     Settings* m_settings;
@@ -63,7 +65,10 @@ private:
     QWidget* m_add;
     QPushButton* m_prompt;
     QLabel* m_hint;
+    QHBoxLayout* m_titleRow;
     QHBoxLayout* m_footer;
+    QCheckBox* m_markdown;
+    QTextBrowser* m_preview;
     QScrollArea* m_scroll;
     QVBoxLayout* m_body;
 
