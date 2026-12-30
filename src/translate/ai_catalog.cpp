@@ -74,6 +74,7 @@ AiProvider AiProvider::duplicate() const
     copy.key.clear();
     copy.metadata = {};
     copy.choices = {};
+    copy.modelAliases = {};
     return copy;
 }
 
@@ -92,6 +93,28 @@ QString AiProvider::recentModel() const
     const auto recent = choices.value(endpoint()).toObject().value("model").toString();
     if (!recent.isEmpty() && !hidden.contains(recent)) return recent;
     return hidden.contains(model) ? QString() : model;
+}
+
+void AiProvider::setModelAlias(const QString& modelId, const QString& alias)
+{
+    const auto id = modelId.trimmed();
+    if (id.isEmpty()) return;
+    const auto name = alias.trimmed();
+    if (name.isEmpty() || name == id) modelAliases.remove(id);
+    else modelAliases[id] = name;
+}
+
+QString AiProvider::modelDisplayName(const QString& modelId) const
+{
+    return modelAliases.value(modelId).toString(modelId);
+}
+
+QString AiProvider::modelToolTip(const QString& modelId) const
+{
+    const auto label = modelDisplayName(modelId);
+    QString text = name + " · " + label;
+    if (label != modelId) text += "\n模型 ID：" + modelId;
+    return text;
 }
 
 QStringList AiProvider::models(bool includeHidden) const
@@ -177,6 +200,9 @@ AiCatalog AiCatalog::fromSettings(const QJsonObject& settings)
         p.profiles = row.value("profiles").toObject();
         p.metadata = row.value("metadata").toObject();
         p.choices = row.value("choices").toObject();
+        const auto aliases = row.value("model_aliases").toObject();
+        for (auto it = aliases.constBegin(); it != aliases.constEnd(); ++it)
+            p.setModelAlias(it.key(), it.value().toString());
         p.hidden = strings(row.value("hidden"));
         p.favorites = strings(row.value("favorites"));
         catalog.providers.append(p);
@@ -196,12 +222,14 @@ QJsonObject AiCatalog::toJson() const
 {
     QJsonArray rows;
     for (const auto& p : providers) {
-        rows.append(QJsonObject{
+        QJsonObject row{
             {"id", p.id}, {"name", p.name}, {"type", p.type}, {"base", p.base}, {"key", p.key},
             {"model", p.model}, {"manual_models", p.manualModels}, {"enabled", p.enabled},
             {"timeout", p.timeout}, {"idle_timeout", p.idleTimeout}, {"profiles", p.profiles},
             {"metadata", p.metadata}, {"choices", p.choices}, {"hidden", QJsonArray::fromStringList(p.hidden)},
-            {"favorites", QJsonArray::fromStringList(p.favorites)}});
+            {"favorites", QJsonArray::fromStringList(p.favorites)}};
+        if (!p.modelAliases.isEmpty()) row["model_aliases"] = p.modelAliases;
+        rows.append(row);
     }
     QJsonObject selections;
     for (auto it = defaults.cbegin(); it != defaults.cend(); ++it)

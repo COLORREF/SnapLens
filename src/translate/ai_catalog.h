@@ -29,6 +29,8 @@ struct AiProvider {
     QJsonObject profiles;
     QJsonObject metadata;
     QJsonObject choices;
+    // 仅用于界面展示。请求、参数、收藏和场景默认值始终使用模型 ID。
+    QJsonObject modelAliases;
     QStringList hidden;
     QStringList favorites;
 
@@ -36,6 +38,9 @@ struct AiProvider {
     AiProvider duplicate() const;
     QString endpoint() const;
     QString recentModel() const;
+    void setModelAlias(const QString& modelId, const QString& alias);
+    QString modelDisplayName(const QString& modelId) const;
+    QString modelToolTip(const QString& modelId) const;
     QStringList models(bool includeHidden = false) const;
     bool canConnect() const;
 };

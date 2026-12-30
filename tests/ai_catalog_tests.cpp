@@ -22,6 +22,12 @@ int main()
     second.key = "another";
     second.hidden = {"c"};
     second.favorites = {"b"};
+    if (first.modelDisplayName("a") != "a") qFatal("old catalog changed the model name");
+    catalog.providers.first().setModelAlias("a", "  shared-personal  ");
+    second.setModelAlias("a", "shared-work");
+    second.setModelAlias("unlisted", "offline");
+    if (second.models().contains("unlisted") || second.duplicate().modelDisplayName("a") != "a")
+        qFatal("alias created a model or copied the account label");
     catalog.providers.append(second);
     catalog.defaults[TranslationMode::Image] = {second.id, "a"};
     const auto json = catalog.toJson();
@@ -31,6 +37,14 @@ int main()
         qFatal("catalog round trip or account isolation failed");
     if (restored.forMode(TranslationMode::Image).providerId != second.id ||
         restored.forMode(TranslationMode::Ocr).providerId != first.id) qFatal("mode default ignored");
+    if (restored.find(first.id)->modelDisplayName("a") != "shared-personal"
+        || restored.find(second.id)->modelDisplayName("a") != "shared-work"
+        || restored.forMode(TranslationMode::Image).model != "a" || restored.available({second.id, "shared-work"}))
+        qFatal("model display names not isolated from identity");
+    restored.find(second.id)->setModelAlias("a", "   ");
+    restored.find(second.id)->setModelAlias("unlisted", "unlisted");
+    if (restored.find(second.id)->modelDisplayName("a") != "a" || !restored.find(second.id)->modelAliases.isEmpty())
+        qFatal("clearing a model alias did not restore the original ID");
     restored.find(second.id)->enabled = false;
     if (!restored.forMode(TranslationMode::Image).providerId.isEmpty()) qFatal("disabled image default rerouted");
     restored.find(second.id)->enabled = true;
