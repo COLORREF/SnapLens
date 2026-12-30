@@ -2,6 +2,7 @@
 #define SNAPLENS_OCR_OCR_ENGINE_H
 
 #include <QString>
+#include <functional>
 #include <memory>
 #include <QImage>
 #include <QMutex>
@@ -55,5 +56,9 @@ struct OcrResult {
     QString error;
 };
 OcrResult recognizeImage(const QImage& source, const QString& languages, const QString& directory);
+
+// 在后台使用独立引擎，结果仅在接收对象仍存活时回到其所属线程。
+void recognizeImageAsync(QObject* receiver, const QImage& source, const QString& languages,
+                         const QString& directory, std::function<void(const OcrResult&)> callback);
 
 #endif // SNAPLENS_OCR_OCR_ENGINE_H

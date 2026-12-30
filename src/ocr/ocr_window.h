@@ -16,27 +16,6 @@ class NotifyManager;
 class CaptureOptions;
 class ImageInput;
 
-/** @brief 后台识别任务，持有图像与配置快照，不读取界面状态。 */
-class OcrWorker : public QObject {
-    Q_OBJECT
-public:
-    explicit OcrWorker(const QImage& image, const QString& ocrLangs,
-                       const QString& tessdataDir,
-                       QObject* parent = nullptr);
-
-public slots:
-    void process();
-
-signals:
-    void finished(const QString& text);
-    void error(const QString& message);
-
-private:
-    QImage  m_image;
-    QString m_ocrLangs;
-    QString m_tessdataDir;
-};
-
 class OcrPage : public QWidget {
     Q_OBJECT
 public:

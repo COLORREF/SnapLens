@@ -1,3 +1,5 @@
+#include <QCoreApplication>
+#include <QThread>
 #include "ocr_engine.h"
 
 #include <tesseract/baseapi.h>
@@ -103,4 +105,18 @@ OcrResult recognizeImage(const QImage& source, const QString& languages, const Q
                                    int(rgb.bytesPerLine())).trimmed();
     if (text.isEmpty()) return {{}, "图片中未检测到文字"};
     return {text, {}};
+}
+
+void recognizeImageAsync(QObject* receiver, const QImage& source, const QString& languages,
+                         const QString& directory, std::function<void(const OcrResult&)> callback)
+{
+    auto result = std::make_shared<OcrResult>();
+    auto* task = QThread::create([=] { *result = recognizeImage(source, languages, directory); });
+    QObject::connect(task, &QThread::finished, receiver, [result, callback = std::move(callback)] {
+        callback(*result);
+    }, Qt::QueuedConnection);
+    QObject::connect(task, &QThread::finished, task, &QObject::deleteLater);
+    QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
+                     task, [task] { task->wait(); });
+    task->start();
 }

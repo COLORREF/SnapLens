@@ -14,36 +14,10 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSplitter>
-#include <QThread>
 #include <QVBoxLayout>
 #include <QDir>
 
 using namespace SnapUi;
-
-// ============================================================================
-// OcrWorker
-// ============================================================================
-
-OcrWorker::OcrWorker(const QImage& image, const QString& ocrLangs,
-                     const QString& tessdataDir,
-                     QObject* parent)
-    : QObject(parent)
-    , m_image(image)
-    , m_ocrLangs(ocrLangs)
-    , m_tessdataDir(tessdataDir)
-{
-}
-
-void OcrWorker::process()
-{
-    const auto result = recognizeImage(m_image, m_ocrLangs, m_tessdataDir);
-    if (result.error.isEmpty()) emit finished(result.text);
-    else emit error(result.error);
-}
-
-// ============================================================================
-// OcrWindow
-// ============================================================================
 
 OcrWindow::OcrWindow(const QPixmap& pixmap, Settings* settings,
                      NotifyManager* notifyManager, QWidget* parent)
@@ -108,8 +82,9 @@ OcrPage::OcrPage(Settings* settings, NotifyManager* notifyManager, CaptureOption
     auto* splitter = new QSplitter(Qt::Horizontal, workspace);
     splitter->setChildrenCollapsible(false);
 
-    m_input = new ImageInput(options, workspace);
-    splitter->addWidget(m_input);
+    auto* imagePanel = new ImagePanel(options, workspace);
+    splitter->addWidget(imagePanel);
+    m_input = imagePanel->input();
     connect(m_input, &ImageInput::imageChanged, this, &OcrPage::startOcr);
 
     auto* textPanel = new PanelCard("识别结果", {}, workspace);
@@ -160,22 +135,10 @@ void OcrPage::startOcr()
     setBusy(true);
     m_textEdit->setPlaceholderText("正在识别中，请稍候…");
     m_statusLabel->setText("正在本地识别 · " + langs);
-    auto* thread = new QThread();
-    auto* worker = new OcrWorker(m_input->image().toImage(), langs, dir);
-    worker->moveToThread(thread);
-
-    connect(thread, &QThread::started, worker, &OcrWorker::process);
-    connect(worker, &OcrWorker::finished, this, &OcrPage::onResult);
-    connect(worker, &OcrWorker::error, this, &OcrPage::onError);
-    // quit() 线程安全，直接调用使收尾不依赖主线程事件循环仍在运行。
-    connect(worker, &OcrWorker::finished, thread, &QThread::quit, Qt::DirectConnection);
-    connect(worker, &OcrWorker::error, thread, &QThread::quit, Qt::DirectConnection);
-    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
-
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    connect(qApp, &QCoreApplication::aboutToQuit, thread,
-            [thread] { thread->wait(); });
-    thread->start();
+    recognizeImageAsync(this, m_input->image().toImage(), langs, dir, [this](const OcrResult& result) {
+        if (result.error.isEmpty()) onResult(result.text);
+        else onError(result.error);
+    });
 }
 
 void OcrPage::onResult(const QString& text)

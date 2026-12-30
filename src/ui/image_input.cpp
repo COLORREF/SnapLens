@@ -13,31 +13,91 @@
 
 using namespace SnapUi;
 
-ImageInput::ImageInput(CaptureOptions* options, QWidget* parent)
-    : PanelCard("图片预览", {}, parent)
+ImageInput::ImageInput(QWidget* host) : QObject(host), m_host(host) {}
+
+void ImageInput::chooseFile()
+{
+    if (m_busy) return;
+    const auto path = QFileDialog::getOpenFileName(m_host, "选择图片", {},
+        "图片 (*.png *.jpg *.jpeg *.bmp);;所有文件 (*)");
+    if (!path.isEmpty()) loadFile(path);
+}
+
+bool ImageInput::loadFile(const QString& path)
+{
+    if (m_busy) return false;
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const auto image = reader.read();
+    if (image.isNull()) {
+        ElaMessageBar::error(ElaMessageBarType::TopRight, "无法打开图片", reader.errorString(), 3200, m_host);
+        return false;
+    }
+    setImage(QPixmap::fromImage(image));
+    return true;
+}
+
+bool ImageInput::accepts(const QMimeData* data)
+{
+    if (!data) return false;
+    if (data->hasImage()) return true;
+    const auto urls = data->urls();
+    return urls.size() == 1 && urls.first().isLocalFile();
+}
+
+bool ImageInput::importImage(const QMimeData* data)
+{
+    if (m_busy || !accepts(data)) return false;
+    if (!data->hasImage()) return loadFile(data->urls().first().toLocalFile());
+    const auto pixmap = qvariant_cast<QPixmap>(data->imageData());
+    if (pixmap.isNull()) return false;
+    setImage(pixmap);
+    return true;
+}
+
+void ImageInput::setImage(const QPixmap& image)
+{
+    if (m_busy) return;
+    m_image = image;
+    emit imageChanged();
+}
+
+void ImageInput::setBusy(bool busy)
+{
+    m_busy = busy;
+    emit busyChanged(busy);
+}
+
+void ImageInput::requestCapture()
+{
+    if (!m_busy) emit captureRequested(this);
+}
+
+ImagePanel::ImagePanel(CaptureOptions* options, QWidget* parent)
+    : PanelCard("图片预览", {}, parent), m_input(new ImageInput(this))
 {
     if (options) {
-        m_actions = new QWidget(this);
-        auto* row = new QHBoxLayout(m_actions);
+        auto* actions = new QWidget(this);
+        auto* row = new QHBoxLayout(actions);
         row->setContentsMargins(0, 0, 0, 0);
         row->setSpacing(8);
-        auto* choose = secondaryButton("选择图片", m_actions);
+        auto* choose = secondaryButton("选择图片", actions);
         choose->setObjectName("chooseImage");
-        auto* capture = new CaptureButton(options, "截取屏幕", m_actions);
+        auto* capture = new CaptureButton(options, "截取屏幕", actions);
         row->addWidget(choose);
         row->addWidget(capture);
-        addHeaderWidget(m_actions);
-        connect(choose, &QPushButton::clicked, this, [this] {
-            const auto path = QFileDialog::getOpenFileName(this, "选择图片", {},
-                "图片 (*.png *.jpg *.jpeg *.bmp);;所有文件 (*)");
-            if (!path.isEmpty()) loadFile(path);
+        addHeaderWidget(actions);
+        connect(choose, &QPushButton::clicked, m_input, &ImageInput::chooseFile);
+        connect(capture, &CaptureButton::captureRequested, m_input, &ImageInput::requestCapture);
+        connect(m_input, &ImageInput::busyChanged, this, [this, actions](bool busy) {
+            actions->setEnabled(!busy);
+            setAcceptDrops(!busy);
         });
-        connect(capture, &CaptureButton::captureRequested, this, [this] { emit captureRequested(this); });
         setAcceptDrops(true);
     }
 
-    m_stack = new QStackedWidget(this);
-    auto* empty = new QWidget(m_stack);
+    auto* stack = new QStackedWidget(this);
+    auto* empty = new QWidget(stack);
     auto* layout = new QVBoxLayout(empty);
     layout->setSpacing(9);
     layout->addStretch();
@@ -45,48 +105,23 @@ ImageInput::ImageInput(CaptureOptions* options, QWidget* parent)
     layout->addWidget(cardTitle("拖入图片或截取屏幕", empty), 0, Qt::AlignCenter);
     layout->addWidget(caption("PNG、JPG、BMP", empty), 0, Qt::AlignCenter);
     layout->addStretch();
-    m_stack->addWidget(empty);
-    m_preview = new ZoomableView(m_stack);
-    m_preview->setToolTip("滚轮缩放，按住拖动平移");
-    m_stack->addWidget(m_preview);
-    setContent(m_stack);
+    stack->addWidget(empty);
+    auto* preview = new ZoomableView(stack);
+    preview->setToolTip("滚轮缩放，按住拖动平移");
+    stack->addWidget(preview);
+    setContent(stack);
+    connect(m_input, &ImageInput::imageChanged, this, [this, stack, preview] {
+        stack->setCurrentWidget(preview);
+        preview->setPixmap(m_input->image());
+    });
 }
 
-bool ImageInput::loadFile(const QString& path)
+void ImagePanel::dragEnterEvent(QDragEnterEvent* event)
 {
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    const auto image = reader.read();
-    if (image.isNull()) {
-        ElaMessageBar::error(ElaMessageBarType::TopRight, "无法打开图片", reader.errorString(), 3200, this);
-        return false;
-    }
-    setImage(QPixmap::fromImage(image));
-    return true;
+    if (ImageInput::accepts(event->mimeData())) event->acceptProposedAction();
 }
 
-void ImageInput::setImage(const QPixmap& image)
+void ImagePanel::dropEvent(QDropEvent* event)
 {
-    m_image = image;
-    m_stack->setCurrentWidget(m_preview);
-    m_preview->setPixmap(image);
-    emit imageChanged();
-}
-
-void ImageInput::setBusy(bool busy)
-{
-    if (!m_actions) return;
-    m_actions->setEnabled(!busy);
-    setAcceptDrops(!busy);
-}
-
-void ImageInput::dragEnterEvent(QDragEnterEvent* event)
-{
-    const auto urls = event->mimeData()->urls();
-    if (urls.size() == 1 && urls.first().isLocalFile()) event->acceptProposedAction();
-}
-
-void ImageInput::dropEvent(QDropEvent* event)
-{
-    if (loadFile(event->mimeData()->urls().first().toLocalFile())) event->acceptProposedAction();
+    if (m_input->importImage(event->mimeData())) event->acceptProposedAction();
 }

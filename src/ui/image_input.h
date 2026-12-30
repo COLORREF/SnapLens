@@ -7,28 +7,44 @@ class CaptureOptions;
 class QStackedWidget;
 class ZoomableView;
 
-// 两个工具共享选图和预览。导入只在本地解码，不触发网络请求。
-class ImageInput : public SnapUi::PanelCard
+class QMimeData;
+
+// 截图、文件与剪贴板共用同一个输入目标，不依赖具体的预览控件。
+class ImageInput : public QObject
 {
     Q_OBJECT
 public:
-    explicit ImageInput(CaptureOptions* options, QWidget* parent);
+    explicit ImageInput(QWidget* host);
+    void chooseFile();
     bool loadFile(const QString& path);
+    static bool accepts(const QMimeData* data);
+    bool importImage(const QMimeData* data);
     void setImage(const QPixmap& image);
     const QPixmap& image() const { return m_image; }
     void setBusy(bool busy);
+    void requestCapture();
 
 signals:
     void captureRequested(ImageInput* target);
     void imageChanged();
+    void busyChanged(bool busy);
+
+private:
+    QWidget* m_host;
+    QPixmap m_image;
+    bool m_busy = false;
+};
+
+class ImagePanel : public SnapUi::PanelCard
+{
+public:
+    explicit ImagePanel(CaptureOptions* options, QWidget* parent);
+    ImageInput* input() const { return m_input; }
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
 
 private:
-    QPixmap m_image;
-    QStackedWidget* m_stack;
-    ZoomableView* m_preview;
-    QWidget* m_actions = nullptr;
+    ImageInput* m_input;
 };

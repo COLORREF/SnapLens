@@ -155,8 +155,9 @@ ImageTranslationPage::ImageTranslationPage(Settings* settings, NotifyManager* no
     auto* splitter = new QSplitter(Qt::Horizontal, workspace);
     splitter->setChildrenCollapsible(false);
 
-    m_imageInput = new ImageInput(options, workspace);
-    splitter->addWidget(m_imageInput);
+    auto* imagePanel = new ImagePanel(options, workspace);
+    splitter->addWidget(imagePanel);
+    m_imageInput = imagePanel->input();
     connect(m_imageInput, &ImageInput::imageChanged, this, [this] {
         m_waitingForAi = false;
         clearResults();
