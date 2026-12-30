@@ -53,6 +53,10 @@
 #include <QSlider>
 #include <QTreeWidget>
 #include "../translate/translation_page.h"
+#include "../translate/translation_composer.h"
+#include <QDropEvent>
+#include <QMimeData>
+#include <QTextEdit>
 #include <leptonica/allheaders.h>
 
 namespace {
@@ -1024,6 +1028,54 @@ int runRegressionChecks(QApplication& app)
 
         const auto textPath = temp.filePath("ocr-page.png");
         check(textImage.save(textPath), "cannot save OCR fixture");
+        {
+            TranslationComposer composer(&local, &captureOptions, nullptr);
+            composer.resize(470, 480);
+            composer.show();
+            auto* sourceEdit = composer.findChild<QTextEdit*>("translationSource");
+            auto* preview = composer.findChild<QToolButton*>("translationThumbnail");
+            auto* ocr = composer.findChild<QTextEdit*>("translationOcrText");
+            auto* route = composer.findChild<QComboBox*>("screenshotInput");
+            sourceEdit->setPlainText("typed content");
+            QMimeData paste;
+            paste.setImageData(textImage.toImage());
+            paste.setText("clipboard fallback must not be sent");
+            check(composer.input()->importImage(&paste) && composer.recognizing(), "clipboard image did not trigger local OCR");
+            QMimeData file;
+            file.setUrls({QUrl::fromLocalFile(textPath)});
+            QDragEnterEvent drag(QPoint(10, 10), Qt::CopyAction, &file, Qt::LeftButton, Qt::NoModifier);
+            QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &file, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(sourceEdit->viewport(), &drag);
+            QApplication::sendEvent(sourceEdit->viewport(), &drop);
+            check(drag.isAccepted() && drop.isAccepted() && preview->isVisible(), "local file drop was not accepted");
+            deadline.restart();
+            while (composer.recognizing() && deadline.elapsed() < 10000) settle(20);
+            check(composer.ocrText().contains("HELLO") && composer.text() == "typed content", "replaced OCR job corrupted draft");
+            ocr->setPlainText("corrected");
+            route->setCurrentIndex(1);
+            check(composer.sendsImage() && !ocr->isVisible(), "image route still exposed OCR editor");
+            route->setCurrentIndex(0);
+            check(composer.ocrText() == "corrected" && !composer.recognizing(), "switching route lost OCR edits");
+            preview->click();
+            settle();
+            auto* viewer = composer.findChild<QDialog*>("imageViewer");
+            check(viewer && viewer->isVisible(), "thumbnail did not open viewer");
+            if (viewer) {
+                viewer->findChild<QPushButton*>("actualSize")->click();
+                auto* view = viewer->findChild<ZoomableView*>();
+                check(view && qAbs(view->transform().m11() * view->viewport()->devicePixelRatioF() - 1.0) < 0.001,
+                      "actual size did not map pixels to monitor pixels");
+                viewer->grab().save(output + "/translation-viewer.png");
+                viewer->reject();
+            }
+            composer.findChild<QToolButton*>("removeTranslationImage")->click();
+            check(!composer.hasImage() && composer.ocrText().isEmpty() && composer.text() == "typed content",
+                  "image removal damaged typed text or retained OCR");
+            composer.input()->setImage(textImage);
+            composer.clear();
+            settle(300);
+            check(!composer.hasImage() && composer.ocrText().isEmpty() && !composer.canTranslate(), "late OCR repopulated cleared draft");
+        }
         window.show();
         window.navigation(window.property("tool.ocr").toString());
         auto* reader = window.findChild<OcrPage*>();

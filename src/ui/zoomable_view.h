@@ -15,6 +15,7 @@ public:
     explicit ZoomableView(QWidget* parent = nullptr);
     void setPixmap(const QPixmap& pixmap);
     void fitToWindow();
+    void actualSize();
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -23,7 +24,9 @@ protected:
 private:
     QGraphicsScene*      m_scene = nullptr;
     QGraphicsPixmapItem* m_pixmapItem = nullptr;
-    double               m_zoomLevel = 1.0;
+    bool m_autoFit = true;
 };
+
+void showImageViewer(const QPixmap& image, QWidget* parent);
 
 #endif

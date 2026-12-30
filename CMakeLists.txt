@@ -54,6 +54,7 @@ qt_add_executable(SnapLens WIN32
     src/ocr/ocr_window.cpp src/ocr/ocr_window.h
     src/translate/ai_request_options.cpp src/translate/ai_model_selector.cpp
     src/translate/translate_window.cpp src/translate/translation_page.cpp
+    src/translate/translation_composer.cpp src/translate/translation_composer.h
     src/translate/translator.cpp
     "${PROJECT_SOURCE_DIR}/resources/resources.qrc"
 )
