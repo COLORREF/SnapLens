@@ -52,6 +52,7 @@
 #include <QStyleOptionSlider>
 #include <QSlider>
 #include <QTreeWidget>
+#include <QSplitter>
 #include "../translate/translation_page.h"
 #include "../translate/translation_composer.h"
 #include <QDropEvent>
@@ -1027,6 +1028,23 @@ int runRegressionChecks(QApplication& app)
               && !textRoute.isBusy(), "OCR translation failed or sent pixels");
         textRoute.hide();
 
+        // 识别期间若另一个窗口换了模型，不能把原文自动交给新接收方。
+        {
+            Settings changed(local.toDict());
+            changed.setPersistenceEnabled(false);
+            const auto beforeChange = AiRequestOptions::fromSettings(changed).model;
+            lastRequest.clear();
+            TranslateWindow delayed(textImage, &changed, true);
+            auto choices = TranslationChoices::load(changed);
+            choices.model = "another-model";
+            check(choices.model != beforeChange && choices.save(changed), "could not change OCR recipient");
+            deadline.restart();
+            while (delayed.isBusy() && deadline.elapsed() < 10000) settle(20);
+            check(lastRequest.isEmpty() && !delayed.isBusy() &&
+                  delayed.findChild<QTextEdit*>("translationOcrText")->toPlainText().contains("HELLO"),
+                  "automatic OCR went to a changed recipient or lost the local draft");
+        }
+
         const auto textPath = temp.filePath("ocr-page.png");
         check(textImage.save(textPath), "cannot save OCR fixture");
         {
@@ -1253,6 +1271,95 @@ int runRegressionChecks(QApplication& app)
                 selected->setCurrentText("vision");
                 check(thinking->currentData() == "on" && thinking->isEnabled(),
                       "per-model quick thinking selection lost");
+
+                // 同一份草稿切换三种发送路径，校验实际到达本机服务的内容。
+                auto* typed = page->findChild<QTextEdit*>("translationSource");
+                auto* corrected = page->findChild<QTextEdit*>("translationOcrText");
+                auto* language = page->findChild<QComboBox*>("translationLanguage");
+                auto* layout = page->findChild<QPushButton*>("translationLayout");
+                auto* splitter = page->findChild<QSplitter*>("translationSplitter");
+                auto* markdown = page->findChild<QCheckBox*>("translationMarkdown");
+                auto* fold = page->findChild<QPushButton*>("translationThinkingToggle");
+                const auto previousPayload = payload;
+                payload = R"({"choices":[{"message":{"content":"**Result**","reasoning_content":"fixture note"}}]})";
+                auto sendDraft = [&] {
+                    lastRequest.clear();
+                    start->click();
+                    deadline.restart();
+                    while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
+                    const auto data = lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4);
+                    return QJsonDocument::fromJson(data).object().value("messages").toArray();
+                };
+                lastRequest.clear();
+                language->setCurrentText("English");
+                typed->setPlainText("additional text");
+                corrected->setPlainText("corrected OCR");
+                layout->click();
+                settle();
+                check(splitter->orientation() == Qt::Vertical && splitter->widget(1)->isAncestorOf(typed)
+                      && !settings.layout_orientation, "bottom layout did not place the composer last");
+                window.grab().save(output + "/translation-bottom.png");
+                layout->click();
+                settle();
+                check(splitter->orientation() == Qt::Horizontal && splitter->widget(0)->isAncestorOf(typed)
+                      && settings.layout_orientation && lastRequest.isEmpty(), "switching layout changed route or sent a request");
+                const auto ocrMessages = sendDraft();
+                check(ocrMessages.size() == 2 && ocrMessages.at(1).toObject()["content"].toString()
+                      == "corrected OCR\n\nadditional text" && !lastRequest.contains("image_url"),
+                      "mixed OCR draft did not send only the edited text");
+                check(fold->isVisible() && !fold->isChecked(), "reasoning should be collapsed on arrival");
+                fold->click();
+                check(page->findChild<QPlainTextEdit*>()->isVisible(), "reasoning did not expand");
+                markdown->setChecked(true);
+                check(translated->toPlainText().trimmed() == "Result", "Markdown result did not render");
+                markdown->setChecked(false);
+                check(translated->toPlainText() == "**Result**", "Markdown toggle lost original text");
+
+                lastRequest.clear();
+                method->setCurrentIndex(1);
+                typed->setFocus();
+                QKeyEvent confirm(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+                QApplication::sendEvent(typed, &confirm);
+                settle();
+                check(!page->isBusy() && lastRequest.isEmpty(), "shortcut bypassed image upload confirmation");
+                const auto mixed = sendDraft().at(0).toObject()["content"].toArray();
+                check(mixed.size() == 2 && mixed.at(0).toObject()["type"] == "image_url"
+                      && mixed.at(1).toObject()["text"].toString().contains("additional text")
+                      && !lastRequest.contains("corrected OCR"), "direct image leaked hidden OCR or omitted typed text");
+
+                page->findChild<QToolButton*>("removeTranslationImage")->click();
+                check(typed->toPlainText() == "additional text" && language->currentText() == "English",
+                      "attachment removal lost source or language");
+                QTimer::singleShot(80, page, [&] {
+                    auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if (!dialog) return;
+                    dialog->findChild<QPlainTextEdit*>("translationInstructions")->setPlainText("keep names");
+                    dialog->findChild<QPlainTextEdit*>("translationTemplate")->setPlainText("Local {target_lang} {scenario}: {source_text}");
+                    dialog->grab().save(output + "/translation-prompt.png");
+                    dialog->accept();
+                });
+                page->findChild<QPushButton*>("translationPrompt")->click();
+                typed->setPlainText("updated source");
+                const auto plain = sendDraft().at(0).toObject()["content"].toString();
+                check(plain.contains("keep names") && plain.contains("Local English") && plain.endsWith("updated source")
+                      && !lastRequest.contains("image_url"), "text edits overwrote custom prompt or leaked removed image");
+                QMetaObject::invokeMethod(page, "clearWorkspace", Qt::DirectConnection);
+                typed->setPlainText("fresh");
+                lastRequest.clear();
+                window.raise();
+                window.activateWindow();
+                typed->setFocus();
+                settle();
+                QKeyEvent translateText(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+                QApplication::sendEvent(typed, &translateText);
+                deadline.restart();
+                while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
+                const auto fresh = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4))
+                    .object()["messages"].toArray().at(0).toObject()["content"].toString();
+                check(!fresh.isEmpty(), "Ctrl+Enter did not translate the text draft");
+                check(fresh.contains("fresh") && !fresh.contains("keep names") && !fresh.contains("Local English"),
+                      "clearing the workspace retained custom instructions");
+                payload = previousPayload;
             }
         }
         settings = previousSettings;
@@ -1794,7 +1901,28 @@ int runRegressionChecks(QApplication& app)
     window.resize(900, 600);
     window.navigation(window.property("tool.translate").toString());
     settle(800);
-    window.grab().save(output + "/image-translation-small.png");
+    if (translation) {
+        QPixmap sample(560, 150);
+        sample.fill(Qt::white);
+        {
+            QPainter painter(&sample);
+            QFont font("Arial");
+            font.setPixelSize(52);
+            painter.setFont(font);
+            painter.drawText(sample.rect(), Qt::AlignCenter, "Offline mode");
+        }
+        translation->input()->setImage(sample);
+        QElapsedTimer wait;
+        wait.start();
+        while (translation->isBusy() && wait.elapsed() < 10000) settle(20);
+        window.grab().save(output + "/image-translation-small.png");
+        auto* switchLayout = translation->findChild<QPushButton*>("translationLayout");
+        switchLayout->click();
+        settle();
+        window.grab().save(output + "/translation-bottom-small.png");
+        switchLayout->click();
+        QMetaObject::invokeMethod(translation, "clearWorkspace", Qt::DirectConnection);
+    }
     window.showSettings("ai");
     settle(450);
     window.grab().save(output + "/settings-small-light.png");
