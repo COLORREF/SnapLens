@@ -216,6 +216,7 @@ QWidget* TranslationPage::buildTranslatePage()
 
     command->addStretch();
     m_aiSelector = new AiModelSelector(m_settings, commandCard);
+    connect(m_aiSelector, &AiModelSelector::settingsRequested, this, [this] { emit settingsRequested("ai"); });
     commandRoot->addWidget(m_aiSelector);
 
     m_layoutBtn = secondaryButton("上下布局", commandCard);

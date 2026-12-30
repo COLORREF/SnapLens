@@ -51,6 +51,7 @@
 #include <QScrollBar>
 #include <QStyleOptionSlider>
 #include <QSlider>
+#include <QTreeWidget>
 #include "../translate/translation_page.h"
 #include <leptonica/allheaders.h>
 
@@ -1375,6 +1376,32 @@ int runRegressionChecks(QApplication& app)
         auto* quickThinking = selector.findChild<QComboBox*>("translationThinking");
         check(quickModel && quickEffort && quickThinking, "shared translation AI controls missing");
         if (quickModel && quickEffort && quickThinking) {
+            selector.resize(212, 32);
+            selector.show();
+            settle();
+            auto* trigger = selector.findChild<QPushButton*>("translationModelButton");
+            auto* list = selector.findChild<QTreeWidget*>("translationModels");
+            auto* popup = selector.findChild<QWidget*>("translationModelPopup");
+            check(trigger && list && popup && !quickModel->isVisible(), "model menu must start collapsed");
+            if (trigger && list && popup) {
+                trigger->click();
+                settle();
+                auto* item = list->currentItem();
+                check(list->isVisible() && item && item->text(0) == "model-a", "model list lost current selection");
+                popup->grab().save(output + "/model-menu.png");
+                check(popup->palette().color(QPalette::Window).alpha() == 255,
+                      "model popup needs an opaque background in dark mode");
+                if (item) {
+                    const QPoint arrow(list->columnViewportPosition(2) + list->columnWidth(2) / 2,
+                                       list->visualItemRect(item).center().y());
+                    pressAndRelease(list->viewport(), arrow, arrow);
+                    settle();
+                    check(quickEffort->isVisible() && quickThinking->isVisible(), "model submenu did not open");
+                    popup->grab().save(output + "/model-options.png");
+                }
+                popup->hide();
+            }
+            selector.hide();
             QString quickError;
             auto body = ApiClient::buildRequestBody(selector.snapshot().toChatParams(messages), false, &quickError);
             check(quickError.isEmpty() && body["reasoning_effort"] == "max"

@@ -137,6 +137,7 @@ ImageTranslationPage::ImageTranslationPage(Settings* settings, NotifyManager* no
     connect(m_translateBtn, &QPushButton::clicked, this, &ImageTranslationPage::startTranslation);
     toolbar->addWidget(m_translateBtn);
     m_aiSelector = new AiModelSelector(m_settings, commandCard);
+    connect(m_aiSelector, &AiModelSelector::settingsRequested, this, [this] { emit settingsRequested("ai"); });
     m_translateBtn->setObjectName("screenshotTranslate");
     m_inputHint = detailText({}, commandCard);
     commandRoot->addWidget(m_inputHint);

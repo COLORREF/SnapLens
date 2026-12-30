@@ -9,6 +9,11 @@
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QLineEdit>
+#include <QHeaderView>
+#include <QScreen>
+#include <QShortcut>
+#include <QStackedWidget>
+#include <QTreeWidget>
 #include <QRegularExpression>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -37,25 +42,115 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
 {
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(8);
-    row->addWidget(SnapUi::detailText("模型", this));
-    m_model = new ElaComboBox(this);
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    setMinimumWidth(108);
+    setMaximumWidth(224);
+    m_button = SnapUi::subtleButton({}, this);
+    m_button->setObjectName("translationModelButton");
+    m_button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_button->setFixedHeight(32);
+    row->addWidget(m_button);
+    connect(m_button, &QPushButton::clicked, this, &AiModelSelector::openPopup);
+
+    m_popup = new QWidget(this, Qt::Popup);
+    m_popup->setObjectName("translationModelPopup");
+    // 弹出层没有主窗口的底色，不能直接在透明背景上使用卡片的半透明填充。
+    m_popup->setAutoFillBackground(true);
+    SnapUi::bindTheme(m_popup, [this] {
+        auto pal = m_popup->palette();
+        auto background = SnapUi::colorRail();
+        background.setAlpha(255);
+        pal.setColor(QPalette::Window, background);
+        pal.setColor(QPalette::Base, background);
+        m_popup->setPalette(pal);
+    });
+    auto* body = new QVBoxLayout(m_popup);
+    body->setContentsMargins(0, 0, 0, 0);
+    m_pages = new QStackedWidget(m_popup);
+    body->addWidget(m_pages);
+    auto* list = new SnapUi::Card(m_pages);
+    auto* listLayout = new QVBoxLayout(list);
+    listLayout->setContentsMargins(10, 10, 10, 10);
+    auto* heading = new QHBoxLayout();
+    heading->addWidget(SnapUi::cardTitle("选择模型", list), 1);
+    auto* settingsButton = SnapUi::subtleButton("AI 设置", list);
+    heading->addWidget(settingsButton);
+    listLayout->addLayout(heading);
+    connect(settingsButton, &QPushButton::clicked, this, [this] {
+        m_popup->hide();
+        emit settingsRequested();
+    });
+    m_models = new QTreeWidget(list);
+    m_models->setObjectName("translationModels");
+    m_models->setColumnCount(3);
+    m_models->setHeaderHidden(true);
+    m_models->setRootIsDecorated(false);
+    m_models->setFrameShape(QFrame::NoFrame);
+    m_models->viewport()->setAutoFillBackground(false);
+    m_models->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_models->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_models->header()->setStretchLastSection(false);
+    m_models->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_models->setColumnWidth(1, 72);
+    m_models->setColumnWidth(2, 38);
+    m_models->setUniformRowHeights(true);
+    m_models->setAccessibleName("选择模型，按右方向键调整思考模式和档位");
+    listLayout->addWidget(m_models, 1);
+    auto* custom = SnapUi::subtleButton("输入模型 ID 或调整思考和档位", list);
+    listLayout->addWidget(custom);
+    m_pages->addWidget(list);
+
+    auto* panel = new SnapUi::Card(m_pages);
+    auto* detail = new QVBoxLayout(panel);
+    auto* back = SnapUi::subtleButton("‹  返回模型列表", panel);
+    detail->addWidget(back, 0, Qt::AlignLeft);
+    detail->addWidget(SnapUi::detailText("模型", panel));
+    m_model = new ElaComboBox(panel);
     m_model->setObjectName("translationModel");
     m_model->setEditable(true);
-    m_model->setMinimumWidth(160);
     m_model->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_model->lineEdit()->setPlaceholderText("选择或输入模型");
-    row->addWidget(m_model, 8);
-    row->addWidget(SnapUi::detailText("深度思考", this));
-    m_thinking = new ElaComboBox(this);
+    m_model->lineEdit()->setPlaceholderText("选择或输入模型 ID");
+    detail->addWidget(m_model);
+    detail->addWidget(SnapUi::detailText("深度思考", panel));
+    m_thinking = new ElaComboBox(panel);
     m_thinking->setObjectName("translationThinking");
-    row->addWidget(m_thinking, 3);
-    row->addWidget(SnapUi::detailText("档位", this));
-    m_effort = new ElaComboBox(this);
+    detail->addWidget(m_thinking);
+    detail->addWidget(SnapUi::detailText("档位", panel));
+    m_effort = new ElaComboBox(panel);
     m_effort->setObjectName("translationEffort");
     m_effort->setEditable(true);
     m_effort->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    row->addWidget(m_effort, 5);
+    detail->addWidget(m_effort);
+    detail->addStretch();
+    auto* done = SnapUi::primaryButton("完成", panel);
+    detail->addWidget(done);
+    m_pages->addWidget(panel);
+    connect(done, &QPushButton::clicked, m_popup, &QWidget::hide);
+    connect(back, &QPushButton::clicked, this, &AiModelSelector::showModels);
+    connect(custom, &QPushButton::clicked, this, [this] {
+        m_pages->setCurrentIndex(1);
+        m_model->setFocus();
+        m_model->lineEdit()->selectAll();
+    });
+    auto select = [this](QTreeWidgetItem* item, bool tune) {
+        if (!item) return;
+        m_model->setCurrentIndex(m_model->findText(item->text(0)));
+        if (!tune) m_popup->hide();
+        else {
+            m_pages->setCurrentIndex(1);
+            m_model->setFocus();
+        }
+    };
+    connect(m_models, &QTreeWidget::itemClicked, this, [select](QTreeWidgetItem* item, int column) {
+        select(item, column == 2);
+    });
+    for (const auto key : {Qt::Key_Right, Qt::Key_Return, Qt::Key_Enter}) {
+        auto* shortcut = new QShortcut(QKeySequence(key), m_models);
+        shortcut->setContext(Qt::WidgetShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this, select, key] {
+            select(m_models->currentItem(), key == Qt::Key_Right);
+        });
+    }
     for (auto* combo : {m_model, m_effort}) {
         combo->setInsertPolicy(QComboBox::NoInsert);
         combo->setCompleter(nullptr);
@@ -75,6 +170,67 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
         rememberChoice("thinking", mode == "json" ? QString() : mode);
     });
     refresh();
+}
+
+void AiModelSelector::openPopup()
+{
+    refresh();
+    showModels();
+    const QRect work = m_button->screen()->availableGeometry();
+    m_popup->resize(QSize(350, 320).boundedTo(work.size()));
+    const auto anchor = m_button->mapToGlobal(QPoint());
+    const int x = anchor.x() + m_button->width() - m_popup->width();
+    const int above = anchor.y() - m_popup->height() - 6;
+    const int y = above >= work.top() ? above : anchor.y() + m_button->height() + 6;
+    m_popup->move(qBound(work.left(), x, work.right() - m_popup->width() + 1),
+                  qBound(work.top(), y, work.bottom() - m_popup->height() + 1));
+    m_popup->show();
+    m_models->setFocus();
+    if (m_models->currentItem()) m_models->scrollToItem(m_models->currentItem());
+}
+
+void AiModelSelector::showModels()
+{
+    m_models->clear();
+    const auto cache = QJsonDocument::fromJson(m_settings->ai_model_metadata.toUtf8()).object();
+    for (int i = 0; i < m_model->count(); ++i) {
+        const auto id = m_model->itemText(i);
+        const auto base = m_settings->ai_api_base;
+        const auto metadata = ModelCapabilities::cachedModel(cache, base, id);
+        const auto caps = ModelCapabilities::suggestions(metadata, base, id);
+        const QString type = !caps.imageInput ? "未声明" : *caps.imageInput ? "图文" : "仅文字";
+        auto* item = new QTreeWidgetItem(m_models, {id, type, "❯"});
+        item->setSizeHint(0, QSize(0, 34));
+        item->setTextAlignment(2, Qt::AlignCenter);
+        item->setToolTip(0, id);
+        item->setToolTip(1, "图片输入能力");
+        item->setToolTip(2, "选择此模型并调整思考和档位");
+        if (id == m_model->currentText()) m_models->setCurrentItem(item);
+    }
+    m_pages->setCurrentIndex(0);
+    m_models->setFocus();
+}
+
+void AiModelSelector::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    updateButton();
+}
+
+void AiModelSelector::updateButton()
+{
+    const auto model = m_model->currentText().trimmed();
+    const auto thinking = m_thinking->currentText();
+    const auto effort = m_effort->currentText();
+    QString title = model.isEmpty() ? QStringLiteral("选择模型") : model;
+    if (m_effort->isEnabled())
+        title += " · " + (thinking.startsWith("关闭") ? QStringLiteral("关闭") :
+                           effort != "自动" ? effort : thinking);
+    const QString full = model + "  ·  思考 " + thinking + "  ·  档位 " + effort;
+    m_button->setAccessibleName(model.isEmpty() ? title : full);
+    m_button->setToolTip(m_model->toolTip() + "\n" + full);
+    const auto label = m_button->fontMetrics().elidedText(title, Qt::ElideMiddle, qMax(55, width() - 42));
+    m_button->setText(QString(label).replace("&", "&&") + "  ⌄");
 }
 
 void AiModelSelector::refresh()
@@ -154,6 +310,7 @@ void AiModelSelector::refreshChoices()
         m_effort->setToolTip("档位来源：" + source + "。可手动输入，自动表示不发送档位。");
     }
     m_refreshing = false;
+    updateButton();
     emit modelChanged(model);
 }
 
@@ -193,6 +350,7 @@ void AiModelSelector::rememberChoice(const QString& field, const QString& value)
         ElaMessageBar::warning(ElaMessageBarType::TopRight, "保存失败", "无法保存翻译偏好，已恢复上次选择。", 3000, window());
         return;
     }
+    updateButton();
     m_savedChoices = m_settings->ai_translation_choices;
     if (m_model->findText(choices.model) < 0) {
         const QSignalBlocker blocker(m_model);

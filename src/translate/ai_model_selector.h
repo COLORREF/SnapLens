@@ -4,6 +4,9 @@
 #include <QWidget>
 
 class QComboBox;
+class QPushButton;
+class QStackedWidget;
+class QTreeWidget;
 class Settings;
 
 // 各翻译入口共享同一接口的最近模型以及每个模型的思考偏好。
@@ -16,16 +19,25 @@ public:
 
 signals:
     void modelChanged(const QString& model);
+    void settingsRequested();
 
 protected:
     void showEvent(QShowEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     bool event(QEvent* event) override;
 
 private:
+    void openPopup();
+    void showModels();
+    void updateButton();
     void refreshChoices();
     void rememberChoice(const QString& field = {}, const QString& value = {});
     void saveEdit(QComboBox* combo);
     Settings* m_settings;
+    QPushButton* m_button;
+    QWidget* m_popup;
+    QStackedWidget* m_pages;
+    QTreeWidget* m_models;
     QComboBox* m_model;
     QComboBox* m_thinking;
     QComboBox* m_effort;
