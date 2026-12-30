@@ -17,7 +17,8 @@ void checkAiProviders(QStringList& failures)
     settings.setPersistenceEnabled(false);
     const auto original = AiRequestOptions::fromSettings(settings);
     check(original.apiKey == "first-key" && original.model == "shared" && original.timeout == 65
-          && original.reasoningEffort == "low" && !settings.toDict().contains("ai_api_key"),
+          && original.reasoningEffort == "low" && !settings.toDict().contains("ai_api_key")
+          && !settings.toDict().contains("ai_reasoning_effort"),
           "legacy settings migration lost original request or duplicated key");
     SettingsView view(&settings, nullptr);
     auto* list = view.findChild<QListWidget*>("aiProviders");

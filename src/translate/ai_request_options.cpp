@@ -46,10 +46,40 @@ AiRequestOptions AiRequestOptions::forModel(const Settings& s, const AiModelRef&
     return forProvider(*p, ref.model, s.ai_stream_thinking);
 }
 
+// 模型参数仅存在于对应实例的 profile 中。编辑器、参数预览和执行路径共用同一组默认值和范围。
+AiRequestOptions AiRequestOptions::fromProfile(const QJsonObject& profile)
+{
+    AiRequestOptions o;
+    const auto mode = [&profile](const QString& field) {
+        const auto value = profile.value(field).toString();
+        return value == "on" || value == "off" ? value : QStringLiteral("auto");
+    };
+    const auto number = [&profile](const QString& field, double fallback, double low, double high) {
+        bool valid = false;
+        const auto value = profile.value(field).toVariant().toDouble(&valid);
+        return valid ? qBound(low, value, high) : fallback;
+    };
+    o.temperature = number("ai_temperature", o.temperature, 0, 2);
+    o.maxTokens = int(number("ai_max_tokens", o.maxTokens, 1, 2147483647));
+    o.topP = number("ai_top_p", o.topP, 0, 1);
+    o.frequencyPenalty = number("ai_frequency_penalty", o.frequencyPenalty, -2, 2);
+    o.presencePenalty = number("ai_presence_penalty", o.presencePenalty, -2, 2);
+    o.enabledParameters = profile.value("ai_enabled_parameters").toString();
+    o.extraBody = profile.value("ai_extra_body").toString();
+    o.thinkingFormat = profile.value("ai_thinking_format").toString(o.thinkingFormat);
+    o.maxTokensField = profile.value("ai_max_tokens_field").toString(o.maxTokensField);
+    o.seed = profile.value("ai_seed").toVariant().toInt();
+    o.doSample = mode("ai_do_sample");
+    o.thinking = mode("ai_thinking");
+    o.reasoningEffort = profile.value("ai_reasoning_effort").toString(o.reasoningEffort);
+    o.stop = parseStop(profile.value("ai_stop").toString());
+    o.streamUsage = profile.value("ai_stream_usage").toBool();
+    return o;
+}
+
 AiRequestOptions AiRequestOptions::forProvider(const AiProvider& p, const QString& model, bool stream)
 {
-    const Settings profile(p.profiles.value(aiModelProfileKey(p.base, model)).toObject());
-    AiRequestOptions o;
+    auto o = fromProfile(p.profiles.value(aiModelProfileKey(p.base, model)).toObject());
     o.providerId        = p.id;
     o.providerName      = p.name;
     o.provider          = p.type;
@@ -59,22 +89,11 @@ AiRequestOptions AiRequestOptions::forProvider(const AiProvider& p, const QStrin
     o.modelMetadata     = ModelCapabilities::cachedModel(p.metadata, p.base, model);
     o.timeout           = p.timeout;
     o.responseIdleTimeout = p.idleTimeout;
-    o.temperature       = profile.ai_temperature;
-    o.maxTokens         = profile.ai_max_tokens;
-    o.topP              = profile.ai_top_p;
-    o.frequencyPenalty  = profile.ai_frequency_penalty;
-    o.presencePenalty   = profile.ai_presence_penalty;
-    o.enabledParameters = profile.ai_enabled_parameters;
-    o.extraBody = profile.ai_extra_body;
-    o.thinkingFormat = profile.ai_thinking_format;
-    o.maxTokensField = profile.ai_max_tokens_field;
-    o.seed              = profile.ai_seed;
-    o.doSample          = profile.ai_do_sample;
     const auto choice = p.choices.value(p.endpoint()).toObject().value("models").toObject().value(model).toObject();
     o.overrideThinking = choice.contains("thinking");
     o.overrideEffort = choice.contains("effort");
-    o.thinking = choice.value("thinking").toString(profile.ai_thinking);
-    o.reasoningEffort = choice.value("effort").toString(profile.ai_reasoning_effort);
+    o.thinking = choice.value("thinking").toString(o.thinking);
+    o.reasoningEffort = choice.value("effort").toString(o.reasoningEffort);
     const auto caps = ModelCapabilities::suggestions(o.modelMetadata, o.apiBase, o.model);
     if (caps.reasoning == false) {
         o.thinking = o.reasoningEffort = "auto";
@@ -82,8 +101,6 @@ AiRequestOptions AiRequestOptions::forProvider(const AiProvider& p, const QStrin
     } else if (o.thinking != "auto" && !caps.thinkingChoices(o.provider, o.thinkingFormat).contains(o.thinking)) {
         o.thinking = "auto";
     }
-    o.stop              = AiRequestOptions::parseStop(profile.ai_stop);
-    o.streamUsage       = profile.ai_stream_usage;
     o.streamThinking    = stream;
     return o;
 }

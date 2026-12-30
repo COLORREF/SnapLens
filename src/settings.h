@@ -157,26 +157,6 @@ inline const QVector<SettingDef> SETTING_DEFS = {
     {"log_error_enabled",        true},
     // ---- AI 翻译 ----
     {"ai_target_lang",      "简体中文"},
-    {"ai_enabled_parameters", ""},
-    {"ai_extra_body", ""},
-    {"ai_thinking_format", "auto"},
-    {"ai_max_tokens_field", "auto"},
-    {"ai_temperature",      0.1,    validators::clampFloat(0.0, 2.0)},
-    {"ai_max_tokens",       4096,   validators::clampInt(1, 2147483647)},
-    {"ai_top_p",            1.0,    validators::clampFloat(0.0, 1.0)},
-    {"ai_frequency_penalty", 0.0,   validators::clampFloat(-2.0, 2.0)},
-    {"ai_presence_penalty", 0.0,    validators::clampFloat(-2.0, 2.0)},
-    {"ai_seed",             0},     // 是否发送由 ai_enabled_parameters 决定，允许显式 0
-    // 采样总开关（智谱 GLM 的 do_sample）：off 时服务商忽略 temperature/top_p；auto = 不发送，用服务商默认
-    {"ai_do_sample",        "auto", validators::oneOf({"auto", "on", "off"})},
-    // 思考（推理）开关：auto = 不发送，on/off 显式启用或禁用，不支持时由上游报告错误
-    {"ai_thinking",         "auto", validators::oneOf({"auto", "on", "off"})},
-    // 推理强度：auto = 不发送；显式档位原样发送
-    {"ai_reasoning_effort", "auto"},
-    // 停止序列：每行一个，数量限制由模型决定
-    {"ai_stop",             ""},
-    // 流式响应附带 token 用量（stream_options.include_usage）；个别服务商不支持时可关闭
-    {"ai_stream_usage",     false},
     {"ai_translation_prompt", DEFAULT_TRANSLATION_PROMPT},
     {"ai_ocr_langs",        "chi_sim+eng+jpn+kor"},
     {"ai_confirm_before_translate", false},
@@ -282,21 +262,6 @@ inline const QVector<SettingDef> SETTING_DEFS = {
     X(bool, log_warning_enabled) \
     X(bool, log_error_enabled) \
     X(QString, ai_target_lang) \
-    X(QString, ai_enabled_parameters) \
-    X(QString, ai_extra_body) \
-    X(QString, ai_thinking_format) \
-    X(QString, ai_max_tokens_field) \
-    X(double, ai_temperature) \
-    X(int, ai_max_tokens) \
-    X(double, ai_top_p) \
-    X(double, ai_frequency_penalty) \
-    X(double, ai_presence_penalty) \
-    X(int, ai_seed) \
-    X(QString, ai_do_sample) \
-    X(QString, ai_thinking) \
-    X(QString, ai_reasoning_effort) \
-    X(QString, ai_stop) \
-    X(bool, ai_stream_usage) \
     X(QString, ai_translation_prompt) \
     X(QString, ai_ocr_langs) \
     X(bool, ai_prefer_image) \
@@ -322,7 +287,7 @@ inline const QVector<SettingDef> SETTING_DEFS = {
  */
 class Settings {
 public:
-    // 从 dict 构造（所有字段由 SETTING_DEFS 驱动）
+    // 普通字段采用 SETTING_DEFS，供应商列表与场景映射由 AiCatalog 处理。
     explicit Settings(const QJsonObject& data);
 
     // 序列化

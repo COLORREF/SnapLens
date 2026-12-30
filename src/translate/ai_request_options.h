@@ -50,6 +50,7 @@ struct AiRequestOptions {
 
     /// 从配置快照提取 AI 请求参数（仅构造线程调用）。
     bool isConfigured() const;
+    static AiRequestOptions fromProfile(const QJsonObject& profile);
     static AiRequestOptions fromSettings(const Settings& s, const QString& model = {});
     static AiRequestOptions forModel(const Settings& s, const AiModelRef& ref);
     static AiRequestOptions forProvider(const AiProvider& provider, const QString& model, bool stream);

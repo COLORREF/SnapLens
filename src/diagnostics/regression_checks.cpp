@@ -2038,10 +2038,10 @@ int runRegressionChecks(QApplication& app)
     check(metadataResult.metadata["m"].toObject()["context_length"].toInt() == 128000
           && !metadataResult.metadata["plain"].toObject().contains("context_length"),
           "model metadata lost or unknown capability fabricated");
-    Settings zeroSettings(QJsonObject{{"ai_top_p", 0.0}, {"ai_reasoning_effort", "vendor-ultra"},
+    const auto zeroSettings = AiRequestOptions::fromProfile(QJsonObject{{"ai_top_p", 0.0}, {"ai_reasoning_effort", "vendor-ultra"},
                                       {"ai_max_tokens", 2000000}});
-    check(zeroSettings.ai_top_p == 0 && zeroSettings.ai_reasoning_effort == "vendor-ultra"
-          && zeroSettings.ai_max_tokens == 2000000, "settings silently altered explicit model options");
+    check(zeroSettings.topP == 0 && zeroSettings.reasoningEffort == "vendor-ultra"
+          && zeroSettings.maxTokens == 2000000, "settings silently altered explicit model options");
     payload = "data:{\"choices\":[{\"delta\":{\"content\":\"stream\"}}]}\n\ndata: [DONE]\n\n";
     QString stream;
     int partialChunks = 0;

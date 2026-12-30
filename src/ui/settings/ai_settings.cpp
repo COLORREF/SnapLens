@@ -20,6 +20,7 @@ QWidget* SettingsView::buildAiSettingsTab()
 {
     auto* page = new SettingsPage("AI 服务",
         "可添加多个账号、本地模型或兼容网关。保存设置后生效。");
+    const AiRequestOptions defaults;
     buildProviderManager(page);
     const int detailStart = page->bodyLayout()->count();
     page->addSection("连接");
@@ -111,17 +112,17 @@ QWidget* SettingsView::buildAiSettingsTab()
     auto* maxTokensCard = spinRow(
         "最大输出 Token",
         "单次输出预算，不是上下文窗口；关闭自定义时由模型决定",
-        m_settings->ai_max_tokens, 1, 2147483647, 256, QString(),
+        defaults.maxTokens, 1, 2147483647, 256, QString(),
         &m_aiMaxTokens, page);
     page->addBlock(maxTokensCard);
     m_aiMaxTokensCard = maxTokensCard;
 
     auto* timeoutCard = spinRow("连接与发送超时", "限制建立连接和发送请求的时间，不限制 AI 思考与生成总时长",
-                                30, 5, 120, 5, " 秒",
+                                defaults.timeout, 5, 120, 5, " 秒",
                                 &m_aiTimeout, page);
     page->addBlock(timeoutCard);
     page->addBlock(spinRow("响应空闲超时", "连续未收到响应数据才计时；思考文本和心跳会重置。0 表示不限，适合长推理及非流式请求",
-        0, 0, 3600, 30, " 秒", &m_aiResponseIdleTimeout, page));
+        defaults.responseIdleTimeout, 0, 3600, 30, " 秒", &m_aiResponseIdleTimeout, page));
     m_aiResponseIdleTimeout->setSpecialValueText("不限");
 
     // 高级设置：采样、惩罚项、种子、停止序列等细粒度参数默认收起，
@@ -143,7 +144,7 @@ QWidget* SettingsView::buildAiSettingsTab()
     m_aiDoSampleCombo->addItem("关闭采样（发送 false）", "off");
     m_aiDoSampleCombo->setMinimumWidth(220);
     {
-        const int idx = m_aiDoSampleCombo->findData(m_settings->ai_do_sample);
+        const int idx = m_aiDoSampleCombo->findData(defaults.doSample);
         if (idx >= 0) m_aiDoSampleCombo->setCurrentIndex(idx);
     }
     doSampleCard->addControl(m_aiDoSampleCombo);
@@ -153,26 +154,26 @@ QWidget* SettingsView::buildAiSettingsTab()
     auto* tempCard = decimalSliderRow(
         "温度 Temperature",
         "可选采样参数；只有勾选自定义才发送",
-        m_settings->ai_temperature, 0.0, 2.0, 2, QString(), &m_aiTemperature, m_aiAdvanced);
+        defaults.temperature, 0.0, 2.0, 2, QString(), &m_aiTemperature, m_aiAdvanced);
     m_aiAdvanced->addRow(tempCard);
 
     auto* topPCard = decimalSliderRow(
         "Top P（核采样）",
         "通常与温度二选一调整；只有勾选自定义才发送",
-        m_settings->ai_top_p, 0.0, 1.0, 2, QString(), &m_aiTopP, m_aiAdvanced);
+        defaults.topP, 0.0, 1.0, 2, QString(), &m_aiTopP, m_aiAdvanced);
     m_aiAdvanced->addRow(topPCard);
 
     auto* freqCard = decimalSliderRow(
         "频率惩罚 Frequency Penalty",
         "正值抑制重复用词；0 为不惩罚",
-        m_settings->ai_frequency_penalty, -2.0, 2.0, 2, QString(),
+        defaults.frequencyPenalty, -2.0, 2.0, 2, QString(),
         &m_aiFrequencyPenalty, m_aiAdvanced);
     m_aiAdvanced->addRow(freqCard);
 
     auto* presCard = decimalSliderRow(
         "存在惩罚 Presence Penalty",
         "正值鼓励引入新内容；0 为不惩罚",
-        m_settings->ai_presence_penalty, -2.0, 2.0, 2, QString(),
+        defaults.presencePenalty, -2.0, 2.0, 2, QString(),
         &m_aiPresencePenalty, m_aiAdvanced);
     m_aiAdvanced->addRow(presCard);
 
@@ -180,7 +181,7 @@ QWidget* SettingsView::buildAiSettingsTab()
                                       "勾选自定义才发送；0 也可作为显式种子",
                                       m_aiAdvanced);
     m_aiSeedEdit = new ElaLineEdit(seedCard);
-    m_aiSeedEdit->setText(QString::number(m_settings->ai_seed));
+    m_aiSeedEdit->setText(QString::number(defaults.seed));
     m_aiSeedEdit->setPlaceholderText("整数种子");
     m_aiSeedEdit->setFixedWidth(120);
     seedCard->addControl(m_aiSeedEdit);
@@ -190,7 +191,7 @@ QWidget* SettingsView::buildAiSettingsTab()
                                     "留空不发送；每行一项，数量限制由当前模型决定", m_aiAdvanced);
     m_aiStopEdit = new ElaPlainTextEdit(stopPanel);
     m_aiStopEdit->setObjectName(QStringLiteral("aiStopEdit"));
-    m_aiStopEdit->setPlainText(m_settings->ai_stop);
+    m_aiStopEdit->setPlainText(QString());
     m_aiStopEdit->setPlaceholderText("每行一个停止词，例如：\n###\n</answer>");
     m_aiStopEdit->setMinimumHeight(84);
     stopPanel->setContent(m_aiStopEdit);
@@ -200,7 +201,7 @@ QWidget* SettingsView::buildAiSettingsTab()
     auto* streamUsageCard = toggleRow(
         "流式请求附带用量统计",
         "在流式响应末尾返回 token 用量（stream_options.include_usage）",
-        m_settings->ai_stream_usage, &m_aiStreamUsage, m_aiAdvanced);
+        defaults.streamUsage, &m_aiStreamUsage, m_aiAdvanced);
     if (m_aiStreamUsage) m_aiStreamUsage->setObjectName(QStringLiteral("aiStreamUsageToggle"));
     m_aiAdvanced->addRow(streamUsageCard);
     m_aiStreamUsageRows = {streamUsageCard};
@@ -367,24 +368,24 @@ QJsonObject SettingsView::captureAiProfile() const
 
 void SettingsView::applyAiProfile(const QJsonObject& profile)
 {
-    const Settings s(profile);
-    const auto enabled = s.ai_enabled_parameters.split(',');
+    const auto s = AiRequestOptions::fromProfile(profile);
+    const auto enabled = s.enabledParameters.split(',');
     for (auto it = m_aiParameterChecks.begin(); it != m_aiParameterChecks.end(); ++it)
         it.value()->setChecked(enabled.contains(it.key()));
-    m_aiTemperature->setValue(qRound(s.ai_temperature * 100));
-    m_aiTopP->setValue(qRound(s.ai_top_p * 100));
-    m_aiFrequencyPenalty->setValue(qRound(s.ai_frequency_penalty * 100));
-    m_aiPresencePenalty->setValue(qRound(s.ai_presence_penalty * 100));
-    m_aiMaxTokens->setValue(s.ai_max_tokens);
+    m_aiTemperature->setValue(qRound(s.temperature * 100));
+    m_aiTopP->setValue(qRound(s.topP * 100));
+    m_aiFrequencyPenalty->setValue(qRound(s.frequencyPenalty * 100));
+    m_aiPresencePenalty->setValue(qRound(s.presencePenalty * 100));
+    m_aiMaxTokens->setValue(s.maxTokens);
     m_aiSeedEdit->setText(profile.value("ai_seed").isString()
-        ? profile.value("ai_seed").toString() : QString::number(s.ai_seed));
-    m_aiDoSampleCombo->setCurrentIndex(qMax(0, m_aiDoSampleCombo->findData(s.ai_do_sample)));
-    m_aiThinkingFormat->setCurrentIndex(qMax(0, m_aiThinkingFormat->findData(s.ai_thinking_format)));
-    m_aiOutputField->setCurrentIndex(qMax(0, m_aiOutputField->findData(s.ai_max_tokens_field)));
-    m_aiStopEdit->setPlainText(s.ai_stop);
+        ? profile.value("ai_seed").toString() : QString::number(s.seed));
+    m_aiDoSampleCombo->setCurrentIndex(qMax(0, m_aiDoSampleCombo->findData(s.doSample)));
+    m_aiThinkingFormat->setCurrentIndex(qMax(0, m_aiThinkingFormat->findData(s.thinkingFormat)));
+    m_aiOutputField->setCurrentIndex(qMax(0, m_aiOutputField->findData(s.maxTokensField)));
+    m_aiStopEdit->setPlainText(profile.value("ai_stop").toString());
     const QSignalBlocker usageBlocker(m_aiStreamUsage);
-    m_aiStreamUsage->setIsToggled(s.ai_stream_usage);
-    m_aiExtraBody->setPlainText(s.ai_extra_body);
+    m_aiStreamUsage->setIsToggled(s.streamUsage);
+    m_aiExtraBody->setPlainText(s.extraBody);
     m_aiRequestPreview->clear();
 }
 
