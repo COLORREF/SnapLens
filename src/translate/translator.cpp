@@ -9,8 +9,12 @@ QString TranslationRequest::defaultPrompt(const Settings& settings, Mode mode)
     if (mode == Mode::Text)
         return settings.text_translation_prompt.trimmed().isEmpty() ? DEFAULT_TEXT_TRANSLATION_PROMPT
                                                                     : settings.text_translation_prompt;
-    return settings.ai_translation_prompt.trimmed().isEmpty() ? DEFAULT_TRANSLATION_PROMPT
-                                                              : settings.ai_translation_prompt;
+    const auto& custom = settings.ai_translation_prompt;
+    if (!custom.trimmed().isEmpty() && custom != DEFAULT_TRANSLATION_PROMPT) return custom;
+    const QString input = mode == Mode::Ocr
+        ? "原文已合并为纯文字，其中可能有 OCR 识别错误。仅纠正依据上下文可以确定的错误。"
+        : "逐张按版面阅读顺序提取图片中的文字，在每张图片所在位置翻译，衔接前后文字。";
+    return DEFAULT_TRANSLATION_PROMPT + "\n" + input;
 }
 
 QString TranslationRequest::plainSource() const
@@ -28,7 +32,8 @@ QJsonArray TranslationRequest::messages(const AiRequestOptions& ai, QString& err
         error = "请填写目标语言和翻译提示词";
         return {};
     }
-    if (parts.isEmpty() || (mode != Mode::Image && plainSource().trimmed().isEmpty())) {
+    const QString source = mode == Mode::Image ? QString() : plainSource();
+    if (parts.isEmpty() || (mode != Mode::Image && source.trimmed().isEmpty())) {
         error = "翻译内容为空";
         return {};
     }
@@ -39,7 +44,6 @@ QJsonArray TranslationRequest::messages(const AiRequestOptions& ai, QString& err
     prompt.replace("{scenario}", scenario);
     if (!instructions.trimmed().isEmpty()) prompt.prepend("补充要求：" + instructions.trimmed() + "\n\n");
     if (mode == Mode::Text) {
-        const auto source = plainSource();
         if (prompt.contains("{source_text}")) prompt.replace("{source_text}", source);
         else prompt += "\n\n原文：\n" + source;
         return {QJsonObject{{"role", "user"}, {"content", prompt}}};
@@ -48,7 +52,7 @@ QJsonArray TranslationRequest::messages(const AiRequestOptions& ai, QString& err
     // 提示词独立于原文。原图直接出现在对应位置，不在文字里插入占位符。
     QJsonValue content;
     if (mode == Mode::Ocr) {
-        content = plainSource();
+        content = source;
     } else {
         const auto caps = ModelCapabilities::suggestions(ai.modelMetadata, ai.apiBase, ai.model);
         if (caps.imageInput == false) {

@@ -66,7 +66,7 @@ void MainWindow::buildUi()
 
     m_tools = {
         {"translate", "AI 翻译", "翻译文字、截图或本地图片",
-            "粘贴或拖入图片，可校订本地 OCR 结果或选择发送原图。", ElaIconType::Language,
+            "按光标位置插入多张图，逐图校订 OCR 或按顺序发送原图。", ElaIconType::Language,
             [this] {
                 m_translationPage = new TranslationPage(m_settings, m_notifyManager, m_captureOptions, this);
                 connect(m_translationPage->input(), &ImageInput::captureRequested, this, &MainWindow::imageCaptureRequested);
@@ -171,7 +171,8 @@ ImageInput* MainWindow::activeCaptureTarget() const
 {
     if (!isActiveWindow()) return nullptr;
     if (m_ocrPage->isVisible() && !m_ocrPage->isBusy()) return m_ocrPage->input();
-    if (m_translationPage->isVisible() && !m_translationPage->isBusy())
+    // 本地识别可继续排队收图，开始网络翻译后才锁定草稿。
+    if (m_translationPage->isVisible() && !m_translationPage->input()->isBusy())
         return m_translationPage->input();
     return nullptr;
 }

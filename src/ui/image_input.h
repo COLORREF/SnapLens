@@ -19,6 +19,7 @@ public:
     void setImage(const QPixmap& image);
     const QPixmap& image() const { return m_image; }
     void setBusy(bool busy);
+    bool isBusy() const { return m_busy; }
     void requestCapture();
 
 signals:
