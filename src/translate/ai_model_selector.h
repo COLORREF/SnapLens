@@ -3,6 +3,7 @@
 #include "ai_request_options.h"
 #include <QWidget>
 
+class QLineEdit;
 class QComboBox;
 class QPushButton;
 class QStackedWidget;
@@ -18,7 +19,7 @@ public:
     AiRequestOptions snapshot();
 
 signals:
-    void modelChanged(const QString& model);
+    void modelChanged(const AiModelRef& ref);
     void settingsRequested();
 
 protected:
@@ -29,15 +30,19 @@ protected:
 private:
     void openPopup();
     void showModels();
+    void filterModels();
+    void populateModels(const AiModelRef& ref);
     void updateButton();
     void refreshChoices();
-    void rememberChoice(const QString& field = {}, const QString& value = {});
+    bool rememberChoice(const QString& field = {}, const QString& value = {});
     void saveEdit(QComboBox* combo);
     Settings* m_settings;
     QPushButton* m_button;
     QWidget* m_popup;
     QStackedWidget* m_pages;
     QTreeWidget* m_models;
+    QLineEdit* m_search;
+    QComboBox* m_provider;
     QComboBox* m_model;
     QComboBox* m_thinking;
     QComboBox* m_effort;

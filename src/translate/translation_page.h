@@ -48,7 +48,7 @@ private:
     void editPrompt();
     void applyLayout(bool horizontal, double ratio);
     void saveLayout();
-    void updateModel(const QString& model);
+    void updateModel(const AiModelRef& ref);
     void updateControls();
     void clearResults();
     void renderResult();

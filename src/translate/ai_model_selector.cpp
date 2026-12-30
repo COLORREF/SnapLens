@@ -14,7 +14,7 @@
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QTreeWidget>
-#include <QRegularExpression>
+#include <utility>
 #include <QShowEvent>
 #include <QSignalBlocker>
 
@@ -80,11 +80,17 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
         m_popup->hide();
         emit settingsRequested();
     });
+    m_search = new ElaLineEdit(list);
+    m_search->setObjectName("translationModelSearch");
+    m_search->setPlaceholderText("搜索供应商或模型");
+    m_search->setClearButtonEnabled(true);
+    listLayout->addWidget(m_search);
     m_models = new QTreeWidget(list);
     m_models->setObjectName("translationModels");
     m_models->setColumnCount(3);
     m_models->setHeaderHidden(true);
-    m_models->setRootIsDecorated(false);
+    m_models->setRootIsDecorated(true);
+    m_models->setIndentation(16);
     m_models->setFrameShape(QFrame::NoFrame);
     m_models->viewport()->setAutoFillBackground(false);
     m_models->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -104,6 +110,11 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
     auto* detail = new QVBoxLayout(panel);
     auto* back = SnapUi::subtleButton("‹  返回模型列表", panel);
     detail->addWidget(back, 0, Qt::AlignLeft);
+    detail->addWidget(SnapUi::detailText("供应商", panel));
+    m_provider = new ElaComboBox(panel);
+    m_provider->setObjectName("translationProvider");
+    m_provider->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    detail->addWidget(m_provider);
     detail->addWidget(SnapUi::detailText("模型", panel));
     m_model = new ElaComboBox(panel);
     m_model->setObjectName("translationModel");
@@ -132,15 +143,35 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
         m_model->setFocus();
         m_model->lineEdit()->selectAll();
     });
+    connect(m_search, &QLineEdit::textChanged, this, &AiModelSelector::filterModels);
+    connect(m_provider, &QComboBox::currentIndexChanged, this, [this] {
+        if (m_refreshing) return;
+        const auto id = m_provider->currentData().toString();
+        const auto* p = m_settings->ai.find(id);
+        if (!p || !p->enabled) return;
+        populateModels({id, p->recentModel()});
+        if (!m_model->currentText().isEmpty()) rememberChoice();
+        refreshChoices();
+    });
     auto select = [this](QTreeWidgetItem* item, bool tune) {
         if (!item) return;
-        m_model->setCurrentIndex(m_model->findText(item->text(0)));
+        if (!item->parent()) {
+            item->setExpanded(!item->isExpanded());
+            return;
+        }
+        const AiModelRef ref{item->data(0, Qt::UserRole).toString(), item->data(0, Qt::UserRole + 1).toString()};
+        populateModels(ref);
+        if (!rememberChoice()) return;
+        refreshChoices();
         if (!tune) m_popup->hide();
         else {
             m_pages->setCurrentIndex(1);
             m_model->setFocus();
         }
     };
+    connect(m_search, &QLineEdit::returnPressed, this, [this, select] {
+        select(m_models->currentItem(), false);
+    });
     connect(m_models, &QTreeWidget::itemClicked, this, [select](QTreeWidgetItem* item, int column) {
         select(item, column == 2);
     });
@@ -156,7 +187,6 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
         combo->setCompleter(nullptr);
         connect(combo, &QComboBox::currentTextChanged, this, [this, combo] {
             if (m_refreshing) return;
-            if (combo == m_model) refreshChoices();
             // 下拉选择立即保存，手输等到完成编辑，避免把半截模型名写入历史。
             if (!combo->lineEdit()->isModified()) saveEdit(combo);
         });
@@ -175,9 +205,10 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
 void AiModelSelector::openPopup()
 {
     refresh();
+    m_search->clear();
     showModels();
     const QRect work = m_button->screen()->availableGeometry();
-    m_popup->resize(QSize(350, 320).boundedTo(work.size()));
+    m_popup->resize(QSize(398, 434).boundedTo(work.size()));
     m_popup->setAttribute(Qt::WA_NoMouseReplay);
     const auto anchor = m_button->mapToGlobal(QPoint());
     const int x = anchor.x() + m_button->width() - m_popup->width();
@@ -193,24 +224,65 @@ void AiModelSelector::openPopup()
 void AiModelSelector::showModels()
 {
     m_models->clear();
-    const auto* p = m_settings->ai.find(m_savedRef.providerId);
-    if (!p) return;
-    for (int i = 0; i < m_model->count(); ++i) {
-        const auto id = m_model->itemText(i);
-        const auto base = p->base;
-        const auto metadata = ModelCapabilities::cachedModel(p->metadata, base, id);
-        const auto caps = ModelCapabilities::suggestions(metadata, base, id);
-        const QString type = !caps.imageInput ? "未声明" : *caps.imageInput ? "图文" : "仅文字";
-        auto* item = new QTreeWidgetItem(m_models, {id, type, "❯"});
-        item->setSizeHint(0, QSize(0, 34));
-        item->setTextAlignment(2, Qt::AlignCenter);
-        item->setToolTip(0, id);
-        item->setToolTip(1, "图片输入能力");
-        item->setToolTip(2, "选择此模型并调整思考和档位");
-        if (id == m_model->currentText()) m_models->setCurrentItem(item);
+    auto* favorites = new QTreeWidgetItem(m_models, {"★  收藏"});
+    auto styleGroup = [](QTreeWidgetItem* group) {
+        group->setFirstColumnSpanned(true);
+        group->setExpanded(true);
+        group->setSizeHint(0, QSize(0, 32));
+        auto font = group->font(0);
+        font.setBold(true);
+        group->setFont(0, font);
+    };
+    styleGroup(favorites);
+    for (const auto& p : std::as_const(m_settings->ai.providers)) {
+        if (!p.enabled) continue;
+        const auto ids = p.models();
+        if (ids.isEmpty()) continue;
+        auto* group = new QTreeWidgetItem(m_models, {p.name});
+        styleGroup(group);
+        for (const auto& id : ids) {
+            const auto metadata = ModelCapabilities::cachedModel(p.metadata, p.base, id);
+            const auto caps = ModelCapabilities::suggestions(metadata, p.base, id);
+            const QString input = !caps.imageInput ? "未声明" : *caps.imageInput ? "图文" : "仅文字";
+            auto add = [&](QTreeWidgetItem* parent, const QString& text) {
+                auto* item = new QTreeWidgetItem(parent, {text, input, "❯"});
+                item->setData(0, Qt::UserRole, p.id);
+                item->setData(0, Qt::UserRole + 1, id);
+                item->setToolTip(0, p.name + " · " + id);
+                item->setToolTip(1, "图片输入能力");
+                item->setToolTip(2, "选择此模型并调整思考和档位");
+                item->setTextAlignment(2, Qt::AlignCenter);
+                if (p.id == m_savedRef.providerId && id == m_savedRef.model && parent == group)
+                    m_models->setCurrentItem(item);
+            };
+            add(group, id);
+            if (p.favorites.contains(id)) add(favorites, p.name + " · " + id);
+        }
     }
+    filterModels();
     m_pages->setCurrentIndex(0);
     m_models->setFocus();
+}
+
+void AiModelSelector::filterModels()
+{
+    const auto query = m_search->text().trimmed();
+    QTreeWidgetItem* first = nullptr;
+    for (int i = 0; i < m_models->topLevelItemCount(); ++i) {
+        auto* group = m_models->topLevelItem(i);
+        bool match = false;
+        for (int j = 0; j < group->childCount(); ++j) {
+            auto* item = group->child(j);
+            const bool show = item->toolTip(0).contains(query, Qt::CaseInsensitive);
+            item->setHidden(!show);
+            if (show && !first) first = item;
+            match |= show;
+        }
+        group->setHidden(!match);
+        if (match && !query.isEmpty()) group->setExpanded(true);
+    }
+    auto* current = m_models->currentItem();
+    if (!current || !current->parent() || current->isHidden()) m_models->setCurrentItem(first);
 }
 
 void AiModelSelector::resizeEvent(QResizeEvent* event)
@@ -228,13 +300,17 @@ void AiModelSelector::updateButton()
     if (m_effort->isEnabled())
         title += " · " + (thinking.startsWith("关闭") ? QStringLiteral("关闭") :
                            effort != "自动" ? effort : thinking);
-    const QString full = model + "  ·  思考 " + thinking + "  ·  档位 " + effort;
+    const QString full = m_provider->currentText() + " · " + model + "  ·  思考 " + thinking + "  ·  档位 " + effort;
     m_button->setAccessibleName(model.isEmpty() ? title : full);
     m_button->setToolTip(m_model->toolTip() + "\n" + full);
     const auto metrics = m_button->fontMetrics();
     const int available = qMax(55, width() - 42);
     // 先收起档位，避免长自定义档位把模型名截断到无法辨认。
     if (!model.isEmpty() && metrics.horizontalAdvance(title) > available) title = model;
+    if (!model.isEmpty() && m_provider->count() > 1) {
+        const auto name = metrics.elidedText(m_provider->currentText(), Qt::ElideRight, available * 2 / 5);
+        title = name + " · " + metrics.elidedText(model, Qt::ElideMiddle, available - metrics.horizontalAdvance(name + " · "));
+    }
     auto label = metrics.elidedText(title, Qt::ElideMiddle, available);
     m_button->setText(label.replace("&", "&&") + "  ⌄");
 }
@@ -246,15 +322,23 @@ void AiModelSelector::refresh()
     const auto* p = m_settings->ai.find(m_savedRef.providerId);
     m_savedChoices = p ? p->choices : QJsonObject{};
     m_refreshing = true;
-    const auto models = p ? p->models() : QStringList{};
-    m_model->clear();
-    for (const auto& value : models) {
-        const auto id = value.trimmed();
-        if (!id.isEmpty() && m_model->findText(id) < 0) m_model->addItem(id);
-    }
-    m_model->setCurrentIndex(m_model->findText(m_savedRef.model));
-    m_refreshing = false;
+    m_provider->clear();
+    for (const auto& provider : std::as_const(m_settings->ai.providers))
+        if (provider.enabled) m_provider->addItem(provider.name, provider.id);
+    populateModels(m_savedRef);
     refreshChoices();
+}
+
+void AiModelSelector::populateModels(const AiModelRef& ref)
+{
+    m_refreshing = true;
+    m_provider->setCurrentIndex(m_provider->findData(ref.providerId));
+    const auto* p = m_settings->ai.find(ref.providerId);
+    m_model->clear();
+    if (p && p->enabled) m_model->addItems(p->models());
+    m_model->setCurrentIndex(m_model->findText(ref.model));
+    m_model->lineEdit()->setModified(false);
+    m_refreshing = false;
 }
 
 void AiModelSelector::refreshChoices()
@@ -262,9 +346,9 @@ void AiModelSelector::refreshChoices()
     if (!m_settings) return;
     m_refreshing = true;
     const auto model = m_model->currentText().trimmed();
-    const auto options = AiRequestOptions::fromSettings(*m_settings, model);
+    const AiModelRef ref{m_provider->currentData().toString(), model};
+    const auto options = AiRequestOptions::forModel(*m_settings, ref);
     const auto caps = ModelCapabilities::suggestions(options.modelMetadata, options.apiBase, model);
-    const auto provider = getProviderConfig(options.provider);
     const auto modes = caps.thinkingChoices(options.provider, options.thinkingFormat);
     const bool supported = !model.isEmpty() && caps.reasoning != false;
     const auto extra = QJsonDocument::fromJson(options.extraBody.toUtf8()).object();
@@ -300,7 +384,7 @@ void AiModelSelector::refreshChoices()
     m_effort->setEnabled(supported);
     const QString source = caps.effortSource == ModelCapabilities::Source::Upstream ? "接口声明"
         : caps.effortSource == ModelCapabilities::Source::Documentation ? "模型文档" : "通用候选，支持情况未知";
-    m_model->setToolTip(provider.label + " · 选择或输入模型 ID，自动记住上次使用的模型");
+    m_model->setToolTip(options.providerName + " · 选择或输入模型 ID，自动记住上次使用的模型");
     if (!supported) {
         const QString reason = model.isEmpty() ? "请先选择模型" : "模型不支持深度思考";
         m_thinking->setToolTip(reason);
@@ -312,14 +396,14 @@ void AiModelSelector::refreshChoices()
     }
     m_refreshing = false;
     updateButton();
-    emit modelChanged(model);
+    emit modelChanged(ref);
 }
 
 void AiModelSelector::saveEdit(QComboBox* combo)
 {
     combo->lineEdit()->setModified(false);
     if (combo == m_model) {
-        rememberChoice();
+        if (rememberChoice()) refreshChoices();
         return;
     }
     const auto text = m_effort->currentText().trimmed();
@@ -334,12 +418,12 @@ void AiModelSelector::saveEdit(QComboBox* combo)
     }
 }
 
-void AiModelSelector::rememberChoice(const QString& field, const QString& value)
+bool AiModelSelector::rememberChoice(const QString& field, const QString& value)
 {
-    if (!m_settings) return;
-    auto choices = TranslationChoices::load(*m_settings);
+    if (!m_settings || m_provider->currentIndex() < 0) return false;
+    auto choices = TranslationChoices::load(*m_settings, m_provider->currentData().toString());
     choices.model = m_model->currentText().trimmed();
-    if (choices.model.isEmpty()) return;
+    if (choices.model.isEmpty()) return false;
     auto entry = choices.models.value(choices.model).toObject();
     if (!field.isEmpty()) {
         if (value.isEmpty()) entry.remove(field);
@@ -349,7 +433,7 @@ void AiModelSelector::rememberChoice(const QString& field, const QString& value)
     if (!choices.save(*m_settings)) {
         refresh();
         ElaMessageBar::warning(ElaMessageBarType::TopRight, "保存失败", "无法保存翻译偏好，已恢复上次选择。", 3000, window());
-        return;
+        return false;
     }
     updateButton();
     m_savedRef = m_settings->ai.selected();
@@ -359,6 +443,7 @@ void AiModelSelector::rememberChoice(const QString& field, const QString& value)
         m_model->addItem(choices.model);
         m_model->setCurrentIndex(m_model->findText(choices.model));
     }
+    return true;
 }
 
 AiRequestOptions AiModelSelector::snapshot()

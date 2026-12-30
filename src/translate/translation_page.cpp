@@ -121,7 +121,7 @@ TranslationPage::TranslationPage(Settings* settings, NotifyManager* notify,
             } else if (m_send->isEnabled()) onTranslate();
         });
     }
-    updateModel(TranslationChoices::load(*settings).model);
+    updateModel(settings->ai.selected());
 }
 
 void TranslationPage::buildHeader(QVBoxLayout* layout)
@@ -298,13 +298,13 @@ void TranslationPage::refreshSettings()
     }
 }
 
-void TranslationPage::updateModel(const QString& model)
+void TranslationPage::updateModel(const AiModelRef& ref)
 {
     if (m_service) {
         m_refreshPending = true;
         return;
     }
-    const auto ai = AiRequestOptions::fromSettings(*m_settings, model);
+    const auto ai = AiRequestOptions::forModel(*m_settings, ref);
     if (m_recipient != recipient(ai)) m_autoPending = false;
     m_recipient = recipient(ai);
     const auto caps = ModelCapabilities::suggestions(ai.modelMetadata, ai.apiBase, ai.model);

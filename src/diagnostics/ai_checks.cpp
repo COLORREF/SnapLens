@@ -2,7 +2,10 @@
 #include "settings.h"
 #include "ui/settings/settings_view.h"
 #include "translate/ai_request_options.h"
+#include "translate/ai_model_selector.h"
 #include <QListWidget>
+#include <QApplication>
+#include <QDir>
 #include <QTreeWidget>
 
 void checkAiProviders(QStringList& failures)
@@ -66,4 +69,43 @@ void checkAiProviders(QStringList& failures)
     QMetaObject::invokeMethod(&view, "onRevert", Qt::DirectConnection);
     check(list->count() == 2 && key->text() == second.key && name->text() == second.name,
           "discard failed to restore provider list or active service");
+
+    // 相同地址和模型 ID 下，菜单行仍需准确关联账号、偏好和密钥。
+    settings.ai.providers.first().favorites = {"shared"};
+    auto disabled = second.duplicate();
+    disabled.enabled = false;
+    settings.ai.providers.append(disabled);
+    AiModelSelector selector(&settings);
+    selector.show();
+    auto* tree = selector.findChild<QTreeWidget*>("translationModels");
+    auto* search = selector.findChild<QLineEdit*>("translationModelSearch");
+    auto* trigger = selector.findChild<QPushButton*>("translationModelButton");
+    if (!tree || !trigger || !search) {
+        failures << "grouped model picker missing";
+        return;
+    }
+    trigger->click();
+    QApplication::processEvents();
+    QDir().mkpath("regression");
+    tree->window()->grab().save("regression/provider-menu.png");
+    if (tree->topLevelItemCount() != 3 || tree->topLevelItem(0)->childCount() != 1
+        || tree->topLevelItem(2)->childCount() != 2) {
+        failures << "model groups, favorites or hidden models incorrect";
+        return;
+    }
+    search->setText("second");
+    check(tree->topLevelItem(1)->isHidden() && !tree->topLevelItem(2)->isHidden(),
+          "provider search did not filter accounts");
+    search->clear();
+    tree->itemClicked(tree->topLevelItem(0)->child(0), 0);
+    check(selector.snapshot().apiKey == original.apiKey, "same-name favorite selected wrong account");
+    selector.findChild<QComboBox*>("translationEffort")->setCurrentText("high");
+    trigger->click();
+    tree->itemClicked(tree->topLevelItem(2)->child(0), 0);
+    check(selector.snapshot().apiKey == second.key && selector.snapshot().reasoningEffort == "low",
+          "cross-provider switch leaked reasoning settings or credentials");
+    save();
+    check(AiRequestOptions::fromSettings(settings).apiKey == second.key
+          && AiRequestOptions::forModel(settings, {original.providerId, "shared"}).reasoningEffort == "high",
+          "stale settings draft overwrote model preferences");
 }
