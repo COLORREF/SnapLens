@@ -9,6 +9,7 @@
 #include <QTimer>
 #include <QDialog>
 #include <QTreeWidget>
+#include <QAbstractItemDelegate>
 
 void checkAiProviders(QStringList& failures)
 {
@@ -28,20 +29,48 @@ void checkAiProviders(QStringList& failures)
     auto* key = view.findChild<QLineEdit*>("aiApiKeyEdit");
     auto* base = view.findChild<QLineEdit*>("aiApiBaseEdit");
     auto* models = view.findChild<QTreeWidget*>("aiModelList");
+    auto* filter = view.findChild<QLineEdit*>("aiModelFilter");
+    auto* initial = view.findChild<QComboBox*>("aiModelCombo");
     auto* copy = view.findChild<QPushButton*>("aiCopyProvider");
     auto* add = view.findChild<QPushButton*>("aiAddProvider");
     auto* use = view.findChild<QPushButton*>("aiUseProvider");
     auto* enabled = view.findChild<ElaToggleSwitch*>("aiProviderEnabled");
-    if (!list || !name || !key || !base || !models || !copy || !add || !use || !enabled) {
+    if (!list || !name || !key || !base || !models || !filter || !initial || !copy || !add || !use || !enabled) {
         failures << "provider manager controls missing";
         return;
     }
     auto save = [&] { QMetaObject::invokeMethod(&view, "onSave", Qt::DirectConnection); };
+    const QString personal = "deepseek-v4.1-flash-个人";
+    const QString work = "deepseek-v4.1-flash-公司";
+    name->setText("DeepSeek-个人");
+    if (auto* entry = models->topLevelItem(0)) {
+        models->editItem(entry, 1);
+        auto* editor = models->findChild<QLineEdit*>();
+        if (!editor) {
+            failures << "missing display name editor";
+            return;
+        }
+        editor->setText("  " + personal + "  ");
+        models->itemDelegate()->commitData(editor);
+        models->itemDelegate()->closeEditor(editor);
+        check(entry->text(0) == "shared" && entry->text(1) == personal, "alias editor changed the model ID");
+        filter->setText("FLASH-个人");
+        check(!entry->isHidden() && models->topLevelItemCount() > 1 && models->topLevelItem(1)->isHidden(),
+              "alias search in settings failed");
+        filter->clear();
+    }
     copy->click();
     check(list->count() == 2 && key->text().isEmpty() && base->text() == original.apiBase,
           "provider duplicate did not clear secret or lost base");
-    name->setText("Second");
+    name->setText("DeepSeek-公司专用");
     key->setText("second-key");
+    if (auto* entry = models->topLevelItem(0)) {
+        check(entry->text(1).isEmpty(), "account copy reused personal alias");
+        initial->setEditText("manual-id");
+        entry->setText(1, work);
+        check(initial->currentText() == "manual-id", "editing alias overwrote manual initial model");
+        initial->setEditText("shared");
+    }
     if (auto* entry = models->topLevelItem(1)) entry->setCheckState(0, Qt::Unchecked);
     save();
     Settings restored(settings.toDict());
@@ -50,6 +79,9 @@ void checkAiProviders(QStringList& failures)
         return;
     }
     const auto second = restored.ai.providers.last();
+    check(second.modelDisplayName("shared") == work &&
+          restored.ai.providers.first().modelDisplayName("shared") == personal,
+          "provider aliases did not survive settings save and reload");
     check(second.hidden.contains("a") && !restored.ai.providers.first().hidden.contains("a")
           && second.key == "second-key" && restored.ai.activeId == original.providerId,
           "editing a different account changed the active account or model visibility");
@@ -82,6 +114,7 @@ void checkAiProviders(QStringList& failures)
     disabled.enabled = false;
     settings.ai.providers.append(disabled);
     AiModelSelector selector(&settings);
+    selector.resize(224, 32);
     selector.show();
     auto* tree = selector.findChild<QTreeWidget*>("translationModels");
     auto* search = selector.findChild<QLineEdit*>("translationModelSearch");
@@ -94,17 +127,32 @@ void checkAiProviders(QStringList& failures)
     QApplication::processEvents();
     QDir().mkpath("regression");
     tree->window()->grab().save("regression/provider-menu.png");
+    models->resize(560, 210);
+    models->grab().save("regression/provider-models.png");
     if (tree->topLevelItemCount() != 3 || tree->topLevelItem(0)->childCount() != 1
-        || tree->topLevelItem(2)->childCount() != 2) {
+        || tree->topLevelItem(1)->childCount() != 3 || tree->topLevelItem(2)->childCount() != 2) {
         failures << "model groups, favorites or hidden models incorrect";
         return;
     }
-    search->setText("second");
+    check(tree->topLevelItem(1)->child(0)->text(0) == personal && tree->topLevelItem(2)->child(0)->text(0) == work
+          && tree->topLevelItem(0)->child(0)->text(0).contains(personal)
+          && tree->topLevelItem(2)->child(0)->toolTip(0).contains("shared")
+          && trigger->text().contains("公司"), "display name, favorite or original ID missing");
+    search->setText("公司专用");
     check(tree->topLevelItem(1)->isHidden() && !tree->topLevelItem(2)->isHidden(),
           "provider search did not filter accounts");
+    search->setText("FLASH-个人");
+    check(!tree->topLevelItem(0)->isHidden() && !tree->topLevelItem(1)->isHidden() && tree->topLevelItem(2)->isHidden(),
+          "alias search did not include the favorite and its provider");
+    search->setText("shared");
+    check(!tree->topLevelItem(1)->isHidden() && !tree->topLevelItem(2)->isHidden(), "raw ID search lost aliases");
     search->clear();
     tree->itemClicked(tree->topLevelItem(0)->child(0), 0);
-    check(selector.snapshot().apiKey == original.apiKey, "same-name favorite selected wrong account");
+    const auto picked = selector.snapshot();
+    const auto body = ApiClient::buildRequestBody(picked.toChatParams(
+        QJsonArray{QJsonObject{{"role", "user"}, {"content", "test"}}}), false);
+    check(picked.apiKey == original.apiKey && body.value("model").toString() == "shared"
+          && trigger->text().contains("个人"), "favorite sent alias or selected wrong account");
     selector.findChild<QComboBox*>("translationEffort")->setCurrentText("high");
     trigger->click();
     tree->itemClicked(tree->topLevelItem(2)->child(0), 0);
@@ -125,6 +173,9 @@ void checkAiProviders(QStringList& failures)
     }
     textDefault->setCurrentIndex(textDefault->findData(original.providerId));
     imageDefault->setCurrentIndex(imageDefault->findData(second.id));
+    check(textDefault->currentText().contains(personal) && imageDefault->currentText().contains(work)
+          && imageDefault->currentData(Qt::UserRole + 1).toString() == "shared",
+          "default model label replaced the ID or used the wrong alias");
     save();
     selector.setMode(TranslationMode::Text, true);
     check(selector.snapshot().apiKey == original.apiKey, "fixed text provider ignored");

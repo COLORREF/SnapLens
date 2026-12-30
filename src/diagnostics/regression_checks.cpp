@@ -102,6 +102,13 @@ void pressAndRelease(QWidget* widget, QPoint press, QPoint release)
 
 int runRegressionChecks(QApplication& app)
 {
+    if (app.arguments().contains("--ai-only")) {
+        QStringList failures;
+        checkAiProviders(failures);
+        if (!failures.isEmpty()) qCritical().noquote() << failures.join('\n');
+        else qInfo() << "AI provider checks passed";
+        return failures.isEmpty() ? 0 : 1;
+    }
     Settings settings(Settings::defaultsDict());
     settings.setPersistenceEnabled(false);
     NotifyManager notify;

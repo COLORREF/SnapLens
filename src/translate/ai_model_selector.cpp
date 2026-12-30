@@ -3,6 +3,7 @@
 #include "providers.h"
 #include "../settings.h"
 #include "../ui/snapkit.h"
+#include "../ui/widgets/model_combo.h"
 
 #include <QComboBox>
 #include <QEvent>
@@ -10,6 +11,7 @@
 #include <QJsonDocument>
 #include <QLineEdit>
 #include <QHeaderView>
+#include <QPainter>
 #include <QScreen>
 #include <QShortcut>
 #include <QStackedWidget>
@@ -19,6 +21,19 @@
 #include <QSignalBlocker>
 
 namespace {
+class ModelTree final : public QTreeWidget {
+public:
+    using QTreeWidget::QTreeWidget;
+
+protected:
+    void drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        QTreeWidget::drawRow(painter, option, index);
+        if (!index.parent().isValid() && indexAbove(index).isValid())
+            painter->fillRect(0, option.rect.top(), viewport()->width(), 1, SnapUi::colorBorder());
+    }
+};
+
 QString thinkingLabel(const QJsonObject& body)
 {
     if (body.contains("enable_thinking") && body.contains("thinking")) return "自定义";
@@ -82,15 +97,16 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
     });
     m_search = new ElaLineEdit(list);
     m_search->setObjectName("translationModelSearch");
-    m_search->setPlaceholderText("搜索供应商或模型");
+    m_search->setPlaceholderText("搜索供应商、显示名称或模型 ID");
     m_search->setClearButtonEnabled(true);
     listLayout->addWidget(m_search);
-    m_models = new QTreeWidget(list);
+    m_models = new ModelTree(list);
     m_models->setObjectName("translationModels");
     m_models->setColumnCount(3);
     m_models->setHeaderHidden(true);
     m_models->setRootIsDecorated(true);
     m_models->setIndentation(16);
+    m_models->setTextElideMode(Qt::ElideMiddle);
     m_models->setFrameShape(QFrame::NoFrame);
     m_models->viewport()->setAutoFillBackground(false);
     m_models->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -115,11 +131,10 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
     m_provider->setObjectName("translationProvider");
     m_provider->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     detail->addWidget(m_provider);
-    detail->addWidget(SnapUi::detailText("模型", panel));
+    detail->addWidget(SnapUi::detailText("模型 ID", panel));
     m_model = new ElaComboBox(panel);
     m_model->setObjectName("translationModel");
-    m_model->setEditable(true);
-    m_model->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    SnapUi::setupModelIdCombo(m_model);
     m_model->lineEdit()->setPlaceholderText("选择或输入模型 ID");
     detail->addWidget(m_model);
     detail->addWidget(SnapUi::detailText("深度思考", panel));
@@ -248,15 +263,16 @@ void AiModelSelector::showModels()
                 auto* item = new QTreeWidgetItem(parent, {text, input, "❯"});
                 item->setData(0, Qt::UserRole, p.id);
                 item->setData(0, Qt::UserRole + 1, id);
-                item->setToolTip(0, p.name + " · " + id);
+                item->setToolTip(0, p.modelToolTip(id));
                 item->setToolTip(1, "图片输入能力");
                 item->setToolTip(2, "选择此模型并调整思考和档位");
                 item->setTextAlignment(2, Qt::AlignCenter);
                 if (p.id == m_savedRef.providerId && id == m_savedRef.model && parent == group)
                     m_models->setCurrentItem(item);
             };
-            add(group, id);
-            if (p.favorites.contains(id)) add(favorites, p.name + " · " + id);
+            const auto label = p.modelDisplayName(id);
+            add(group, label);
+            if (p.favorites.contains(id)) add(favorites, p.name + " · " + label);
         }
     }
     filterModels();
@@ -273,7 +289,9 @@ void AiModelSelector::filterModels()
         bool match = false;
         for (int j = 0; j < group->childCount(); ++j) {
             auto* item = group->child(j);
-            const bool show = item->toolTip(0).contains(query, Qt::CaseInsensitive);
+            const bool show = group->text(0).contains(query, Qt::CaseInsensitive)
+                || item->text(0).contains(query, Qt::CaseInsensitive)
+                || item->data(0, Qt::UserRole + 1).toString().contains(query, Qt::CaseInsensitive);
             item->setHidden(!show);
             if (show && !first) first = item;
             match |= show;
@@ -293,23 +311,32 @@ void AiModelSelector::resizeEvent(QResizeEvent* event)
 
 void AiModelSelector::updateButton()
 {
-    const auto model = m_model->currentText().trimmed();
+    const auto id = m_model->currentText().trimmed();
+    const auto* provider = m_settings ? std::as_const(m_settings->ai).find(m_provider->currentData().toString()) : nullptr;
+    const auto model = provider ? provider->modelDisplayName(id) : id;
     const auto thinking = m_thinking->currentText();
     const auto effort = m_effort->currentText();
     QString title = model.isEmpty() ? QStringLiteral("选择模型") : model;
     if (m_effort->isEnabled())
         title += " · " + (thinking.startsWith("关闭") ? QStringLiteral("关闭") :
                            effort != "自动" ? effort : thinking);
-    const QString full = m_provider->currentText() + " · " + model + "  ·  思考 " + thinking + "  ·  档位 " + effort;
+    const auto full = (provider ? provider->modelToolTip(id) : model) + "\n思考 " + thinking + "  ·  档位 " + effort;
     m_button->setAccessibleName(model.isEmpty() ? title : full);
-    m_button->setToolTip(m_model->toolTip() + "\n" + full);
+    m_button->setToolTip(model.isEmpty() ? title : full);
     const auto metrics = m_button->fontMetrics();
     const int available = qMax(55, width() - 42);
     // 先收起档位，避免长自定义档位把模型名截断到无法辨认。
     if (!model.isEmpty() && metrics.horizontalAdvance(title) > available) title = model;
     if (!model.isEmpty() && m_provider->count() > 1) {
-        const auto name = metrics.elidedText(m_provider->currentText(), Qt::ElideRight, available * 2 / 5);
-        title = name + " · " + metrics.elidedText(model, Qt::ElideMiddle, available - metrics.horizontalAdvance(name + " · "));
+        const auto name = m_provider->currentText();
+        const auto combined = name + " · " + model;
+        // 优先保留完整别名；未命名时保留账号后缀以区分相同的 ID。
+        if (metrics.horizontalAdvance(combined) <= available) title = combined;
+        else if (model != id) title = model;
+        else {
+            const auto prefix = metrics.elidedText(name, Qt::ElideMiddle, available * 2 / 5) + " · ";
+            title = prefix + metrics.elidedText(model, Qt::ElideMiddle, available - metrics.horizontalAdvance(prefix));
+        }
     }
     auto label = metrics.elidedText(title, Qt::ElideMiddle, available);
     m_button->setText(label.replace("&", "&&") + "  ⌄");
@@ -351,7 +378,7 @@ void AiModelSelector::populateModels(const AiModelRef& ref)
     m_provider->setCurrentIndex(m_provider->findData(ref.providerId));
     const auto* p = m_settings->ai.find(ref.providerId);
     m_model->clear();
-    if (p && p->enabled) m_model->addItems(p->models());
+    if (p && p->enabled) SnapUi::addModelIds(m_model, *p);
     m_model->setCurrentIndex(m_model->findText(ref.model));
     m_model->lineEdit()->setModified(false);
     m_refreshing = false;
