@@ -14,6 +14,33 @@
 void checkAiProviders(QStringList& failures)
 {
     auto check = [&](bool ok, const QString& message) { if (!ok) failures << message; };
+    QDir().mkpath("regression");
+    const auto previousTheme = SnapUi::currentThemeMode();
+    for (const auto theme : {SnapUi::ThemeMode::Light, SnapUi::ThemeMode::Dark}) {
+        SnapUi::applyThemeMode(theme);
+        Settings sample({{"ai_provider", "deepseek"}, {"ai_model", "deepseek-flash"}, {"ai_reasoning_effort", "max"}});
+        sample.setPersistenceEnabled(false);
+        AiModelSelector picker(&sample);
+        picker.setAttribute(Qt::WA_DontShowOnScreen);
+        picker.setAutoFillBackground(true);
+        auto palette = picker.palette();
+        palette.setColor(QPalette::Window, SnapUi::colorRail());
+        picker.setPalette(palette);
+        picker.resize(224, 32);
+        picker.show();
+        auto* button = picker.findChild<QPushButton*>("translationModelButton");
+        if (!button) {
+            failures << "missing model button";
+            break;
+        }
+        const QString suffix = theme == SnapUi::ThemeMode::Dark ? "dark" : "light";
+        picker.grab().save("regression/model-button-" + suffix + ".png");
+        picker.resize(108, 32);
+        picker.grab().save("regression/model-button-narrow-" + suffix + ".png");
+        check(!button->text().contains("⌄") && button->toolTip().contains("deepseek-flash"),
+              "model button embeds a font arrow or lost its full model ID");
+    }
+    SnapUi::applyThemeMode(previousTheme);
     Settings settings({{"ai_provider", "custom"}, {"ai_api_base", "http://localhost/v1"},
                        {"ai_api_key", "first-key"}, {"ai_model", "shared"}, {"ai_custom_models", "a,b"},
                        {"ai_timeout", 65}, {"ai_reasoning_effort", "low"}});
@@ -125,7 +152,6 @@ void checkAiProviders(QStringList& failures)
     }
     trigger->click();
     QApplication::processEvents();
-    QDir().mkpath("regression");
     tree->window()->grab().save("regression/provider-menu.png");
     models->resize(560, 210);
     models->grab().save("regression/provider-models.png");

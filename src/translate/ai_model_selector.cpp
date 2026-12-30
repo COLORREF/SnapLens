@@ -21,6 +21,35 @@
 #include <QSignalBlocker>
 
 namespace {
+class ModelButton final : public ElaPushButton {
+public:
+    explicit ModelButton(QWidget* parent) : ElaPushButton(parent)
+    {
+        setBorderRadius(5);
+        setFixedHeight(32);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    }
+
+    // ElaPushButton 居中绘制标题，两侧留出相等的空间，避免长名称挤到箭头。
+    static constexpr int ArrowInset = 15;
+    static constexpr int TextInset = ArrowInset + 4 + 6;
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        ElaPushButton::paintEvent(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto color = !isEnabled() ? ElaThemeColor(eTheme->getThemeMode(), BasicTextDisable)
+                         : isDown() ? SnapUi::colorTextSecondary() : SnapUi::colorText();
+        painter.setPen(QPen(color, 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        // 与 ElaComboBox 的下拉符号保持一致，不依赖字体基线。
+        painter.translate(isRightToLeft() ? ArrowInset : width() - ArrowInset, height() / 2.0);
+        const QPointF chevron[] = {{-4, -2}, {0, 2}, {4, -2}};
+        painter.drawPolyline(chevron, 3);
+    }
+};
+
 class ModelTree final : public QTreeWidget {
 public:
     using QTreeWidget::QTreeWidget;
@@ -60,10 +89,8 @@ AiModelSelector::AiModelSelector(Settings* settings, QWidget* parent)
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     setMinimumWidth(108);
     setMaximumWidth(224);
-    m_button = SnapUi::subtleButton({}, this);
+    m_button = new ModelButton(this);
     m_button->setObjectName("translationModelButton");
-    m_button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    m_button->setFixedHeight(32);
     row->addWidget(m_button);
     connect(m_button, &QPushButton::clicked, this, &AiModelSelector::openPopup);
 
@@ -324,7 +351,7 @@ void AiModelSelector::updateButton()
     m_button->setAccessibleName(model.isEmpty() ? title : full);
     m_button->setToolTip(model.isEmpty() ? title : full);
     const auto metrics = m_button->fontMetrics();
-    const int available = qMax(55, width() - 42);
+    const int available = width() - 2 * ModelButton::TextInset;
     // 先收起档位，避免长自定义档位把模型名截断到无法辨认。
     if (!model.isEmpty() && metrics.horizontalAdvance(title) > available) title = model;
     if (!model.isEmpty() && m_provider->count() > 1) {
@@ -338,8 +365,10 @@ void AiModelSelector::updateButton()
             title = prefix + metrics.elidedText(model, Qt::ElideMiddle, available - metrics.horizontalAdvance(prefix));
         }
     }
-    auto label = metrics.elidedText(title, Qt::ElideMiddle, available);
-    m_button->setText(label.replace("&", "&&") + "  ⌄");
+    const auto label = metrics.elidedText(title, Qt::ElideMiddle, available);
+    m_button->setText(label);
+    // Ela 直接绘制原文，别名中的 & 应原样显示，也不应注册 Alt 快捷键。
+    if (label.contains('&')) m_button->setShortcut({});
 }
 
 void AiModelSelector::setMode(TranslationMode mode, bool reset)
