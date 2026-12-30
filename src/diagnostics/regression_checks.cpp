@@ -982,7 +982,9 @@ int runRegressionChecks(QApplication& app)
             const auto result = ordered.messages(ai, error);
             const auto content = result.at(1).toObject()["content"].toArray();
             const auto system = result.at(0).toObject()["content"].toString();
-            check(error.isEmpty() && system.contains("Markdown") && system.contains("计算机 / IT")
+            const auto localPrompt = TranslationRequest::defaultPrompt(local, TranslationRequest::Mode::Ocr);
+            check(localPrompt.contains("纯文字") && !localPrompt.contains("逐张") && system.contains("逐张")
+                  && error.isEmpty() && system.contains("Markdown") && system.contains("计算机 / IT")
                   && system.contains("文字 → 图片 1 → 文字 → 图片 2 → 文字") && !system.contains("**between**"),
                   "mixed prompt omitted the reading order or merged source into the instructions");
             check(content.size() == 5 && content.at(0).toObject()["text"] == "# Head"
@@ -1004,7 +1006,7 @@ int runRegressionChecks(QApplication& app)
             Settings options(local.toDict());
             options.setPersistenceEnabled(false);
             options.ai_stream_thinking = true;
-            TranslationPage stream(&options, nullptr, nullptr, nullptr);
+            TranslateWindow stream(QPixmap(), &options, false);
             stream.resize(940, 570);
             stream.show();
             auto* fold = stream.findChild<QPushButton*>("translationThinkingToggle");
@@ -1035,9 +1037,19 @@ int runRegressionChecks(QApplication& app)
             check(previous > 0 && thinkingScroll->value() == previous, "expanding thinking missed the latest line");
             waitFor("next line\n");
             check(thinkingScroll->maximum() > previous && thinkingScroll->value() == thinkingScroll->maximum(), "thinking stopped following output");
-            thinkingScroll->setValue(4);
+            const auto point = outputEdit->viewport()->rect().center();
+            QWheelEvent upward(point, outputEdit->viewport()->mapToGlobal(point), {}, {0, 240},
+                               Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(outputEdit->viewport(), &upward);
+            const int earlier = thinkingScroll->value();
+            check(earlier < thinkingScroll->maximum(), "wheel did not pause automatic following immediately");
+            QWheelEvent downward(point, outputEdit->viewport()->mapToGlobal(point), {}, {0, -120},
+                                 Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(outputEdit->viewport(), &downward);
+            const int reading = thinkingScroll->value();
+            check(reading > earlier && reading < thinkingScroll->maximum(), "could not scroll thinking down during streaming");
             waitFor("reading\n");
-            check(thinkingScroll->value() == 4, "new thinking moved the reader away from earlier lines");
+            check(thinkingScroll->value() == reading, "new thinking moved the reader away from earlier lines");
             thinkingScroll->setValue(thinkingScroll->maximum());
             waitFor("last line");
             check(thinkingScroll->value() == thinkingScroll->maximum() && outputEdit->toPlainText() == first + next + "reading\nlast line",
@@ -1322,7 +1334,8 @@ int runRegressionChecks(QApplication& app)
                 settle();
                 check(!page->isBusy() && lastRequest.isEmpty(), "image import or thinking change auto-sent an image");
                 start->click();
-                check(window.isBusy() && !capture->isEnabled(), "busy translation allowed input replacement");
+                check(window.isBusy() && !capture->isEnabled() && page->input()->isBusy()
+                      && !window.activeCaptureTarget(), "busy translation allowed input replacement");
                 deadline.restart();
                 while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
                 const auto body = QJsonDocument::fromJson(lastRequest.mid(lastRequest.indexOf("\r\n\r\n") + 4)).object();
@@ -1344,7 +1357,12 @@ int runRegressionChecks(QApplication& app)
                 QMetaObject::invokeMethod(page, "clearWorkspace", Qt::DirectConnection);
                 QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
                 settle();
+                window.raise();
+                window.activateWindow();
+                settle(100);
                 if (target) target->setImage(textImage);
+                check(page->isBusy() && !page->input()->isBusy() && window.activeCaptureTarget() == page->input(),
+                      "shortcut could not queue another capture during local OCR");
                 auto* translated = page->findChild<QTextEdit*>("translationResult");
                 check(translated && translated->toPlainText().isEmpty(), "replaced image retained old result");
                 deadline.restart();
@@ -1432,6 +1450,15 @@ int runRegressionChecks(QApplication& app)
                 check(plain.contains("keep names") && plain.contains("Local English") && plain.endsWith("updated source")
                       && !lastRequest.contains("image_url"), "text edits overwrote custom prompt or leaked removed image");
                 QMetaObject::invokeMethod(page, "clearWorkspace", Qt::DirectConnection);
+                typed->setPlainText("## Fresh\n\n**Body** [site](https://example.invalid)");
+                auto* plainMarkdown = page->findChild<QCheckBox*>("translationSourceMarkdown");
+                auto* plainPreview = page->findChild<QTextEdit*>("translationSourcePreview");
+                const auto original = typed->toPlainText();
+                plainMarkdown->click();
+                check(plainPreview->isVisible() && plainPreview->toPlainText().contains("Body site")
+                      && !plainPreview->toPlainText().contains("**"), "pure Markdown source did not render");
+                plainMarkdown->click();
+                check(typed->toPlainText() == original, "pure Markdown preview changed the source");
                 typed->setPlainText("fresh");
                 lastRequest.clear();
                 window.raise();

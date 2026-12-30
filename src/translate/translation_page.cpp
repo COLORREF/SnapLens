@@ -9,6 +9,7 @@
 #include "ui/image_input.h"
 #include "ui/snapkit.h"
 
+#include <ElaScrollBar.h>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QScrollBar>
@@ -203,6 +204,9 @@ void TranslationPage::buildResult()
     m_think->setAccessibleName("AI 思考");
     m_think->setReadOnly(true);
     m_think->setUndoRedoEnabled(false);
+    // Ela 在滚动范围改变时会停止缓动。流式换行期间让滚轮立即生效。
+    if (auto* bar = qobject_cast<ElaScrollBar*>(m_think->verticalScrollBar()))
+        bar->setIsSmoothScroll(false);
     m_think->setMinimumHeight(45);
     m_think->hide();
     body->addWidget(m_think, 2);
