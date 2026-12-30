@@ -78,6 +78,14 @@ if(SNAPLENS_BUILD_TESTS)
     add_test(NAME ui_painting COMMAND ${CMAKE_COMMAND}
         "-DAPP_DIR=${PROJECT_SOURCE_DIR}/src" "-DELA_DIR=${PROJECT_BINARY_DIR}/ela"
         -P "${PROJECT_SOURCE_DIR}/tests/ui_painting.cmake")
+    # 使用进程内剪贴板，连续粘贴测试不接触 Windows 剪贴板。
+    if(TARGET Qt6::QOffscreenIntegrationPlugin)
+        if(SNAPLENS_QT_LINKAGE STREQUAL "STATIC")
+            qt_import_plugins(SnapLens INCLUDE Qt6::QOffscreenIntegrationPlugin)
+        endif()
+        add_test(NAME translation_paste COMMAND SnapLens -platform offscreen --ui-smoke-translation-paste)
+        set_tests_properties(translation_paste PROPERTIES TIMEOUT 20)
+    endif()
     add_test(NAME regression COMMAND SnapLens --regression-checks)
     add_test(NAME dialogs COMMAND SnapLens --ui-smoke-dialogs)
     add_test(NAME snapshots COMMAND SnapLens "--ui-snapshot-dir=${PROJECT_BINARY_DIR}/ui-snapshots")

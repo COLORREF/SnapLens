@@ -1,9 +1,12 @@
 #include "translation_edit.h"
 #include "ui/image_input.h"
 #include <QAbstractTextDocumentLayout>
+#include <QClipboard>
 #include <QDragEnterEvent>
-#include <QScrollBar>
+#include <QGuiApplication>
+#include <QKeyEvent>
 #include <QMimeData>
+#include <QScrollBar>
 
 namespace {
 bool imagePayload(const QMimeData* data)
@@ -50,6 +53,20 @@ void TranslationEdit::focusInEvent(QFocusEvent* event)
 {
     QTextEdit::focusInEvent(event);
     emit activated();
+}
+
+void TranslationEdit::keyPressEvent(QKeyEvent* event)
+{
+    // 插图会同步将焦点移到下一段。避免 QTextEdit 在按键处理结束时重新点亮旧段光标。
+    if (!isReadOnly() && event->matches(QKeySequence::Paste)) {
+        const auto* mime = QGuiApplication::clipboard()->mimeData();
+        if (mime && imagePayload(mime)) {
+            insertFromMimeData(mime);
+            event->accept();
+            return;
+        }
+    }
+    QTextEdit::keyPressEvent(event);
 }
 
 void TranslationEdit::wheelEvent(QWheelEvent* event)

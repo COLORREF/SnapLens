@@ -5,6 +5,9 @@
 #include "ui/main_window.h"
 #include "ui/settings/ocr_lang_manager.h"
 #include "translate/translation_page.h"
+#include "translate/translation_composer.h"
+#include <QClipboard>
+#include <QTextEdit>
 #include <QSplitter>
 #include "ui/settings/settings_view.h"
 #include "ui/setup_wizard.h"
@@ -85,10 +88,67 @@ void checkDownloadDialog(QWidget* modal, const QString& path, QStringList& failu
     if (activated != repo) failures << "GitHub 仓库链接未指向语言包源仓库";
 }
 
+// Ctrl+V 的按键处理结束时旧编辑框可能重新绘制插入光标，仅检查焦点不足以发现。
+int checkTranslationPaste()
+{
+    auto fail = [](const char* message) {
+        qCritical("%s", message);
+        return 1;
+    };
+    if (QGuiApplication::platformName() != "offscreen") return fail("Paste test requires an isolated clipboard");
+    QApplication::setCursorFlashTime(0);
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    settings.ai_prefer_image = true;
+    TranslationComposer composer(&settings, nullptr, nullptr);
+    composer.resize(480, 600);
+    composer.show();
+    composer.activateWindow();
+    auto* first = composer.findChild<QTextEdit*>("translationSource");
+    if (!first) return fail("Missing translation editor");
+    first->setFocus();
+    settle(&composer, 50);
+
+    QImage image(180, 50, QImage::Format_RGB32);
+    image.fill(Qt::white);
+    QGuiApplication::clipboard()->setImage(image);
+    auto paste = [&](QTextEdit* edit) {
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier);
+        QApplication::sendEvent(edit, &key);
+        settle(&composer, 30);
+        return qobject_cast<QTextEdit*>(QApplication::focusWidget());
+    };
+    auto* middle = paste(first);
+    if (!middle || middle == first || composer.imageCount() != 1)
+        return fail("First paste did not focus a new editor");
+    auto* last = paste(middle);
+    if (!last || last == middle || last == first || composer.imageCount() != 2)
+        return fail("Second paste did not focus the final editor");
+    auto render = [middle] { return middle->viewport()->grab().toImage(); };
+    const auto afterPaste = render();
+    first->setFocus();
+    const auto afterSwitch = render();
+    middle->setFocus();
+    const auto focused = render();
+    first->setFocus();
+    const auto blurred = render();
+    if (focused == blurred) return fail("Focused and inactive editor carets are indistinguishable");
+    if (afterPaste != blurred || afterSwitch != blurred)
+        return fail("Inactive editor between images retained its caret after Ctrl+V");
+
+    middle->setFocus();
+    QGuiApplication::clipboard()->setText("between");
+    if (paste(middle) != middle || middle->toPlainText() != "between" || composer.imageCount() != 2)
+        return fail("Text paste changed focus or lost the text between images");
+    return 0;
+}
+
 } // namespace
 
 std::optional<int> runUiChecks(QApplication& app)
 {
+    if (app.arguments().contains("--ui-smoke-translation-paste")) return checkTranslationPaste();
+
     // 非持久化的对话框回归检查：自动点击确认/取消及本页重置。
     // 它不调用“恢复全部默认”，因此不会改写用户实际配置。
     if (app.arguments().contains(QStringLiteral("--ui-smoke-dialogs"))) {
