@@ -5,12 +5,27 @@
 
 class Settings;
 
-// 两种翻译任务只负责生成消息。请求、取消与进度通知共用一套生命周期。
-class TranslationService : public QThread
+// OCR 模式只保存已核对的文字，只有用户选择直传才把像素交给网络任务。
+struct TranslationRequest {
+    enum class Mode { Text, Ocr, Image };
+    Mode mode = Mode::Text;
+    QString source;
+    QString ocr;
+    QImage image;
+    QString language;
+    QString scenario;
+    QString instructions;
+    QString promptTemplate;
+
+    static QString defaultPrompt(const Settings& settings, Mode mode);
+    QJsonArray messages(const AiRequestOptions& ai, QString& error) const;
+};
+
+class TranslationService final : public QThread
 {
     Q_OBJECT
 public:
-    explicit TranslationService(const AiRequestOptions& ai, QObject* parent = nullptr);
+    TranslationService(const TranslationRequest& request, const AiRequestOptions& ai);
     void requestCancel() { m_cancelFlag.store(1); }
 
 signals:
@@ -19,45 +34,9 @@ signals:
     void thinking(const QString& text);
     void error(const QString& message);
 
-protected:
-    void run() final;
-    virtual QJsonArray messages() = 0;
+private:
+    void run() override;
+    const TranslationRequest m_request;
     const AiRequestOptions m_ai;
-
-private:
     std::atomic<int> m_cancelFlag{0};
-};
-
-enum class ScreenshotInput { OcrText, Image };
-
-class TranslateService final : public TranslationService
-{
-    Q_OBJECT
-public:
-    TranslateService(const QImage& image, const QString& targetLang, const Settings& settings,
-                     const AiRequestOptions& ai, ScreenshotInput input);
-
-signals:
-    void ocrText(const QString& text);
-
-private:
-    QJsonArray messages() override;
-    QImage m_image;
-    QString m_prompt;
-    QString m_tessdataDir;
-    QString m_ocrLangs;
-    ScreenshotInput m_input;
-};
-
-class TextTranslateService final : public TranslationService
-{
-    Q_OBJECT
-public:
-    TextTranslateService(const QString& sourceText, const QString& targetLang,
-                         const QString& scenario, const QString& promptTemplate,
-                         const QString& fullPrompt, const AiRequestOptions& ai,
-                         QObject* parent = nullptr);
-private:
-    QJsonArray messages() override;
-    QString m_prompt;
 };

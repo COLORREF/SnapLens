@@ -2,7 +2,6 @@
 #include "ui/widgets/capture_button.h"
 #include "main_window.h"
 #include "../translate/translation_page.h"
-#include "../translate/translate_window.h"
 #include "../ocr/ocr_window.h"
 #include "image_input.h"
 #include "capture_options.h"
@@ -66,10 +65,14 @@ void MainWindow::buildUi()
     connect(m_settingsView, &SettingsView::settingsSaved, this, &MainWindow::settingsSaved);
 
     m_tools = {
-        {"translate", "文本翻译", "按领域与目标语言翻译文本",
-            "支持自定义 AI 服务、流式输出和专业场景。", ElaIconType::Language,
+        {"translate", "AI 翻译", "翻译文字、截图或本地图片",
+            "粘贴或拖入图片，可校订本地 OCR 结果或选择发送原图。", ElaIconType::Language,
             [this] {
-                m_translationPage = new TranslationPage(m_settings, m_notifyManager, this);
+                m_translationPage = new TranslationPage(m_settings, m_notifyManager, m_captureOptions, this);
+                connect(m_translationPage->input(), &ImageInput::captureRequested, this, &MainWindow::imageCaptureRequested);
+                connect(m_translationPage, &TranslationPage::configurationReady, this, [this] {
+                    if (m_settingsView->isVisible()) navigation(property("tool.translate").toString());
+                });
                 connect(m_translationPage, &TranslationPage::settingsRequested, this, &MainWindow::showSettings);
                 connect(this, &MainWindow::settingsSaved, m_translationPage, &TranslationPage::refreshSettings);
                 return m_translationPage;
@@ -81,18 +84,6 @@ void MainWindow::buildUi()
                 connect(m_ocrPage->input(), &ImageInput::captureRequested, this, &MainWindow::imageCaptureRequested);
                 connect(m_ocrPage, &OcrPage::settingsRequested, this, &MainWindow::showSettings);
                 return m_ocrPage;
-            }},
-        {"imageTranslate", "截图翻译", "用 AI 翻译截图或本地图片",
-            "选择发送原图或 OCR 文字，可切换模型和深度思考。", ElaIconType::CameraViewfinder,
-            [this] {
-                m_imageTranslationPage = new ImageTranslationPage(m_settings, m_notifyManager, m_captureOptions, this);
-                connect(m_imageTranslationPage->input(), &ImageInput::captureRequested, this, &MainWindow::imageCaptureRequested);
-                connect(m_imageTranslationPage, &ImageTranslationPage::settingsRequested, this, &MainWindow::showSettings);
-                connect(m_imageTranslationPage, &ImageTranslationPage::configurationReady, this, [this] {
-                    if (m_settingsView->isVisible()) navigation(property("tool.imageTranslate").toString());
-                });
-                connect(this, &MainWindow::settingsSaved, m_imageTranslationPage, &ImageTranslationPage::refreshSettings);
-                return m_imageTranslationPage;
             }},
     };
     QWidget* homePage = buildHomePage();
@@ -168,7 +159,7 @@ QWidget* MainWindow::buildHomePage()
 void MainWindow::layoutHomeCards()
 {
     if (!m_homeGrid) return;
-    const int columns = width() >= 1140 ? 3 : 2;
+    const int columns = qMin(int(m_homeCards.size()), width() >= 1140 ? 3 : 2);
     while (auto* item = m_homeGrid->takeAt(0)) delete item;
     for (int i = 0; i < m_homeCards.size(); ++i)
         m_homeGrid->addWidget(m_homeCards[i], i / columns, i % columns);
@@ -180,8 +171,8 @@ ImageInput* MainWindow::activeCaptureTarget() const
 {
     if (!isActiveWindow()) return nullptr;
     if (m_ocrPage->isVisible() && !m_ocrPage->isBusy()) return m_ocrPage->input();
-    if (m_imageTranslationPage->isVisible() && !m_imageTranslationPage->isBusy())
-        return m_imageTranslationPage->input();
+    if (m_translationPage->isVisible() && !m_translationPage->isBusy())
+        return m_translationPage->input();
     return nullptr;
 }
 
@@ -196,7 +187,6 @@ bool MainWindow::confirmExit()
 void MainWindow::prepareForQuit()
 {
     if (m_translationPage) m_translationPage->prepareForQuit();
-    if (m_imageTranslationPage) m_imageTranslationPage->prepareForQuit();
     hide();
 }
 
@@ -231,8 +221,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
 bool MainWindow::isBusy() const
 {
     return (m_translationPage && m_translationPage->isBusy())
-        || (m_ocrPage && m_ocrPage->isBusy())
-        || (m_imageTranslationPage && m_imageTranslationPage->isBusy());
+        || (m_ocrPage && m_ocrPage->isBusy());
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event)

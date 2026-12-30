@@ -361,7 +361,7 @@ void SettingsView::refreshAiPage()
     const auto info = ModelCapabilities::cachedModel(m_aiMetadata, m_aiApiBaseEdit->text(),
                                                     m_aiModelCombo->currentText());
     const auto caps = ModelCapabilities::suggestions(info, m_aiApiBaseEdit->text(), m_aiModelCombo->currentText());
-    hint += !caps.imageInput ? "\n图片输入：未声明，可在截图翻译中手动选择直传。"
+    hint += !caps.imageInput ? "\n图片输入：未声明，可在 AI 翻译中手动选择直传。"
         : !*caps.imageInput ? "\n图片输入：接口声明不支持。"
         : caps.imageSource == ModelCapabilities::Source::Upstream ? "\n图片输入：接口声明支持。" : "\n图片输入：官方模型文档支持。";
     const bool upstreamEfforts = caps.effortSource == ModelCapabilities::Source::Upstream;

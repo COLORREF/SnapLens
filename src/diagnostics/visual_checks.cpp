@@ -5,6 +5,7 @@
 #include "ui/main_window.h"
 #include "ui/settings/ocr_lang_manager.h"
 #include "translate/translation_page.h"
+#include <QSplitter>
 #include "ui/settings/settings_view.h"
 #include "ui/setup_wizard.h"
 #include "ui/snapkit.h"
@@ -109,15 +110,17 @@ std::optional<int> runUiChecks(QApplication& app)
             if (eTheme->getThemeMode() == initialTheme) {
                 ok = false; failureCode |= 1; failures << "向导主题按钮未切换";
             }
-            auto* panel = window->findChild<PivotPanel*>();
-            if (panel) {
-                const bool wasMerged = panel->isMerged();
-                auto* tabs = panel->findChild<ElaTabWidget*>();
-                if (tabs) QMetaObject::invokeMethod(tabs->getTabBar(), "tabBarDoubleClicked",
-                                                    Q_ARG(int, 0));
-                if (panel->isMerged() == wasMerged) {
-                    ok = false; failures << "页签双击未切换合并状态";
+            auto* layoutButton = window->findChild<QPushButton*>("translationLayout");
+            auto* splitter = window->findChild<QSplitter*>("translationSplitter");
+            if (layoutButton && splitter) {
+                const auto orientation = splitter->orientation();
+                layoutButton->click();
+                if (splitter->orientation() == orientation) {
+                    ok = false; failures << "翻译布局未切换";
                 }
+                layoutButton->click();
+            } else {
+                ok = false; failures << "缺少翻译布局控件";
             }
             QDir().mkpath("regression");
             auto clickModal = [&app, &ok, &failures](const QString& choice, bool remember = false, QString path = {}) {

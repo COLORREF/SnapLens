@@ -641,7 +641,7 @@ QWidget* SettingsView::buildTranslateTab()
     auto* page = new SettingsPage("翻译", "默认目标语言、翻译行为与提示词模板。");
 
     page->addSection("默认行为");
-    auto* langCard = new SettingsCard("默认目标语言", "截图翻译页面和独立窗口预选的语言", page);
+    auto* langCard = new SettingsCard("默认目标语言", "AI 翻译页面和截图工具栏弹窗预选的语言", page);
     m_aiTargetLangCombo = new ElaComboBox(langCard);
     m_aiTargetLangCombo->setEditable(true);
     m_aiTargetLangCombo->addItems({
@@ -657,7 +657,7 @@ QWidget* SettingsView::buildTranslateTab()
     langCard->addControl(m_aiTargetLangCombo);
     page->addBlock(langCard);
 
-    page->addBlock(toggleRow("截图翻译优先发送图片",
+    page->addBlock(toggleRow("图片翻译优先发送原图",
                              "发送完整图片前需手动确认。模型明确不支持图片时，自动切换为发送 OCR 文字。",
                              m_settings->ai_prefer_image, &m_aiPreferImage, page));
     m_aiPreferImage->setObjectName("aiPreferImage");
@@ -666,15 +666,15 @@ QWidget* SettingsView::buildTranslateTab()
                              m_settings->ai_confirm_before_translate,
                              &m_aiConfirmBefore, page));
     page->addBlock(toggleRow("流式显示译文与思考过程",
-                             "生成过程中更新译文，模型返回的推理内容会显示在「AI 思考」页签",
+                             "生成过程中更新译文，模型返回思考内容时可展开查看",
                              m_settings->ai_stream_thinking,
                              &m_aiStreamThinking, page));
     connect(m_aiStreamThinking, &ElaToggleSwitch::toggled, m_aiRequestPreview, &QPlainTextEdit::clear);
 
     page->addSection("提示词", "占位符会在翻译时被替换，可按需微调语气与术语偏好。");
     {
-        auto* panel = new PanelCard("截图翻译提示词",
-                                    "占位符：{target_lang} 目标语言", page);
+        auto* panel = new PanelCard("图片翻译提示词",
+                                    "占位符：{target_lang} 目标语言、{scenario} 翻译场景", page);
         m_aiPromptEdit = new ElaPlainTextEdit(panel);
         m_aiPromptEdit->setPlainText(m_settings->ai_translation_prompt);
         m_aiPromptEdit->setPlaceholderText(QString::fromUtf8(DEFAULT_TRANSLATION_PROMPT));

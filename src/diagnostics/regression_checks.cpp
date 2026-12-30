@@ -119,10 +119,11 @@ int runRegressionChecks(QApplication& app)
     check(QFile::exists(":/include/Font/ElaAwesome.ttf"), "embedded Ela icon font missing");
     const QString output = QDir::current().filePath("regression");
     QDir().mkpath(output);
-    check(window.findChildren<QPushButton*>("homeToolCard").size() == 3 &&
+    check(window.findChildren<QPushButton*>("homeToolCard").size() == 2 &&
           !window.property("tool.ocr").toString().isEmpty() &&
-          !window.property("tool.imageTranslate").toString().isEmpty(),
-          "home must offer text translation, OCR and screenshot translation");
+          !window.property("tool.translate").toString().isEmpty() &&
+          window.findChildren<TranslationPage*>().size() == 1,
+          "home must offer one unified translation page and offline OCR");
     window.grab().save(output + "/home.png");
     const auto buttons = window.findChildren<CaptureButton*>();
     check(buttons.size() == 3, "capture split buttons missing");
@@ -939,7 +940,7 @@ int runRegressionChecks(QApplication& app)
         vision.show();
         settle();
         auto* input = vision.findChild<QComboBox*>("screenshotInput");
-        auto* send = vision.findChild<QPushButton*>("screenshotTranslate");
+        auto* send = vision.findChild<QPushButton*>("startTranslation");
         check(send && input && input->currentIndex() == 1 && !vision.isBusy() && lastRequest.isEmpty(),
               "screenshot sent without explicit confirmation or image option unavailable");
         local.ai_model = "new-model";
@@ -960,7 +961,7 @@ int runRegressionChecks(QApplication& app)
               && !lastRequest.toLower().contains("\nauthorization:"),
               "keyless image translation did not preserve selected pixels, target or auth");
         bool sawText = false;
-        for (auto* field : vision.findChildren<QPlainTextEdit*>())
+        for (auto* field : vision.findChildren<QTextEdit*>("translationResult"))
             if (field->isVisible() && field->toPlainText() == "hello") sawText = true;
         check(sawText, "image translation result did not reach the window");
         vision.grab().save(output + "/vision.png");
@@ -1113,13 +1114,15 @@ int runRegressionChecks(QApplication& app)
             initial.ai_stream_thinking = false;
             MainWindow firstRun(&initial);
             firstRun.show();
-            firstRun.navigation(firstRun.property("tool.imageTranslate").toString());
+            firstRun.navigation(firstRun.property("tool.translate").toString());
             settle(800);
-            auto* page = firstRun.findChild<ImageTranslationPage*>();
+            auto* page = firstRun.findChild<TranslationPage*>();
             auto* view = firstRun.settingsView();
-            auto* start = page->findChild<QPushButton*>("screenshotTranslate");
+            auto* start = page->findChild<QPushButton*>("startTranslation");
             lastRequest.clear();
             page->input()->setImage(textImage);
+            deadline.restart();
+            while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
             start->click();
             settle(800);
             check(view->isVisible() && lastRequest.isEmpty(), "missing configuration did not open settings");
@@ -1147,16 +1150,10 @@ int runRegressionChecks(QApplication& app)
                       && effort->currentText() == effortName, "shared thinking/effort display stale");
             };
             checkSelection(page, "on", "high");
-            auto* textPage = firstRun.findChild<TranslationPage*>();
-            firstRun.navigation(firstRun.property("tool.translate").toString());
-            settle(800);
-            auto* toolbar = textPage->findChild<AiModelSelector*>()->parentWidget();
-            check(textPage->isVisible() && toolbar->height() < 120, "text translation toolbar is not compact");
-            checkSelection(textPage, "on", "high");
+            auto* toolbar = page->findChild<AiModelSelector*>();
+            check(page->isVisible() && toolbar->height() <= 36, "translation menu is not compact");
             firstRun.grab(QRect(toolbar->mapTo(&firstRun, QPoint()), toolbar->size()))
                 .save(output + "/translation-toolbar.png");
-            firstRun.navigation(firstRun.property("tool.imageTranslate").toString());
-            settle(800);
             TranslateWindow popup(textImage, &initial, false);
             checkSelection(&popup, "on", "high");
             if (initial.ai_api_base == base) start->click();
@@ -1202,14 +1199,14 @@ int runRegressionChecks(QApplication& app)
             {providerEndpoint(base, "models").toString(), QJsonObject{{"models", pageModels}}}
         }).toJson());
         window.settingsSaved();
-        window.navigation(window.property("tool.imageTranslate").toString());
-        auto* page = window.findChild<ImageTranslationPage*>();
+        window.navigation(window.property("tool.translate").toString());
+        auto* page = window.findChild<TranslationPage*>();
         deadline.restart();
         while (page && !page->isVisible() && deadline.elapsed() < 2000) settle(20);
         check(page && page->isVisible(), "image translation navigation failed");
         if (page) {
             auto* method = page->findChild<QComboBox*>("screenshotInput");
-            auto* start = page->findChild<QPushButton*>("screenshotTranslate");
+            auto* start = page->findChild<QPushButton*>("startTranslation");
             auto* selected = page->findChild<QComboBox*>("translationModel");
             auto* thinking = page->findChild<QComboBox*>("translationThinking");
             auto* capture = page->findChild<CaptureButton*>();
@@ -1242,8 +1239,10 @@ int runRegressionChecks(QApplication& app)
                 QObject::disconnect(route);
                 check(target == page->input(), "image translation capture target missing");
                 if (target) target->setImage(textImage);
-                for (auto* field : page->findChildren<QPlainTextEdit*>())
-                    check(field->toPlainText().isEmpty(), "replaced image retained old result");
+                auto* translated = page->findChild<QTextEdit*>("translationResult");
+                check(translated && translated->toPlainText().isEmpty(), "replaced image retained old result");
+                deadline.restart();
+                while (page->isBusy() && deadline.elapsed() < 10000) settle(20);
                 check(lastRequest.isEmpty() && !page->isBusy(), "capture automatically contacted model");
                 start->click();
                 deadline.restart();
@@ -1694,10 +1693,13 @@ int runRegressionChecks(QApplication& app)
         ai.timeout = 2;
         ai.maxTokens = 128;
         ai.streamThinking = true;
-        TextTranslateService service("fixture", "English", "general", "{source_text}", {},
-            ai);
+        TranslationRequest request;
+        request.source = "fixture";
+        request.language = "English";
+        request.promptTemplate = "{source_text}";
+        TranslationService service(request, ai);
         int errors = 0;
-        QObject::connect(&service, &TextTranslateService::error, &window,
+        QObject::connect(&service, &TranslationService::error, &window,
                          [&](const QString&) { ++errors; });
         service.start();
         QElapsedTimer deadline;
@@ -1729,8 +1731,8 @@ int runRegressionChecks(QApplication& app)
     settings.close_to_tray = QVariant();
     window.show();
     if (translation) {
-        for (auto* editor : translation->findChildren<QPlainTextEdit*>())
-            if (editor->placeholderText().startsWith("输入或粘贴")) editor->setPlainText("fixture source");
+        QMetaObject::invokeMethod(translation, "clearWorkspace", Qt::DirectConnection);
+        translation->findChild<QTextEdit*>("translationSource")->setPlainText("fixture source");
         QMetaObject::invokeMethod(translation, "onTranslate", Qt::DirectConnection);
         settle(150);
         check(window.isBusy(), "translation fixture did not start");
@@ -1790,7 +1792,7 @@ int runRegressionChecks(QApplication& app)
     window.show();
     SnapUi::applyThemeMode(SnapUi::ThemeMode::Light);
     window.resize(900, 600);
-    window.navigation(window.property("tool.imageTranslate").toString());
+    window.navigation(window.property("tool.translate").toString());
     settle(800);
     window.grab().save(output + "/image-translation-small.png");
     window.showSettings("ai");
@@ -1811,7 +1813,7 @@ int runRegressionChecks(QApplication& app)
         settle(600);
         auto* screenshotControls = screenshot.findChild<AiModelSelector*>();
         check(screenshotControls && screenshotControls->isVisible(), "screenshot translation controls are missing or hidden behind an empty page");
-        check(!screenshot.isBusy(), "screenshot quick controls triggered an unsolicited AI request");
+        check(!screenshot.isBusy(), "screenshot quick controls did not finish local OCR");
         screenshot.grab().save(output + "/screenshot-translate-small-light.png");
         screenshot.hide();
     }
