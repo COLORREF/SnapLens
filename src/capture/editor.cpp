@@ -8,6 +8,20 @@
 
 namespace Capture {
 namespace {
+Watermark normalizedWatermark(Watermark value)
+{
+    value.text = value.text.left(Watermark::MaxTextLength).trimmed();
+    if (!value.text.isEmpty() && value.text.back().isHighSurrogate()) value.text.chop(1);
+    for (auto& ch : value.text)
+        if (ch.isSpace()) ch = QLatin1Char(' ');
+    const auto clamp = [](int n, SizeRange range) { return qBound(range.minimum, n, range.maximum); };
+    value.fontSize = clamp(value.fontSize, Watermark::FontSize);
+    value.opacity = clamp(value.opacity, Watermark::Opacity);
+    value.angle = clamp(value.angle, Watermark::Angle);
+    value.spacing = clamp(value.spacing, Watermark::Spacing);
+    return value;
+}
+
 int opacityOfHighlights(const QList<Mark>& marks)
 {
     for (const auto& mark : marks)
@@ -257,6 +271,12 @@ void Mark::translate(QPoint delta)
 
 Editor::Editor(QSize pixels, qreal scale) : m_screen(QPoint(), pixels), m_scale(scale) {}
 
+const Watermark* Editor::watermark() const
+{
+    const auto& value = m_previewWatermark ? m_previewWatermark : m_scene.watermark;
+    return value && !value->text.isEmpty() ? &*value : nullptr;
+}
+
 const Mark* Editor::selected() const
 {
     return m_selected < 0 ? nullptr : &marks().at(m_selected);
@@ -278,6 +298,7 @@ bool Editor::hasPrivacy() const
 
 void Editor::clear()
 {
+    cancelWatermarkPreview();
     m_scene = {};
     m_before = {};
     m_undo.clear();
@@ -363,7 +384,8 @@ Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
     if (auto edge = markEdges(point)) return resizeCursor(edge);
     if (!crop().contains(point)) return Qt::CrossCursor;
     if (tool == Tool::Text) return Qt::IBeamCursor;
-    if (tool == Tool::Select) return hit(point) >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor;
+    if (tool == Tool::Select || tool == Tool::Watermark)
+        return hit(point) >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor;
     if (onSelectedSegment(point, tool)) return Qt::SizeAllCursor;
     return Qt::CrossCursor;
 }
@@ -371,6 +393,7 @@ Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
 bool Editor::press(QPoint point, Tool tool, Style style)
 {
     if (busy()) return true;
+    if (tool == Tool::Watermark) tool = Tool::Select;
     m_origin = point;
     const auto frame = frameHit(crop(), m_screen, m_scale, point);
     if (frame.resize || frame.move) {
@@ -619,6 +642,29 @@ void Editor::setText(QPoint point, const QString& text, Style style, bool replac
     m_scene.marks[m_selected].paintClip = crop();
 }
 
+void Editor::previewWatermark(const Watermark& value)
+{
+    m_previewWatermark = normalizedWatermark(value);
+}
+
+void Editor::setWatermark(const Watermark& value)
+{
+    auto next = normalizedWatermark(value);
+    cancelWatermarkPreview();
+    // 空输入只结束预览，已有水印必须显式移除。
+    if (next.text.isEmpty() || m_scene.watermark == next) return;
+    remember(m_scene);
+    m_scene.watermark = std::move(next);
+}
+
+void Editor::removeWatermark()
+{
+    cancelWatermarkPreview();
+    if (!m_scene.watermark) return;
+    remember(m_scene);
+    m_scene.watermark.reset();
+}
+
 void Editor::remove()
 {
     if (!selected()) return;
@@ -629,14 +675,17 @@ void Editor::remove()
 
 void Editor::clearMarks()
 {
-    if (marks().isEmpty()) return;
+    cancelWatermarkPreview();
+    if (marks().isEmpty() && !m_scene.watermark) return;
     remember(m_scene);
     m_scene.marks.clear();
+    m_scene.watermark.reset();
     deselect();
 }
 
 void Editor::undo()
 {
+    cancelWatermarkPreview();
     if (!canUndo()) return;
     m_redo.append(m_scene);
     m_scene = m_undo.takeLast();
@@ -645,6 +694,7 @@ void Editor::undo()
 
 void Editor::redo()
 {
+    cancelWatermarkPreview();
     if (!canRedo()) return;
     m_undo.append(m_scene);
     m_scene = m_redo.takeLast();

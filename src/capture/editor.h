@@ -8,10 +8,11 @@
 #include <QPolygon>
 #include <QRegion>
 #include <QString>
+#include <optional>
 
 namespace Capture {
 
-enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic, Highlight };
+enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic, Highlight, Watermark };
 enum class ArrowStyle { Standard, Tapered };
 enum class Layer { Highlight, Annotation, Mosaic, Fill };
 
@@ -28,6 +29,27 @@ struct Style {
 
 struct SizeRange { int minimum, initial, maximum; };
 SizeRange sizeRange(Tool tool);
+
+// 水印随选区平铺，不参与普通标注的命中测试。字号和间距使用逻辑像素。
+struct Watermark {
+    static constexpr int MaxTextLength = 80;
+    static constexpr SizeRange FontSize{8, 24, 96};
+    static constexpr SizeRange Opacity{0, 30, 100};
+    static constexpr SizeRange Angle{-180, -30, 180};
+    static constexpr SizeRange Spacing{0, 80, 300};
+
+    QString text = QStringLiteral("仅供参考");
+    QColor color{128, 128, 128};
+    int fontSize = FontSize.initial;
+    int opacity = Opacity.initial;
+    int angle = Angle.initial;
+    int spacing = Spacing.initial;
+
+    bool operator==(const Watermark& other) const {
+        return text == other.text && color == other.color && fontSize == other.fontSize
+            && opacity == other.opacity && angle == other.angle && spacing == other.spacing;
+    }
+};
 
 struct Mark {
     Tool tool = Tool::Select;
@@ -67,6 +89,7 @@ public:
     Editor(QSize pixels, qreal scale);
     QRect crop() const { return m_scene.crop; }
     const QList<Mark>& marks() const { return m_previewMarks.isEmpty() ? m_scene.marks : m_previewMarks; }
+    const Watermark* watermark() const;
     const Mark* selected() const;
     int selection() const { return m_selected; }
     bool hasPrivacy() const;
@@ -88,13 +111,17 @@ public:
     void previewSize(int size, Tool active = Tool::Select);
     void setStyle(Style style, Tool active = Tool::Select);
     void setText(QPoint point, const QString& text, Style style, bool replace);
+    void previewWatermark(const Watermark& value);
+    void cancelWatermarkPreview() { m_previewWatermark.reset(); }
+    void setWatermark(const Watermark& value);
+    void removeWatermark();
     void remove();
     void clearMarks();
     void undo();
     void redo();
 
 private:
-    struct Scene { QRect crop; QList<Mark> marks; };
+    struct Scene { QRect crop; QList<Mark> marks; std::optional<Watermark> watermark; };
     enum class Gesture { None, MoveCrop, ResizeCrop, Draw, MoveMark, ResizeMark, MoveStart, MoveEnd };
     void remember(const Scene& before);
     int hit(QPoint point) const;
@@ -110,6 +137,7 @@ private:
     const qreal m_scale;
     Scene m_scene, m_before;
     QList<Mark> m_previewMarks;
+    std::optional<Watermark> m_previewWatermark;
     QList<Scene> m_undo, m_redo;
     int m_selected = -1;
     Gesture m_gesture = Gesture::None;

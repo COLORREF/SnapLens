@@ -4,6 +4,8 @@
 #include "capture/screen_capture.h"
 #include "ui/theme/theme.h"
 
+#include <QFontMetrics>
+#include <QImage>
 #include <QPainter>
 #include <QPainterPath>
 
@@ -106,6 +108,45 @@ void drawMark(QPainter& p, const Mark& mark, qreal scale)
     }
 }
 
+void drawWatermark(QPainter& p, const Watermark& watermark, const QRect& frame, qreal scale)
+{
+    if (frame.isEmpty() || watermark.opacity <= 0 || watermark.text.isEmpty()) return;
+
+    QFont font;
+    font.setPixelSize(qMax(1, qRound(watermark.fontSize * scale)));
+    const QFontMetrics metrics(font);
+    const QRect ink = metrics.boundingRect(watermark.text);
+    if (ink.isEmpty()) return;
+    const int gap = qRound(watermark.spacing * scale);
+    const QSize step(qMax(ink.width(), metrics.horizontalAdvance(watermark.text)) + gap, ink.height() + gap);
+
+    // 文字只栅格化一次。长文本最多绘制选区逆旋转后可见的部分，边缘留出平滑采样余量。
+    const auto visible = QTransform().rotate(-watermark.angle).mapRect(QRectF(frame)).size();
+    QImage tile(step.boundedTo(visible.toSize() + QSize(4, 4)), QImage::Format_ARGB32_Premultiplied);
+    if (tile.isNull()) return;
+    tile.fill(Qt::transparent);
+    const auto center = QRectF(tile.rect()).center();
+    {
+        QPainter text(&tile);
+        text.setRenderHint(QPainter::TextAntialiasing);
+        text.setFont(font);
+        text.setPen(watermark.color);
+        text.setOpacity(watermark.opacity / 100.);
+        text.drawText(center - QRectF(ink).center(), watermark.text);
+    }
+
+    // 只旋转平铺纹理，填充范围始终是当前选区的物理像素矩形。
+    const auto origin = QRectF(frame).center();
+    QTransform transform;
+    transform.translate(origin.x(), origin.y()).rotate(watermark.angle).translate(-center.x(), -center.y());
+    QBrush pattern(tile);
+    pattern.setTransform(transform);
+    p.save();
+    p.setRenderHint(QPainter::SmoothPixmapTransform, watermark.angle % 90 != 0);
+    p.fillRect(frame, pattern);
+    p.restore();
+}
+
 void drawFill(QPainter& p, const Mark& mark)
 {
     // 预览、导出和马赛克采样共用同一批不透明像素，椭圆外接框的四角保留原图。
@@ -137,7 +178,8 @@ enum class LayerUse { Preview, Output };
 
 void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const QRect& frame, LayerUse use)
 {
-    if (editor.marks().isEmpty()) return;
+    const auto* watermark = editor.watermark();
+    if (editor.marks().isEmpty() && !watermark) return;
     p.save();
     if (use != LayerUse::Preview) p.setClipRect(frame, Qt::IntersectClip);
     // 高亮只压暗截图底图，普通标注和隐私遮挡仍按原有顺序覆盖其上。
@@ -150,6 +192,7 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const 
         drawMark(p, mark, shot.dpr());
         p.restore();
     }
+    if (watermark) drawWatermark(p, *watermark, frame, shot.dpr());
     p.setRenderHint(QPainter::Antialiasing, false);
     p.setRenderHint(QPainter::SmoothPixmapTransform, false);
     for (const auto& mark : editor.marks()) {
@@ -233,7 +276,7 @@ QPixmap renderImage(const Editor& editor, const ScreenShot& shot)
     const auto crop = editor.crop().intersected(shot.pixmap.rect());
     if (crop.isEmpty()) return {};
     QPixmap result = shot.pixmap.copy(crop);
-    if (!editor.marks().isEmpty()) {
+    if (!editor.marks().isEmpty() || editor.watermark()) {
         result.setDevicePixelRatio(1);
         QPainter painter(&result);
         painter.translate(-crop.topLeft());
