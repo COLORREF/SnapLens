@@ -86,7 +86,7 @@ void OcrLangManager::rebuildUi() {
     clearLayoutRecursively(lay);
     m_checks.clear();
 
-    lay->addWidget(caption("扩展语言包目录：" + m_tessdataDir, this));
+    lay->addWidget(caption("扩展语言包目录：" + QDir::toNativeSeparators(m_tessdataDir), this));
 
     auto allKnown = knownLangs();
     QMap<QString, QString> installedKnown, available;
@@ -249,7 +249,13 @@ void OcrLangManager::startDownload(const QString& code, const QString& name, con
             m_settingsViewParent, "下载", downloadDetails(url, path, this)))
         return;
 
-    QDir().mkpath(m_tessdataDir);
+    if (!QDir().mkpath(m_tessdataDir)) {
+        if (m_notifyManager)
+            m_notifyManager->warn("无法创建语言包目录",
+                "请检查写入权限，或在 OCR 设置中选择其他目录。\n" + QDir::toNativeSeparators(m_tessdataDir),
+                m_settingsViewParent);
+        return;
+    }
     QUrl qurl(url);
     QNetworkRequest req(qurl);
     req.setTransferTimeout(30000);

@@ -391,8 +391,8 @@ OcrStep::OcrStep(QWidget* parent)
     }
     if (installed.isEmpty()) {
         body()->addWidget(detailText(
-            "当前未检测到任何语言包。语言包默认保存在 sdk/tesseract/tessdata/，"
-            "也可在设置中指定自定义目录；先跳过此步也不影响后续安装。", this));
+            "当前未检测到任何语言包。扩展语言包默认保存在程序目录下的 tessdata 文件夹，"
+            "也可在 OCR 设置中指定其他目录。", this));
     }
 
     body()->addStretch();

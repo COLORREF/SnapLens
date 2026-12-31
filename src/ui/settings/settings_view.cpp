@@ -8,6 +8,7 @@
 #include "settings.h"
 #include "notify/notify_manager.h"
 #include "ocr_lang_manager.h"
+#include "ocr/language_packs.h"
 #include "translate/providers.h"
 #include "translate/ai_client.h"
 #include "translate/ai_request_options.h"
@@ -623,13 +624,18 @@ QWidget* SettingsView::buildOcrTab()
     page->addBlock(panel, Dim::SectionGap - Dim::RowGap);
 
     page->addSection("数据目录");
-    auto* tessdataCard = pathRow("语言包目录", "留空使用内置语言包和扩展目录，自定义目录只加载其中的语言包",
-                                 m_settings->ocr_tessdata_dir, "留空则自动检测",
+    auto* tessdataCard = pathRow("语言包目录", "留空使用内置语言包和程序目录下的 tessdata。指定其他目录后只加载其中的语言包。",
+                                 m_settings->ocr_tessdata_dir, "程序所在目录下的 tessdata",
                                  {"浏览…"}, page);
     page->addBlock(tessdataCard);
     m_ocrTessdataEdit = pathRowEdit(tessdataCard);
     connect(pathRowButton(tessdataCard, 0), &QPushButton::clicked, this, [this] {
-        browseDir(m_ocrTessdataEdit, "选择语言包目录");
+        const auto current = LanguagePacks::directory(m_ocrTessdataEdit->text());
+        const auto selected = QFileDialog::getExistingDirectory(this, "选择语言包目录",
+            QDir(current).exists() ? current : QCoreApplication::applicationDirPath());
+        if (selected.isEmpty()) return;
+        // 选择默认位置时保持配置留空，移动程序后仍能跟随 EXE。
+        m_ocrTessdataEdit->setText(QDir(selected) == QDir(LanguagePacks::directory()) ? QString() : selected);
         m_ocrLangList->reload(m_ocrLangList->getSelectedLangs(), m_ocrTessdataEdit->text());
     });
 
@@ -867,12 +873,6 @@ void SettingsView::resetConfigDir()
     m_configEdit->setPlaceholderText("（程序所在目录）");
 }
 
-void SettingsView::browseDir(QLineEdit* edit, const QString& title)
-{
-    QString d = QFileDialog::getExistingDirectory(this, title, edit->text());
-    if (!d.isEmpty()) edit->setText(d);
-}
-
 // ============================================================================
 // 数据流：控件 ↔ 配置
 // ============================================================================
@@ -1055,7 +1055,6 @@ void SettingsView::loadFromSettings()
     // OCR
     m_ocrLangList->reload(s.ai_ocr_langs, s.ocr_tessdata_dir);
     m_ocrTessdataEdit->setText(s.ocr_tessdata_dir);
-    if (s.ocr_tessdata_dir.isEmpty()) m_ocrTessdataEdit->setPlaceholderText("留空则自动检测");
 
     loadCatalog(s.ai);
 
@@ -1219,7 +1218,7 @@ void SettingsView::buildResetTable() {
         {"storage", [this](const Settings&){ m_configEdit->clear(); m_configEdit->setPlaceholderText("（程序所在目录）"); }},
 
         // ---- OCR ----
-        {"ocr", [this](const Settings& d){ m_ocrLangList->reload(d.ai_ocr_langs, d.ocr_tessdata_dir); m_ocrTessdataEdit->clear(); m_ocrTessdataEdit->setPlaceholderText("留空则自动检测"); }},
+        {"ocr", [this](const Settings& d){ m_ocrLangList->reload(d.ai_ocr_langs, d.ocr_tessdata_dir); m_ocrTessdataEdit->clear(); }},
 
         {"ai_settings", [this](const Settings& d){
             loadCatalog(d.ai);

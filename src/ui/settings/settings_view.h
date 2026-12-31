@@ -124,7 +124,6 @@ private:
     void browseSaveDir();
     void browseConfigDir();
     void resetConfigDir();
-    void browseDir(QLineEdit* edit, const QString& title);
 
     Settings*      m_settings      = nullptr;
     NotifyManager* m_notifyManager = nullptr;
