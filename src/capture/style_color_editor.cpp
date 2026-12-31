@@ -90,30 +90,94 @@ private:
     }
 };
 
-namespace {
-class ColorAction final : public QToolButton {
+class ColorSwatches::Chip final : public QToolButton {
 public:
-    ColorAction(QString label, bool primary, QWidget* parent) : QToolButton(parent), m_primary(primary)
+    Chip(const QString& name, QColor color, QWidget* parent) : QToolButton(parent), value(color)
     {
-        setText(label);
-        setFocusPolicy(Qt::NoFocus);
+        setToolTip(name);
+        setAccessibleName(name);
+        setCheckable(true);
         setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::NoFocus);
+        setFixedSize(28, 30);
         setAttribute(Qt::WA_Hover);
     }
+    const QColor value;
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        if (!isEnabled()) p.setOpacity(.45);
-        const QColor fill = m_primary ? QColor(131, 211, 252) : QColor(64, 64, 64);
-        SnapUi::paintPanel(p, rect(), 5, underMouse() ? fill.lighter(114) : fill, Qt::transparent);
-        p.setPen(m_primary ? QColor(16, 41, 56) : Qt::white);
-        p.drawText(rect(), Qt::AlignCenter, text());
+        const auto center = QRectF(rect()).center();
+        if (value.isValid()) {
+            p.setBrush(value);
+        } else {
+            QConicalGradient rainbow(center, 45);
+            addHueStops(rainbow);
+            p.setBrush(rainbow);
+        }
+        p.setPen(QColor(255, 255, 255, 85));
+        p.drawEllipse(center, 10, 10);
+        if (!value.isValid()) {
+            p.setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(10, 15, 18, 15);
+            p.drawLine(14, 11, 14, 19);
+        }
+        if (isChecked() || underMouse()) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(isChecked() ? QColor(131, 211, 252) : Qt::white, 1.6));
+            p.drawEllipse(center, 12.8, 12.8);
+        }
     }
-private:
-    bool m_primary;
 };
-} // namespace
+
+ColorSwatches::ColorSwatches(QWidget* parent, const QString& prefix, bool includeGray) : QWidget(parent)
+{
+    QList<QPair<QString, QColor>> palette{
+        {"红色", QColor("#ef4444")}, {"橙色", QColor("#ff922b")}, {"黄色", QColor("#ffdd38")},
+        {"绿色", QColor("#30cf78")}, {"蓝色", QColor("#3297ff")}, {"紫色", QColor("#b685ff")},
+        {"白色", Qt::white}, {"黑色", Qt::black}, {"自定义颜色", QColor()}};
+    if (includeGray) palette.insert(7, {"灰色", QColor("#808080")});
+    for (const auto& [label, color] : palette) {
+        auto* chip = new Chip(label, color, this);
+        chip->setObjectName(prefix + (color.isValid() ? "_" + color.name().mid(1) : "Custom"));
+        chip->move(chip->width() * m_chips.size(), 0);
+        connect(chip, &QToolButton::clicked, this, [this, c = color] {
+            if (c.isValid()) emit picked(c);
+            else emit customRequested();
+        });
+        m_chips << chip;
+    }
+    setFixedSize(m_chips.last()->geometry().right() + 1, m_chips.last()->height());
+}
+
+void ColorSwatches::setColor(QColor color)
+{
+    bool preset = false;
+    for (auto* chip : m_chips) {
+        chip->setChecked(chip->value == color);
+        preset |= chip->isChecked();
+    }
+    m_chips.last()->setChecked(!preset);
+}
+
+PanelAction::PanelAction(QString label, bool primary, QWidget* parent) : QToolButton(parent), m_primary(primary)
+{
+    setText(label);
+    setFocusPolicy(Qt::NoFocus);
+    setCursor(Qt::PointingHandCursor);
+    setAttribute(Qt::WA_Hover);
+}
+
+void PanelAction::paintEvent(QPaintEvent*)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (!isEnabled()) p.setOpacity(.45);
+    const QColor fill = m_primary ? QColor(131, 211, 252) : QColor(64, 64, 64);
+    SnapUi::paintPanel(p, rect(), 5, underMouse() ? fill.lighter(114) : fill, Qt::transparent);
+    p.setPen(m_primary ? QColor(16, 41, 56) : Qt::white);
+    p.drawText(rect(), Qt::AlignCenter, text());
+}
 
 StyleColorEditor::StyleColorEditor(QWidget* parent) : QWidget(parent)
 {
@@ -132,9 +196,9 @@ StyleColorEditor::StyleColorEditor(QWidget* parent) : QWidget(parent)
     pal.setColor(QPalette::Base, QColor("#414141"));
     pal.setColor(QPalette::Text, Qt::white);
     m_hex->setPalette(pal);
-    auto* cancel = new ColorAction("取消", false, this);
+    auto* cancel = new PanelAction("取消", false, this);
     cancel->setGeometry(144, 157, 57, 28);
-    m_accept = new ColorAction("确定", true, this);
+    m_accept = new PanelAction("确定", true, this);
     m_accept->setObjectName("styleAccept");
     m_accept->setGeometry(207, 157, 59, 28);
     m_plane->picked = [this](QColor c) { setCandidate(c); };

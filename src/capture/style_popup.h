@@ -6,6 +6,7 @@
 class QSlider;
 
 namespace Capture {
+class ColorSwatches;
 class StyleColorEditor;
 
 // 样式面板挂在截图覆盖层上，每次以触发它的标注工具为定位基准。
@@ -32,7 +33,6 @@ protected:
 
 private:
     class StyleChoice;
-    class Chip;
     bool custom() const;
     void editColor(bool on);
     void applySize(int size);
@@ -47,7 +47,7 @@ private:
     QWidget* m_anchor = nullptr;
     bool m_preferAbove = false;
     QList<StyleChoice*> m_choices;
-    QList<Chip*> m_chips;
+    ColorSwatches* m_colors;
     QSlider* m_slider;
     StyleColorEditor* m_custom;
     bool m_restoreGrab = false;

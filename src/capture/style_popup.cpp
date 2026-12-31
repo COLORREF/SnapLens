@@ -137,46 +137,6 @@ private:
     Tool m_tool = Tool::Select;
 };
 
-class StylePopup::Chip final : public QToolButton {
-public:
-    Chip(const QString& name, QColor color, QWidget* parent) : QToolButton(parent), value(color)
-    {
-        setToolTip(name);
-        setAccessibleName(name);
-        setCheckable(true);
-        setCursor(Qt::PointingHandCursor);
-        setFocusPolicy(Qt::NoFocus);
-        setFixedSize(28, 30);
-        setAttribute(Qt::WA_Hover);
-    }
-    const QColor value;
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        const auto center = QRectF(rect()).center();
-        if (value.isValid()) {
-            p.setBrush(value);
-        } else {
-            QConicalGradient rainbow(center, 45);
-            addHueStops(rainbow);
-            p.setBrush(rainbow);
-        }
-        p.setPen(QColor(255, 255, 255, 85));
-        p.drawEllipse(center, 10, 10);
-        if (!value.isValid()) {
-            p.setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::RoundCap));
-            p.drawLine(10, 15, 18, 15);
-            p.drawLine(14, 11, 14, 19);
-        }
-        if (isChecked() || underMouse()) {
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(isChecked() ? accent : Qt::white, 1.6));
-            p.drawEllipse(center, 12.8, 12.8);
-        }
-    }
-};
-
 StylePopup::StylePopup(QWidget* toolbar)
     : QWidget(toolbar->parentWidget()), m_toolbar(toolbar)
 {
@@ -201,20 +161,12 @@ StylePopup::StylePopup(QWidget* toolbar)
         });
         m_choices << choice;
     }
-    const QList<QPair<QString, QColor>> palette{
-        {"红色", QColor("#ef4444")}, {"橙色", QColor("#ff922b")}, {"黄色", QColor("#ffdd38")},
-        {"绿色", QColor("#30cf78")}, {"蓝色", QColor("#3297ff")}, {"紫色", QColor("#b685ff")},
-        {"白色", Qt::white}, {"黑色", Qt::black}, {"自定义颜色", QColor()}};
-    for (const auto& [label, color] : palette) {
-        auto* chip = new Chip(label, color, this);
-        chip->setObjectName(color.isValid() ? "style_" + color.name().mid(1) : "styleCustom");
-        connect(chip, &QToolButton::clicked, this, [this, c = color] {
-            if (!c.isValid()) return editColor(true);
-            m_style.color = c;
-            apply();
-        });
-        m_chips << chip;
-    }
+    m_colors = new ColorSwatches(this, "style");
+    connect(m_colors, &ColorSwatches::customRequested, this, [this] { editColor(true); });
+    connect(m_colors, &ColorSwatches::picked, this, [this](QColor color) {
+        m_style.color = color;
+        apply();
+    });
     m_slider = new SnapUi::SettingsSlider(this, SnapUi::SettingsSlider::Appearance::CaptureOverlay);
     m_slider->setObjectName("styleSize");
     m_slider->setFocusPolicy(Qt::NoFocus);
@@ -347,12 +299,7 @@ void StylePopup::apply()
 void StylePopup::refreshChoices()
 {
     for (auto* choice : m_choices) choice->sync(m_style);
-    bool preset = false;
-    for (auto* chip : m_chips) {
-        chip->setChecked(chip->value == m_style.color);
-        preset |= chip->isChecked();
-    }
-    m_chips.last()->setChecked(!preset);
+    m_colors->setColor(m_style.color);
 }
 
 int StylePopup::choiceOffset() const { return m_tool == Tool::Arrow || m_tool == Tool::Highlight || canFill(m_tool) ? choiceRow : 0; }
@@ -375,10 +322,8 @@ void StylePopup::arrange()
     const bool colors = !custom() && hasColor(m_tool);
     const bool size = !custom() && !solidShape();
     for (auto* choice : m_choices) choice->setVisible(!custom() && choiceOffset());
-    for (int i = 0; i < m_chips.size(); ++i) {
-        m_chips[i]->move(margin + 28 * i, 32 + choiceOffset());
-        m_chips[i]->setVisible(colors);
-    }
+    m_colors->move(margin, 32 + choiceOffset());
+    m_colors->setVisible(colors);
     refreshChoices();
     m_slider->setVisible(size);
     reposition();
