@@ -2,6 +2,7 @@
 #include "capture/editor.h"
 #include "capture/edit_bar.h"
 #include "capture/overlay.h"
+#include "capture/snip_session.h"
 #include "capture/toolbar.h"
 #include "capture/rendering/annotations.h"
 #include "settings.h"
@@ -306,7 +307,10 @@ void checkLayerPreview(QStringList& failures)
         add(Tool::Pen, {120, 92}, {390, 92});
         add(Tool::Marker, {120, 132}, {390, 132});
         add(Tool::Mosaic, {120, 160}, {390, 219});
-        add(Tool::Cover, {120, 232}, {390, 267});
+        Capture::Style fill;
+        fill.filled = true;
+        editor.press({120, 232}, Tool::Rectangle, fill);
+        editor.release({390, 267}, false);
         auto preview = [&] {
             QImage image(shot.pixmap.size(), QImage::Format_RGB32);
             image.setDevicePixelRatio(scale);
@@ -354,7 +358,9 @@ void checkRedaction(QStringList& failures)
         const QRect crop(67, 41, 380, 280);
         const QRect mask(170, 165, 67, 49);
         editor.setCrop(crop);
-        editor.press(mask.topLeft(), Tool::Cover, {QColor(0, 0, 0, 5), 1});
+        Capture::Style fill{QColor(0, 0, 0, 5), 1};
+        fill.filled = true;
+        editor.press(mask.topLeft(), Tool::Rectangle, fill);
         editor.release(mask.bottomRight(), false);
         editor.press({141, 132}, Tool::Mosaic, {});
         editor.release({302, 228}, false);
@@ -377,6 +383,37 @@ void checkRedaction(QStringList& failures)
         shot.pixmap.setDevicePixelRatio(scale);
         if (Capture::renderImage(editor, shot).toImage() != image)
             failures << "Covered pixels leaked through mosaic";
+
+        editor.clearMarks();
+        editor.press(mask.bottomRight(), Tool::Ellipse, fill);
+        editor.release(mask.topLeft(), false);
+        const auto solid = Capture::renderImage(editor, shot).toImage();
+        const auto center = mask.center() - editor.crop().topLeft();
+        const auto corner = mask.topLeft() - editor.crop().topLeft();
+        if (solid.pixelColor(center) != Qt::black || solid.pixelColor(corner) != Qt::magenta
+            || !editor.hasPrivacy() || editor.marks().isEmpty() || editor.marks().first().hit(mask.topLeft(), scale)
+            || !editor.marks().first().hit(mask.center(), scale))
+            failures << "Ellipse fill must be opaque and leave corners intact";
+        editor.setCrop(QRect(mask.topLeft(), QSize(3, 3)));
+        if (editor.hasPrivacy()) failures << "Ellipse corner incorrectly marked as covered";
+        editor.undo();
+        editor.press({141, 132}, Tool::Mosaic, {});
+        editor.release({302, 228}, false);
+        const auto covered = Capture::renderImage(editor, shot).toImage();
+        auto alternate = shot.pixmap.toImage();
+        alternate.setDevicePixelRatio(1);
+        for (int y = mask.top(); y <= mask.bottom(); ++y)
+            for (int x = mask.left(); x <= mask.right(); ++x)
+                if (solid.pixelColor(QPoint(x, y) - editor.crop().topLeft()) == Qt::black)
+                    alternate.setPixelColor(x, y, Qt::green);
+        shot.pixmap = QPixmap::fromImage(alternate);
+        shot.pixmap.setDevicePixelRatio(scale);
+        if (Capture::renderImage(editor, shot).toImage() != covered)
+            failures << "Ellipse pixels leaked through mosaic";
+        editor.press(mask.center(), Tool::Select, {});
+        if (!editor.selected() || editor.selected()->tool != Tool::Ellipse)
+            failures << "Filled ellipse should be selected above mosaic";
+        editor.release(mask.center(), false);
         const CaptureArea area{shot.screen, shot.pixmap.size(), scale, editor.crop()};
         if (!area.matches(shot)) failures << "Same screen cannot repeat";
         shot.devicePixelRatio += .25;
@@ -514,9 +551,30 @@ void checkStyleMenu(QStringList& failures)
     edit->select(Tool::Mosaic);
     entry->click();
     if (custom->isVisible() || !slider->isVisible() || slider->value() != 14) failures << "Mosaic options";
-    edit->select(Tool::Cover);
-    entry->click();
-    if (!custom->isVisible() || slider->isVisible()) failures << "Cover options";
+    for (const auto tool : {Tool::Rectangle, Tool::Ellipse}) {
+        edit->select(tool);
+        entry->click();
+        auto* fill = overlay.findChild<QToolButton*>("styleFill");
+        auto* outline = overlay.findChild<QToolButton*>("styleOutline");
+        if (!fill || !outline || !outline->isChecked() || !slider->isVisible() || !contained()) {
+            failures << "Missing outline and fill options";
+            return;
+        }
+        slider->setValue(7);
+        fill->click();
+        blue->click();
+        if (!edit->style().filled || slider->isVisible() || !custom->isVisible() || !contained())
+            failures << "Filled shape options";
+        custom->click();
+        typeHex("#206090");
+        accept->click();
+        if (!fill->isChecked() || slider->isVisible() || edit->style().color != QColor("#206090"))
+            failures << "Custom color lost solid fill";
+        outline->click();
+        if (edit->style().filled || !slider->isVisible() || slider->value() != 7 || !contained())
+            failures << "Outline width lost after toggling fill";
+        fill->click();
+    }
     edit->select(Tool::Text);
     entry->click();
     if (!custom->isVisible() || slider->value() != 22 || !contained()) failures << "Text options";
@@ -615,6 +673,38 @@ void checkArrowMenu(QStringList& failures)
     QApplication::sendEvent(&overlay, &undo);
     if (before != output()) failures << "Arrow style undo";
     overlay.hide();
+}
+
+void checkDestinations(SnipOverlay& overlay, Settings& settings, QStringList& failures)
+{
+    using Capture::Action;
+    using Capture::Actions;
+    const auto expected = overlay.image().toImage();
+    for (const Actions actions : {Actions(Action::Ocr), Actions(Action::Translate), Actions(Action::Pin),
+                                  Actions(Action::Pick), Action::Pick | Action::Copy | Action::Save}) {
+        SnipSession session(&settings);
+        Actions delivered;
+        auto receive = [&](Actions route, const QPixmap& image) {
+            if (image.toImage() != expected) failures << "Destination dropped edited pixels";
+            delivered |= route;
+        };
+        QObject::connect(&session, &SnipSession::ocrRequested, [&](const QPixmap& image) { receive(Action::Ocr, image); });
+        QObject::connect(&session, &SnipSession::translateRequested, [&](const QPixmap& image, bool redacted) {
+            if (redacted != overlay.hasPrivacy()) failures << "Translation review flag changed";
+            receive(Action::Translate, image);
+        });
+        QObject::connect(&session, &SnipSession::imagePicked, [&](const QPixmap& image) { receive(Action::Pick, image); });
+        QObject::connect(&session, &SnipSession::pinRequested, [&](const QPixmap& image) { receive(Action::Pin, image); });
+        QObject::connect(&session, &SnipSession::outputRequested, [&](const QPixmap& image, Actions output) {
+            receive(output & (Action::Copy | Action::Save), image);
+        });
+        // 用合成画布驱动正常分发路径，不抓桌面、不写剪贴板或连接翻译服务。
+        if (!QMetaObject::invokeMethod(&session, "onRegionSelected", Qt::DirectConnection,
+                                       Q_ARG(SnipOverlay*, &overlay), Q_ARG(QRect, overlay.selectionPixels()))
+            || !QMetaObject::invokeMethod(&session, "onAction", Qt::DirectConnection, Q_ARG(Capture::Actions, actions))
+            || delivered != actions)
+            failures << "Capture action routed to wrong destination";
+    }
 }
 
 void checkOverlay(QStringList& failures)
@@ -734,6 +824,7 @@ void checkOverlay(QStringList& failures)
     QApplication::sendEvent(edit, &enter);
     if (edit->isVisible()) failures << "Text commit";
     const auto withText = output().toImage();
+    checkDestinations(overlay, settings, failures);
     const auto textPoint = QPoint(645, 309);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     key(Qt::Key_V);
@@ -752,10 +843,37 @@ void checkOverlay(QStringList& failures)
     key(Qt::Key_Escape);
     mouse(QEvent::MouseButtonRelease, {580, 302});
     if (output().toImage() != withText) failures << "Escape committed the unfinished stroke";
-    key(Qt::Key_B);
+    key(Qt::Key_R);
+    rectangle->click();
+    auto* fill = overlay.findChild<QToolButton*>("styleFill");
+    auto* black = overlay.findChild<QToolButton*>("style_000000");
+    if (!fill || !black || overlay.findChild<QToolButton*>("mark_cover")) {
+        failures << "Solid fill must be a shape option";
+        return;
+    }
+    fill->click();
+    black->click();
     drag({245, 311}, {420, 338});
     if (!overlay.hasPrivacy() || output().toImage().pixelColor(QPoint(262, 320) - crop.topLeft()) != Qt::black)
-        failures << "Cover shortcut";
+        failures << "Solid rectangle missing";
+    key(Qt::Key_O);
+    auto* ellipse = overlay.findChild<QToolButton*>("mark_ellipse");
+    if (!ellipse) { failures << "Missing ellipse button"; return; }
+    ellipse->click();
+    if (fill->isChecked()) failures << "Rectangle fill leaked into ellipse";
+    fill->click();
+    drag({164, 268}, {213, 294});
+    ellipse->click();
+    QApplication::processEvents();
+    overlay.grab().save("regression/fill-preview.png");
+    const auto filled = output().toImage();
+    checkDestinations(overlay, settings, failures);
+    auto* outline = overlay.findChild<QToolButton*>("styleOutline");
+    if (!outline) { failures << "Missing outline button"; return; }
+    outline->click();
+    if (output().toImage() == filled) failures << "Existing ellipse did not change to outline";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (output().toImage() != filled) failures << "Undo did not restore filled ellipse";
     key(Qt::Key_A);
     QApplication::processEvents();
     auto* bar = overlay.findChild<SnipToolbar*>();

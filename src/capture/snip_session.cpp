@@ -174,7 +174,7 @@ void SnipSession::onRegionSelected(SnipOverlay *overlay, QRect)
             other->hide();
         }
     }
-    m_clipProvider->release();
+    if (m_clipProvider) m_clipProvider->release();
     m_activeOverlay = overlay;
 }
 
