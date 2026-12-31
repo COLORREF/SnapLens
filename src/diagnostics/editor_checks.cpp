@@ -355,7 +355,7 @@ void checkLayerPreview(QStringList& failures)
     }
 }
 
-void checkLightMosaic(QStringList& failures)
+void checkMosaicSizes(QStringList& failures)
 {
     ScreenShot shot;
     shot.pixmap = QPixmap(120, 96);
@@ -365,22 +365,33 @@ void checkLightMosaic(QStringList& failures)
         for (int x = 0; x < shot.pixmap.width(); x += 2)
             p.fillRect(x, 0, 1, shot.pixmap.height(), Qt::black);
     }
+    const QRect box(12, 12, 96, 72);
+    const auto source = shot.pixmap.copy(box).toImage();
     for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
         shot.devicePixelRatio = scale;
         shot.pixmap.setDevicePixelRatio(scale);
         Editor editor(shot.pixmap.size(), scale);
         editor.setCrop(shot.pixmap.rect());
-        editor.press({12, 12}, Tool::Mosaic, {Qt::black, 2});
-        editor.release({107, 83}, false);
-        const auto normal = Capture::renderImage(editor, shot).toImage();
-        editor.previewSize(1);
-        const auto light = Capture::renderImage(editor, shot).toImage();
-        const int originalBlack = qRed(light.pixel(12, 20));
-        if (originalBlack <= 0 || originalBlack >= qRed(normal.pixel(12, 20))
-            || qRed(light.pixel(13, 20)) <= originalBlack || light.pixel(10, 20) != qRgb(0, 0, 0))
-            failures << "Minimum mosaic should be visible and lighter than the next step";
-        editor.setStyle({Qt::black, 1});
-        if (Capture::renderImage(editor, shot).toImage() != light) failures << "Light mosaic preview changed on release";
+        editor.press(box.topLeft(), Tool::Mosaic, {});
+        editor.release(box.bottomRight(), false);
+        for (int size = 1; size <= 48; ++size) {
+            editor.previewSize(size);
+            const auto preview = Capture::renderImage(editor, shot).toImage();
+            const int step = qRound(size * scale);
+            const QSize cells(qMax(1, box.width() / step), qMax(1, box.height() / step));
+            const auto blocks = source.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            // 逐列核对黑白条纹上每个色块的中心，所有档位使用相同的采样规则。
+            for (int col = 0; col < cells.width(); ++col) {
+                const int x = box.x() + (2 * col + 1) * box.width() / (2 * cells.width());
+                if (preview.pixel(x, box.y()) != blocks.pixel(col, 0)) {
+                    failures << QString("Mosaic sampling mismatch at size %1, scale %2").arg(size).arg(scale);
+                    break;
+                }
+            }
+            if (preview.pixel(10, 20) != qRgb(0, 0, 0)) failures << "Mosaic exceeded its bounds";
+            editor.setStyle({Qt::black, size});
+            if (Capture::renderImage(editor, shot).toImage() != preview) failures << "Mosaic changed on release";
+        }
     }
 }
 
@@ -1057,7 +1068,7 @@ int checkCaptureEditor()
     checkEditing(failures);
     checkDrawingLimits(failures);
     checkLayerPreview(failures);
-    checkLightMosaic(failures);
+    checkMosaicSizes(failures);
     checkRedaction(failures);
     checkSelectionRendering(failures);
     checkStyleMenu(failures);
