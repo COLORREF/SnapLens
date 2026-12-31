@@ -194,14 +194,24 @@ void checkEditing(QStringList& failures)
         editor.press(end, Tool::Select, {});
         editor.release(end + QPoint(20, 20), false);
         if (!editor.selected() || editor.selected()->end != end + QPoint(20, 20)) failures << "Object handle or move";
+        editor.previewSize(16);
+        if (!editor.selected() || editor.selected()->width(1.5) != 24 || editor.marks().last().width(1.5) != 24)
+            failures << "Shape preview did not reach the canvas";
         editor.setStyle({Qt::blue, 8});
         if (!editor.selected() || editor.selected()->style.color != Qt::blue) failures << "Object properties";
         editor.remove();
         if (!editor.marks().isEmpty()) failures << "Object removal";
         editor.clearMarks();
     }
-    editor.setText(crop.bottomRight(), "abc", {}, false);
+    editor.setText(crop.bottomRight(), "abc", {Qt::red, 22}, false);
     if (!editor.selected() || !crop.contains(editor.selected()->bounds(1.5))) failures << "Text overflow";
+    const auto textAnchor = editor.marks().first().start;
+    editor.previewSize(60);
+    editor.previewSize(15);
+    if (editor.marks().first().start != textAnchor) failures << "Shrinking a preview shifted the label permanently";
+    editor.previewSize(22);
+    if (editor.marks().first().start != textAnchor || editor.marks().first().style.size != 22)
+        failures << "Size preview did not restore the original label";
     editor.setText({}, "line 1\nline 2", {}, true);
     if (editor.marks().size() != 1 || !editor.marks().first().text.contains('\n')) failures << "Text replacement";
     for (int n = 1; n <= 3; ++n) {
@@ -528,26 +538,49 @@ void checkStyleMenu(QStringList& failures)
 
     entry->click();
     const auto before = menu->grab().toImage();
+    const auto buttonBefore = entry->grab().toImage();
     const int handleX = 10 + qRound((slider->width() - 21) * 11. / 31);
     mouse(slider, QEvent::MouseButtonPress, {handleX, 14});
     mouse(slider, QEvent::MouseMove, {145, 14});
+    const auto middle = image();
     mouse(slider, QEvent::MouseMove, {195, 14});
-    if (slider->sliderPosition() <= 12 || image() != line
-        || menu->grab().toImage().copy(12, 90, 256, 48) == before.copy(12, 90, 256, 48))
-        failures << "Slider preview did not follow drag independently";
-    mouse(slider, QEvent::MouseButtonRelease, {195, 14});
-    if (image() == line) failures << "Slider release did not update selected mark";
     const auto thick = image();
+    const QPoint edge(360, 168);
+    if (slider->sliderPosition() <= 12 || middle == line || thick == middle
+        || middle.pixelColor(edge - crop.topLeft()) == chosen || thick.pixelColor(edge - crop.topLeft()) != chosen
+        || overlay.grab().toImage().pixelColor(edge) != chosen || entry->grab().toImage() == buttonBefore
+        || menu->grab().toImage().copy(12, 90, 256, 48) == before.copy(12, 90, 256, 48))
+        failures << "Slider did not update the selected stroke, button and preview while dragging";
+    mouse(slider, QEvent::MouseButtonRelease, {195, 14});
+    if (image() != thick) failures << "Releasing the slider changed the preview";
+    const int committed = slider->value();
     mouse(slider, QEvent::MouseButtonPress, {65, 14});
+    if (image() == thick) failures << "Clicking the track did not preview immediately";
+    if (!overlay.escapeEdit() || image() != thick || edit->style().size != committed)
+        failures << "Escape did not restore the previous stroke";
+    mouse(slider, QEvent::MouseButtonRelease, {65, 14});
+    entry->click();
+    if (slider->value() != committed || image() != thick) failures << "Cancelled drag was committed on release";
+    mouse(slider, QEvent::MouseButtonPress, {195, 14});
+    mouse(slider, QEvent::MouseMove, {40, 14});
+    mouse(slider, QEvent::MouseMove, {195, 14});
+    mouse(slider, QEvent::MouseButtonRelease, {195, 14});
+    if (image() != thick) failures << "Returning to the starting width changed the stroke";
+    mouse(slider, QEvent::MouseButtonPress, {65, 14});
+    const auto track = image();
     mouse(slider, QEvent::MouseMove, {110, 14});
-    if (image() != thick) failures << "Clicking track committed before mouse release";
+    const auto moved = image();
+    if (track == thick || moved == track) failures << "Track drag did not preview continuously";
     mouse(slider, QEvent::MouseButtonRelease, {110, 14});
-    if (image() == thick) failures << "Track drag not committed";
+    if (image() != moved) failures << "Track drag not committed";
     QKeyEvent undo(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
     QApplication::sendEvent(&overlay, &undo);
     if (image() != thick) failures << "Track drag needed more than one undo";
     QApplication::sendEvent(&overlay, &undo);
     if (image() != line) failures << "Slider drag needed more than one undo";
+    QKeyEvent redo(QEvent::KeyPress, Qt::Key_Y, Qt::ControlModifier);
+    QApplication::sendEvent(&overlay, &redo);
+    if (image() != thick) failures << "Redo did not restore the released thickness";
     edit->select(Tool::Mosaic);
     entry->click();
     if (custom->isVisible() || !slider->isVisible() || slider->value() != 14) failures << "Mosaic options";
