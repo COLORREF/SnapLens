@@ -17,14 +17,31 @@
 
 using namespace SnapUi;
 
-ImageInput::ImageInput(QWidget* host, bool multiple)
-    : QObject(host), m_host(host), m_multiple(multiple) {}
+ImageInput::ImageInput(QWidget* host, Mode mode)
+    : QObject(host), m_host(host), m_mode(mode) {}
+
+QPushButton* ImageInput::createCopyButton(QWidget* parent)
+{
+    auto* copy = secondaryButton("复制图片", parent);
+    copy->setObjectName("copyImage");
+    copy->setToolTip("将原始截图复制到剪贴板");
+    copy->setEnabled(!m_image.isNull());
+    connect(this, &ImageInput::imageChanged, copy, [this, copy] {
+        copy->setEnabled(!m_image.isNull());
+    });
+    connect(copy, &QPushButton::clicked, this, [this] {
+        if (m_image.isNull()) return;
+        QGuiApplication::clipboard()->setPixmap(m_image);
+        ElaMessageBar::success(ElaMessageBarType::TopRight, "已复制", "原始截图已复制到剪贴板。", 1600, m_host);
+    });
+    return copy;
+}
 
 void ImageInput::chooseFile()
 {
-    if (m_busy) return;
+    if (m_busy || isScreenshot()) return;
     const QString filter = "图片 (*.png *.jpg *.jpeg *.bmp);;所有文件 (*)";
-    if (m_multiple) {
+    if (m_mode == Mode::Multiple) {
         const auto files = QFileDialog::getOpenFileNames(m_host, "插入图片", {}, filter);
         for (const auto& file : files) loadFile(file);
     } else {
@@ -35,7 +52,7 @@ void ImageInput::chooseFile()
 
 bool ImageInput::loadFile(const QString& path)
 {
-    if (m_busy) return false;
+    if (m_busy || isScreenshot()) return false;
     QImageReader reader(path);
     reader.setAutoTransform(true);
     const auto image = reader.read();
@@ -49,11 +66,12 @@ bool ImageInput::loadFile(const QString& path)
 
 bool ImageInput::accepts(const QMimeData* data) const
 {
-    if (!data) return false;
+    if (isScreenshot() || !data) return false;
+    const bool multiple = m_mode == Mode::Multiple;
     // 文件管理器可能同时提供多条文件路径和一张预览图，单图入口不能误收预览图。
-    if (data->hasImage()) return m_multiple || !data->hasUrls() || data->urls().size() <= 1;
+    if (data->hasImage()) return multiple || !data->hasUrls() || data->urls().size() <= 1;
     const auto urls = data->urls();
-    return !urls.isEmpty() && (m_multiple || urls.size() == 1)
+    return !urls.isEmpty() && (multiple || urls.size() == 1)
         && std::all_of(urls.cbegin(), urls.cend(), [](const QUrl& url) { return url.isLocalFile(); });
 }
 
@@ -75,7 +93,8 @@ bool ImageInput::importImage(const QMimeData* data)
 
 void ImageInput::setImage(const QPixmap& image)
 {
-    if (m_busy) return;
+    // 截图弹窗只接收创建时的原图，后续的粘贴、拖放和回填都不能替换它。
+    if (m_busy || (isScreenshot() && !m_image.isNull())) return;
     m_image = image;
     emit imageChanged();
 }
@@ -88,12 +107,24 @@ void ImageInput::setBusy(bool busy)
 
 void ImageInput::requestCapture()
 {
-    if (!m_busy) emit captureRequested(this);
+    if (!m_busy && !isScreenshot()) emit captureRequested(this);
 }
 
 ImagePanel::ImagePanel(CaptureOptions* options, QWidget* parent)
-    : PanelCard("图片预览", {}, parent), m_input(new ImageInput(this))
+    : PanelCard(options ? "图片预览" : "原始截图", {}, parent),
+      m_input(new ImageInput(this, options ? ImageInput::Mode::Single : ImageInput::Mode::Screenshot))
 {
+    auto* preview = new ZoomableView(this);
+    preview->setToolTip("滚轮缩放，按住拖动平移");
+    if (m_input->isScreenshot()) {
+        addHeaderWidget(m_input->createCopyButton(this));
+        setContent(preview);
+        connect(m_input, &ImageInput::imageChanged, this, [this, preview] {
+            preview->setPixmap(m_input->image());
+        });
+        return;
+    }
+
     auto* actions = new QWidget(this);
     auto* row = new QHBoxLayout(actions);
     row->setContentsMargins(0, 0, 0, 0);
@@ -108,15 +139,13 @@ ImagePanel::ImagePanel(CaptureOptions* options, QWidget* parent)
     shortcut->setAutoRepeat(false);
     connect(shortcut, &QShortcut::activated, paste, &QPushButton::click);
 
-    if (options) {
-        auto* choose = secondaryButton("选择图片", actions);
-        choose->setObjectName("chooseImage");
-        auto* capture = new CaptureButton(options, "截取屏幕", actions);
-        row->addWidget(choose);
-        row->addWidget(capture);
-        connect(choose, &QPushButton::clicked, m_input, &ImageInput::chooseFile);
-        connect(capture, &CaptureButton::captureRequested, m_input, &ImageInput::requestCapture);
-    }
+    auto* choose = secondaryButton("选择图片", actions);
+    choose->setObjectName("chooseImage");
+    auto* capture = new CaptureButton(options, "截取屏幕", actions);
+    row->addWidget(choose);
+    row->addWidget(capture);
+    connect(choose, &QPushButton::clicked, m_input, &ImageInput::chooseFile);
+    connect(capture, &CaptureButton::captureRequested, m_input, &ImageInput::requestCapture);
     addHeaderWidget(actions);
     connect(m_input, &ImageInput::busyChanged, this, [this, actions](bool busy) {
         actions->setEnabled(!busy);
@@ -134,8 +163,6 @@ ImagePanel::ImagePanel(CaptureOptions* options, QWidget* parent)
     layout->addWidget(caption("PNG、JPG、BMP · 每次一张", empty), 0, Qt::AlignCenter);
     layout->addStretch();
     stack->addWidget(empty);
-    auto* preview = new ZoomableView(stack);
-    preview->setToolTip("滚轮缩放，按住拖动平移");
     stack->addWidget(preview);
     setContent(stack);
     connect(m_input, &ImageInput::imageChanged, this, [this, stack, preview] {

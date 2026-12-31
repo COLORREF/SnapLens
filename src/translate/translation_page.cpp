@@ -88,14 +88,15 @@ TranslationPage::TranslationPage(Settings* settings, NotifyManager* notify,
         clearResults();
         updateControls();
         m_status->setText(m_composer->recognizing() ? "正在本地识别…" :
-                          m_composer->hasImage() && !m_composer->canTranslate() ? "请补全每张图片的 OCR 原文，或移除空白图片" :
+                          m_composer->hasImage() && !m_composer->canTranslate() ?
+                              (m_standalone ? "请补全截图的 OCR 原文" : "请补全每张图片的 OCR 原文，或移除空白图片") :
                           m_composer->hasImage() ? "图片已就绪，尚未发送" : "就绪");
     });
     connect(m_composer, &TranslationComposer::recognitionFinished, this, [this](bool success) {
         const bool automatic = m_autoPending && success && mode() == Mode::Ocr;
         m_autoPending = false;
         updateControls();
-        m_status->setText(success ? "识别完成，可核对或修改原文" : "请核对各张图片的 OCR 原文，补全空白内容后再翻译");
+        m_status->setText(success ? "识别完成，可核对或修改原文" : "请核对 OCR 原文，补全空白内容后再翻译");
         if (automatic) {
             // 本地识别期间，另一个窗口可能已经切换了服务或模型。
             if (recipient(AiRequestOptions::forModel(*m_settings, m_selector->currentRef())) == m_recipient) onTranslate();

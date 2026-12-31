@@ -77,19 +77,21 @@ public:
         auto* size = caption(QString("%1 × %2").arg(image.width()).arg(image.height()), this);
         meta->addWidget(size);
         row->addLayout(meta, 1);
-        up = actionIcon(ElaIconType::ArrowUp, "前移图片", this);
-        down = actionIcon(ElaIconType::ArrowDown, "后移图片", this);
-        remove = actionIcon(ElaIconType::Xmark, "移除图片", this);
-        up->setObjectName("moveImageUp");
-        down->setObjectName("moveImageDown");
-        remove->setObjectName("removeTranslationImage");
-        row->addWidget(up);
-        row->addWidget(down);
-        row->addWidget(remove);
+        if (!host->m_images->isScreenshot()) {
+            up = actionIcon(ElaIconType::ArrowUp, "前移图片", this);
+            down = actionIcon(ElaIconType::ArrowDown, "后移图片", this);
+            remove = actionIcon(ElaIconType::Xmark, "移除图片", this);
+            up->setObjectName("moveImageUp");
+            down->setObjectName("moveImageDown");
+            remove->setObjectName("removeTranslationImage");
+            row->addWidget(up);
+            row->addWidget(down);
+            row->addWidget(remove);
+            connect(up, &QToolButton::clicked, this, [this, host] { host->moveImage(this, -1); });
+            connect(down, &QToolButton::clicked, this, [this, host] { host->moveImage(this, 1); });
+            connect(remove, &QToolButton::clicked, this, [this, host] { host->removeImage(this); });
+        }
         layout->addLayout(row);
-        connect(up, &QToolButton::clicked, this, [this, host] { host->moveImage(this, -1); });
-        connect(down, &QToolButton::clicked, this, [this, host] { host->moveImage(this, 1); });
-        connect(remove, &QToolButton::clicked, this, [this, host] { host->removeImage(this); });
 
         panel = new QWidget(this);
         auto* group = new QVBoxLayout(panel);
@@ -133,7 +135,7 @@ public:
 
     void updateControls(bool busy)
     {
-        remove->setEnabled(!busy);
+        if (remove) remove->setEnabled(!busy);
         retry->setEnabled(!busy && !pending);
         ocr->setReadOnly(busy || pending);
     }
@@ -141,9 +143,9 @@ public:
     const QPixmap image;
     QBoxLayout* layout;
     QLabel* number;
-    QToolButton* up;
-    QToolButton* down;
-    QToolButton* remove;
+    QToolButton* up = nullptr;
+    QToolButton* down = nullptr;
+    QToolButton* remove = nullptr;
     QToolButton* retry;
     QWidget* panel;
     TranslationEdit* ocr;
@@ -154,10 +156,11 @@ public:
 };
 
 TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* options, QWidget* parent)
-    : Card(parent), m_settings(settings), m_images(new ImageInput(this, true)),
+    : Card(parent), m_settings(settings),
+      m_images(new ImageInput(this, options ? ImageInput::Mode::Multiple : ImageInput::Mode::Screenshot)),
       m_preferImage(settings->ai_prefer_image)
 {
-    setAcceptDrops(true);
+    setAcceptDrops(!m_images->isScreenshot());
     auto* body = new QVBoxLayout(this);
     body->setContentsMargins(14, 10, 14, 12);
     body->setSpacing(7);
@@ -174,20 +177,27 @@ TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* opt
     m_prompt->setToolTip("编辑本次翻译的补充要求和提示词模板");
     connect(m_prompt, &QPushButton::clicked, this, &TranslationComposer::editPromptRequested);
     m_titleRow->addWidget(m_prompt);
-    auto* clear = actionIcon(ElaIconType::TrashCan, "清空工作区", this);
-    clear->setObjectName("clearTranslation");
-    connect(clear, &QToolButton::clicked, this, &TranslationComposer::clearRequested);
-    m_titleRow->addWidget(clear);
+    if (!m_images->isScreenshot()) {
+        auto* clear = actionIcon(ElaIconType::TrashCan, "清空工作区", this);
+        clear->setObjectName("clearTranslation");
+        connect(clear, &QToolButton::clicked, this, &TranslationComposer::clearRequested);
+        m_titleRow->addWidget(clear);
+    }
     body->addLayout(m_titleRow);
 
     m_imageBar = new QWidget(this);
     auto* bar = new QHBoxLayout(m_imageBar);
     bar->setContentsMargins(0, 0, 0, 0);
-    m_order = caption({}, m_imageBar);
-    bar->addWidget(m_order, 1);
+    if (m_images->isScreenshot()) {
+        bar->addWidget(m_images->createCopyButton(m_imageBar));
+        bar->addStretch();
+    } else {
+        m_order = caption({}, m_imageBar);
+        bar->addWidget(m_order, 1);
+    }
     m_route = new ElaComboBox(m_imageBar);
     m_route->setObjectName("screenshotInput");
-    m_route->setAccessibleName("全部图片的发送方式");
+    m_route->setAccessibleName(m_images->isScreenshot() ? "截图发送方式" : "全部图片的发送方式");
     m_route->addItems({"本地 OCR", "发送原图"});
     m_route->setCurrentIndex(m_preferImage ? 1 : 0);
     m_route->setFixedWidth(130);
@@ -248,23 +258,23 @@ TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* opt
     body->addWidget(separator(Qt::Horizontal, this));
     m_footer = new QHBoxLayout();
     m_footer->setSpacing(6);
-    m_add = new QWidget(this);
-    auto* add = new QHBoxLayout(m_add);
-    add->setContentsMargins(0, 0, 0, 0);
-    add->setSpacing(3);
-    auto* file = actionIcon(ElaIconType::Plus, "在光标处插入图片，可多选", m_add);
-    file->setObjectName("chooseImage");
-    connect(file, &QToolButton::clicked, m_images, &ImageInput::chooseFile);
-    add->addWidget(file);
     if (options) {
+        m_add = new QWidget(this);
+        auto* add = new QHBoxLayout(m_add);
+        add->setContentsMargins(0, 0, 0, 0);
+        add->setSpacing(3);
+        auto* file = actionIcon(ElaIconType::Plus, "在光标处插入图片，可多选", m_add);
+        file->setObjectName("chooseImage");
+        connect(file, &QToolButton::clicked, m_images, &ImageInput::chooseFile);
+        add->addWidget(file);
         auto* capture = new CaptureButton(options, "截取屏幕", m_add);
         capture->setToolButtonStyle(Qt::ToolButtonIconOnly);
         capture->setAccessibleName("截取屏幕");
         capture->setFixedSize(62, 32);
         connect(capture, &CaptureButton::captureRequested, m_images, &ImageInput::requestCapture);
         add->addWidget(capture);
+        m_footer->addWidget(m_add);
     }
-    m_footer->addWidget(m_add);
     m_footer->addStretch();
     body->addLayout(m_footer);
 
@@ -388,12 +398,12 @@ void TranslationComposer::setBusy(bool busy)
 {
     m_busy = busy;
     m_images->setBusy(busy);
-    setAcceptDrops(!busy);
+    setAcceptDrops(!busy && !m_images->isScreenshot());
     for (auto* text : m_texts) text->setReadOnly(busy);
     for (auto* picture : m_pictures) picture->updateControls(busy);
     updateOrder();
     m_route->setEnabled(!busy);
-    m_add->setEnabled(!busy);
+    if (m_add) m_add->setEnabled(!busy);
     m_prompt->setEnabled(!busy);
 }
 
@@ -469,6 +479,7 @@ void TranslationComposer::refreshSettings()
 
 void TranslationComposer::clear()
 {
+    if (m_images->isScreenshot()) return;
     m_markdown->setChecked(false);
     m_images->setImage({});
     for (auto* picture : m_pictures) {
@@ -571,7 +582,9 @@ void TranslationComposer::arrange()
         auto* text = m_texts[i];
         const bool last = i == m_pictures.size();
         text->setSection(hasImage(), last);
-        const QString hint = !hasImage() ? "输入或粘贴文字、截图，也可以拖入图片…" :
+        const QString hint = m_images->isScreenshot() ?
+                             (!hasImage() ? "输入或粘贴文字…" : i == 0 ? "在截图前输入文字…" : "在截图后输入文字…") :
+                             !hasImage() ? "输入或粘贴文字、截图，也可以拖入图片…" :
                              i == 0 ? "在图片前输入文字…" :
                              last ? "继续输入文字或粘贴截图…" : "在两张图之间输入文字…";
         text->setAccessibleName(QString("原文 %1").arg(i + 1));
@@ -583,19 +596,21 @@ void TranslationComposer::arrange()
         auto* picture = m_pictures[i];
         m_body->addWidget(picture);
         picture->show();
-        picture->number->setText(QString("图片 %1").arg(i + 1));
-        picture->ocr->setAccessibleName(QString("图片 %1 的 OCR 原文").arg(i + 1));
+        const auto label = m_images->isScreenshot() ? QStringLiteral("原始截图") : QString("图片 %1").arg(i + 1);
+        picture->number->setText(label);
+        picture->ocr->setAccessibleName(label + "的 OCR 原文");
         setTabOrder(text, picture->ocr);
         previous = picture->ocr;
     }
     setBottomLayout(m_bottom);
     m_imageBar->setVisible(hasImage());
-    m_order->setText(QString("%1 张图片 · 从上到下翻译").arg(imageCount()));
+    if (m_order) m_order->setText(QString("%1 张图片 · 从上到下翻译").arg(imageCount()));
     updateOrder();
 }
 
 void TranslationComposer::updateOrder()
 {
+    if (m_images->isScreenshot()) return;
     for (int i = 0; i < m_pictures.size(); ++i) {
         auto* picture = m_pictures[i];
         picture->up->setEnabled(!m_busy && (i > 0 || !m_texts[i]->document()->isEmpty()));

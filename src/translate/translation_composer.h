@@ -61,8 +61,8 @@ private:
     ImageInput* m_images;
     QComboBox* m_route;
     QWidget* m_imageBar;
-    QLabel* m_order;
-    QWidget* m_add;
+    QLabel* m_order = nullptr;
+    QWidget* m_add = nullptr;
     QPushButton* m_prompt;
     QLabel* m_hint;
     QHBoxLayout* m_titleRow;

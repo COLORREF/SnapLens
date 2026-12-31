@@ -5,13 +5,17 @@
 
 class CaptureOptions;
 class QMimeData;
+class QPushButton;
 
 // 截图、文件与剪贴板共用同一个输入目标，不依赖具体的预览控件。
 class ImageInput : public QObject
 {
     Q_OBJECT
 public:
-    explicit ImageInput(QWidget* host, bool multiple = false);
+    enum class Mode { Single, Multiple, Screenshot };
+    ImageInput(QWidget* host, Mode mode);
+    bool isScreenshot() const { return m_mode == Mode::Screenshot; }
+    QPushButton* createCopyButton(QWidget* parent);
     void chooseFile();
     bool loadFile(const QString& path);
     bool accepts(const QMimeData* data) const;
@@ -30,7 +34,7 @@ signals:
 private:
     QWidget* m_host;
     QPixmap m_image;
-    const bool m_multiple;
+    const Mode m_mode;
     bool m_busy = false;
 };
 
