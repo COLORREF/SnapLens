@@ -5,6 +5,7 @@
 #include "ui/widgets/settings_slider.h"
 #include "ui/widgets/surfaces.h"
 
+#include <QFontMetricsF>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -18,6 +19,7 @@ constexpr int panelWidth = 280;
 constexpr int margin = 14;
 constexpr int inner = panelWidth - 2 * margin;
 constexpr int choiceRow = 44;
+constexpr int angleRow = 54;
 
 QFont panelFont()
 {
@@ -169,22 +171,24 @@ StylePopup::StylePopup(QWidget* toolbar)
     });
     m_slider = new SnapUi::SettingsSlider(this, SnapUi::SettingsSlider::Appearance::CaptureOverlay);
     m_slider->setObjectName("styleSize");
-    m_slider->setFocusPolicy(Qt::NoFocus);
+    m_angle = new SnapUi::SettingsSlider(this, SnapUi::SettingsSlider::Appearance::CaptureOverlay);
+    m_angle->setObjectName("styleAngle");
+    m_angle->setAccessibleName("旋转角度");
+    m_angle->setRange(-180, 180);
+    m_angle->setSingleStep(1);
     // 拖动时同步画布和样例，松开后只提交一次。
-    m_slider->installEventFilter(this);
-    connect(m_slider, &QSlider::sliderReleased, this, [this] {
-        if (!m_dragging) return;
-        m_dragging = false;
-        applySize(m_slider->sliderPosition());
-    });
-    connect(m_slider, &QSlider::valueChanged, this, [this](int value) {
-        if (m_dragging) {
-            emit sizePreview(value);
-        } else {
-            applySize(value);
-        }
-        update();
-    });
+    for (auto* slider : {m_slider, m_angle}) {
+        slider->setFocusPolicy(Qt::NoFocus);
+        slider->installEventFilter(this);
+        connect(slider, &QSlider::sliderReleased, this, [this, slider] {
+            if (m_dragging != slider) return;
+            m_dragging = nullptr;
+            adjustSlider(slider, slider->sliderPosition());
+        });
+        connect(slider, &QSlider::valueChanged, this, [this, slider](int value) {
+            adjustSlider(slider, value);
+        });
+    }
 
     m_custom = new StyleColorEditor(this);
     connect(m_custom, &StyleColorEditor::cancelled, this, [this] { editColor(false); });
@@ -201,16 +205,18 @@ void StylePopup::open(QWidget* anchor, Tool tool, Style style, const QRect& sele
 {
     m_anchor = anchor;
     m_preferAbove = m_toolbar->geometry().bottom() < selection.top();
-    m_dragging = false;
+    m_dragging = nullptr;
     m_tool = tool;
     m_style = style;
     if (choiceOffset())
         for (auto* choice : m_choices) choice->configure(tool);
     const auto range = sizeRange(tool);
     const QSignalBlocker block(m_slider);
+    const QSignalBlocker blockAngle(m_angle);
     m_slider->setRange(range.minimum, range.maximum);
     m_slider->setValue(style.size);
     m_slider->setAccessibleName(sizeTitle(tool));
+    m_angle->setValue(style.angle);
     arrange();
     show();
     raise();
@@ -221,6 +227,7 @@ bool StylePopup::custom() const { return !m_custom->isHidden(); }
 void StylePopup::editColor(bool on)
 {
     if (on == custom()) return;
+    if (on) m_previousFocus = parentWidget()->focusWidget();
     m_custom->setVisible(on);
     arrange();
     if (on) {
@@ -228,7 +235,9 @@ void StylePopup::editColor(bool on)
         if (m_restoreGrab) parentWidget()->releaseKeyboard();
         m_custom->begin(m_style.color);
     } else {
-        parentWidget()->setFocus();
+        if (m_previousFocus && m_previousFocus->isVisible()) m_previousFocus->setFocus();
+        else parentWidget()->setFocus();
+        m_previousFocus.clear();
         if (m_restoreGrab && parentWidget()->isVisible()) parentWidget()->grabKeyboard();
         m_restoreGrab = false;
     }
@@ -247,7 +256,9 @@ void StylePopup::reposition()
     const bool useAbove = required <= preferred ? m_preferAbove : spaceAbove > spaceBelow;
     const int space = useAbove ? spaceAbove : spaceBelow;
     setFixedSize(panelWidth, custom() ? m_custom->height() : optionsHeight(solidShape(), space));
-    m_slider->setGeometry(margin - 7, height() - 36, inner + 14, 28);
+    const int bottomRow = height() - 36;
+    m_slider->setGeometry(margin - 7, bottomRow - (m_tool == Tool::Text ? angleRow : 0), inner + 14, 28);
+    m_angle->setGeometry(margin - 7, bottomRow, inner + 14, 28);
     const auto center = m_anchor->mapTo(parentWidget(), m_anchor->rect().center());
     const int x = qBound(bounds.left(), center.x() - width() / 2, qMax(bounds.left(), bounds.right() + 1 - width()));
     const int maxY = qMax(bounds.top(), bounds.bottom() + 1 - height());
@@ -264,9 +275,10 @@ bool StylePopup::handleKey(QKeyEvent* event)
         return true;
     }
     if (key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Left || key == Qt::Key_Down) {
-        if (m_slider->isVisible()) {
+        auto* slider = m_angle->isVisible() && m_angle->underMouse() ? m_angle : m_slider;
+        if (slider->isVisible()) {
             const int delta = event->modifiers().testFlag(Qt::ShiftModifier) ? 5 : 1;
-            m_slider->setValue(m_slider->value() + (key == Qt::Key_Right || key == Qt::Key_Up ? delta : -delta));
+            slider->setValue(slider->value() + (key == Qt::Key_Right || key == Qt::Key_Up ? delta : -delta));
         }
         return true;
     }
@@ -276,16 +288,23 @@ bool StylePopup::handleKey(QKeyEvent* event)
 bool StylePopup::eventFilter(QObject* watched, QEvent* event)
 {
     // 点击轨道时 QSlider 会在 sliderPressed 前先更改数值，按下起就合并这次拖动。
-    if (watched == m_slider && event->type() == QEvent::MouseButtonPress
+    if ((watched == m_slider || watched == m_angle) && event->type() == QEvent::MouseButtonPress
         && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton)
-        m_dragging = true;
+        m_dragging = static_cast<QSlider*>(watched);
     return QWidget::eventFilter(watched, event);
 }
 
-void StylePopup::applySize(int size)
+void StylePopup::adjustSlider(QSlider* slider, int value)
 {
-    if (size == m_style.size) return;
-    m_style.size = size;
+    if (m_dragging == slider) {
+        if (slider == m_angle) emit anglePreview(value);
+        else emit sizePreview(value);
+        update();
+        return;
+    }
+    int& current = slider == m_angle ? m_style.angle : m_style.size;
+    if (current == value) return;
+    current = value;
     apply();
 }
 
@@ -310,11 +329,12 @@ int StylePopup::optionsHeight(bool fill, int available) const
     if (m_tool == Tool::Highlight) return choiceRow + 68;
     const int header = choiceOffset() + (hasColor(m_tool) ? 68 : 0);
     if (fill) return header;
+    const int controls = 62 + (m_tool == Tool::Text ? angleRow : 0);
     int preview = m_tool == Tool::Text || m_tool == Tool::Number ? 80 :
         m_tool == Tool::Marker || m_tool == Tool::Arrow ? 68 : 48;
-    if (m_tool == Tool::Arrow || m_tool == Tool::Number)
-        preview = qBound(40, available - header - 62, preview);
-    return header + preview + 62;
+    if (m_tool == Tool::Arrow || m_tool == Tool::Number || m_tool == Tool::Text)
+        preview = qBound(40, available - header - controls, preview);
+    return header + preview + controls;
 }
 
 void StylePopup::arrange()
@@ -326,18 +346,21 @@ void StylePopup::arrange()
     m_colors->setVisible(colors);
     refreshChoices();
     m_slider->setVisible(size);
+    m_angle->setVisible(!custom() && m_tool == Tool::Text);
     reposition();
     update();
 }
 
 void StylePopup::hideEvent(QHideEvent* event)
 {
-    const QSignalBlocker block(m_slider);
-    m_slider->setSliderDown(false);
     if (m_dragging) {
-        m_dragging = false;
-        m_slider->setValue(m_style.size);
-        emit sizePreview(m_style.size);
+        auto* slider = m_dragging;
+        m_dragging = nullptr;
+        const QSignalBlocker block(slider);
+        slider->setSliderDown(false);
+        slider->setValue(slider == m_angle ? m_style.angle : m_style.size);
+        if (slider == m_angle) emit anglePreview(m_style.angle);
+        else emit sizePreview(m_style.size);
     }
     QWidget::hideEvent(event);
 }
@@ -369,6 +392,13 @@ void StylePopup::paintEvent(QPaintEvent*)
     p.setPen(accent);
     p.drawText(QRect(margin, y, inner, 21), Qt::AlignRight | Qt::AlignVCenter, sizeText(m_tool, size));
     if (m_tool == Tool::Highlight) return;
+    if (m_tool == Tool::Text) {
+        const QRect label(margin, m_angle->y() - 22, inner, 21);
+        p.setPen(Qt::white);
+        p.drawText(label, Qt::AlignVCenter, "旋转角度");
+        p.setPen(accent);
+        p.drawText(label, Qt::AlignRight | Qt::AlignVCenter, QString::number(m_angle->sliderPosition()) + "°");
+    }
     const QRect area(margin, y + 23, inner, m_slider->y() - y - 24);
     p.setClipRect(area);
     if (m_tool == Tool::Mosaic) {
@@ -408,7 +438,15 @@ void StylePopup::paintEvent(QPaintEvent*)
     if (m_tool == Tool::Text) {
         p.setPen(ink);
         p.setFont(Mark{m_tool, {ink, size}}.font(1));
-        p.drawText(area, Qt::AlignCenter, "示例 Aa");
+        const QString sample = QStringLiteral("示例 Aa");
+        const auto inkBounds = QFontMetricsF(p.font()).boundingRect(sample);
+        const int angle = m_angle->sliderPosition();
+        const auto bounds = QTransform().rotate(angle).mapRect(inkBounds);
+        const qreal zoom = qMin(1., qMin((area.width() - 6.) / bounds.width(), (area.height() - 4.) / bounds.height()));
+        p.translate(QRectF(area).center());
+        p.rotate(angle);
+        p.scale(zoom, zoom);
+        p.drawText(-inkBounds.center(), sample);
         return;
     }
     p.setPen(QPen(ink, size, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));

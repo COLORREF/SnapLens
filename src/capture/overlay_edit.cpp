@@ -1,13 +1,14 @@
 #include "overlay.h"
 #include "toolbar.h"
 #include "edit_bar.h"
+#include "text_input.h"
 #include "rendering/annotations.h"
 
 #include <QKeyEvent>
 #include <QLayout>
 #include <QMouseEvent>
-#include <QPlainTextEdit>
-#include <QTextDocument>
+#include <QInputMethod>
+#include <QGuiApplication>
 
 using Capture::Command;
 using Capture::Tool;
@@ -22,12 +23,18 @@ void SnipOverlay::showToolbar()
         dismissMenu();
         finishText(true);
         const auto* mark = m_editor.selected();
-        if (tools->tool() != Tool::Select || !tools->expanded() || !mark || !mark->segment())
+        if (tools->tool() != Tool::Select || !tools->expanded() || !mark || (!mark->segment() && mark->tool != Tool::Text))
             m_editor.deselect();
         syncEditor();
     });
     connect(tools, &Capture::EditBar::sizePreview, this, [this, tools](int size) {
         m_editor.previewSize(size, tools->tool());
+        syncText();
+        update();
+    });
+    connect(tools, &Capture::EditBar::anglePreview, this, [this](int angle) {
+        m_editor.previewAngle(angle);
+        syncText();
         update();
     });
     connect(tools, &Capture::EditBar::styleChanged, this, [this, tools](Capture::Style style) {
@@ -55,7 +62,7 @@ void SnipOverlay::showToolbar()
 
 void SnipOverlay::positionToolbar()
 {
-    if (!m_toolbar || m_state != Selected || m_text) return;
+    if (!m_toolbar || m_state != Selected) return;
     auto* bar = m_toolbar;
     bar->show();
     bar->layout()->activate();
@@ -78,6 +85,7 @@ void SnipOverlay::positionToolbar()
 void SnipOverlay::syncEditor()
 {
     if (!m_toolbar) return;
+    syncText();
     m_toolbar->editBar()->sync(m_editor);
     updateEditCursor();
     update();
@@ -121,7 +129,7 @@ bool SnipOverlay::editPress(QMouseEvent* event)
         return true;
     }
     if (m_editor.busy()) {
-        if (m_editor.adjustingSegment()) updateEditCursor();
+        updateEditCursor();
         update();
     } else {
         syncEditor();
@@ -188,53 +196,42 @@ bool SnipOverlay::editKey(QKeyEvent* event)
 
 void SnipOverlay::beginText(QPoint point, bool replace)
 {
-    m_replaceText = replace;
-    m_textPoint = point;
-    m_textStyle = replace ? m_editor.selected()->style : m_toolbar->editBar()->style();
-    const Capture::Mark sample{Tool::Text, m_textStyle};
-    m_toolbar->hide();
-    auto* edit = new QPlainTextEdit(this);
-    m_text = edit;
-    edit->setObjectName("captureText");
-    edit->setFont(sample.font(1));
-    edit->setLineWrapMode(QPlainTextEdit::NoWrap);
-    edit->setPlaceholderText("输入文字");
-    edit->setToolTip("Enter 完成 · Shift+Enter 换行 · Esc 取消截图");
-    edit->setTabChangesFocus(false);
-    auto pal = edit->palette();
-    pal.setColor(QPalette::Base, qGray(m_textStyle.color.rgb()) < 75 ? QColor(250, 250, 250) : QColor(34, 34, 34));
-    pal.setColor(QPalette::Text, m_textStyle.color);
-    edit->setPalette(pal);
-    if (replace) {
-        edit->setPlainText(m_editor.selected()->text);
-        edit->moveCursor(QTextCursor::End);
-    }
-    const auto origin = (QPointF(point) / dpr()).toPoint() - QPoint(5, 5);
-    auto resize = [this, edit, origin] {
-        const auto text = edit->toPlainText();
-        const auto fm = edit->fontMetrics();
-        int longest = 180;
-        for (const auto& line : text.split('\n')) longest = qMax(longest, fm.horizontalAdvance(line) + 32);
-        const int w = qMin(longest, width());
-        const int h = qMin(height(), qMin(8, edit->blockCount()) * fm.lineSpacing() + 24);
-        edit->setGeometry(qBound(0, origin.x(), width() - w), qBound(0, origin.y(), height() - h), w, h);
-    };
-    connect(edit, &QPlainTextEdit::textChanged, edit, resize);
-    resize();
-    edit->installEventFilter(this);
+    m_editor.beginText(point, m_toolbar->editBar()->style(), replace);
+    if (!m_editor.editingText()) return;
+    m_text = new Capture::TextInput(this, *m_editor.selected(), dpr());
+    connect(m_text, &Capture::TextInput::draftChanged, this, [this](const QString& text) {
+        m_editor.updateText(text);
+        syncText();
+        update();
+    });
+    m_text->installEventFilter(this);
+    // 画布接收鼠标，输入框保留键盘和输入法焦点。
+    setFocusPolicy(Qt::TabFocus);
     if (keyboardGrabber() == this) releaseKeyboard();
-    edit->show();
-    edit->setFocus();
+    m_text->show();
+    m_text->setFocus();
+    syncEditor();
+}
+
+void SnipOverlay::syncText()
+{
+    if (m_text && m_editor.editingText()) m_text->sync(*m_editor.selected());
 }
 
 void SnipOverlay::finishText(bool commit)
 {
     if (!m_text) return;
+    if (commit && m_text->hasFocus()) QGuiApplication::inputMethod()->commit();
     auto* edit = m_text;
     m_text = nullptr;
-    if (commit) m_editor.setText(m_textPoint, edit->toPlainText(), m_textStyle, m_replaceText);
+    m_selectingText = false;
+    disconnect(edit, nullptr, this, nullptr);
+    if (commit) m_editor.updateText(edit->toPlainText());
+    m_editor.finishText(commit);
+    edit->setObjectName({});
     edit->hide();
     edit->deleteLater();
+    setFocusPolicy(Qt::StrongFocus);
     if (isVisible()) {
         setFocus();
         grabKeyboard();
@@ -246,9 +243,13 @@ bool SnipOverlay::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == m_text && event->type() == QEvent::KeyPress) {
         auto* key = static_cast<QKeyEvent*>(event);
-        if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
-            && !key->modifiers().testFlag(Qt::ShiftModifier)) {
-            finishText(true);
+        if (key->key() == Qt::Key_Escape) {
+            if (!key->isAutoRepeat()) emit cancelled();
+            return true;
+        }
+        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+            if (key->modifiers().testFlag(Qt::ShiftModifier)) m_text->insertPlainText("\n");
+            else finishText(true);
             return true;
         }
     }

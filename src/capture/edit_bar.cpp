@@ -153,7 +153,7 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
         {Tool::Arrow, ElaIconType::ArrowUpRight, "箭头（A） · 拖动端点调整，拖动箭身移动，Shift 限制角度", "arrow"},
         {Tool::Pen, ElaIconType::Pen, "画笔（P）", "pen"},
         {Tool::Marker, ElaIconType::Highlighter, "荧光笔（H）", "marker"},
-        {Tool::Text, ElaIconType::T, "文字（T） · 点击输入", "text"},
+        {Tool::Text, ElaIconType::T, "文字（T） · 点击输入，拖动边框移动，拖动圆形手柄旋转", "text"},
         {Tool::Number, ElaIconType::Circle1, "自动编号（N） · 点击递增，可选空心或填充", "number"},
         {Tool::Mosaic, ElaIconType::None, "马赛克（M）", "mosaic"}
     };
@@ -236,6 +236,7 @@ void EditBar::activate(Tool tool)
         m_popup = new StylePopup(parentWidget());
         connect(m_popup, &StylePopup::changed, this, &EditBar::apply);
         connect(m_popup, &StylePopup::sizePreview, this, &EditBar::sizePreview);
+        connect(m_popup, &StylePopup::anglePreview, this, &EditBar::anglePreview);
     }
     for (auto* button : m_tools) {
         if (button->tool() == tool) {
@@ -297,6 +298,7 @@ void EditBar::toggle() { m_toggle->click(); }
 
 void EditBar::apply(Style style)
 {
+    m_current = style;
     m_styles[int(m_properties)] = style;
     emit styleChanged(style);
 }

@@ -19,8 +19,7 @@
 #include "platform/platform_base.h"
 
 class SnipToolbar;
-class QPlainTextEdit;
-namespace Capture { enum class Command; }
+namespace Capture { enum class Command; class TextInput; }
 class Settings;
 class ICursorProvider;
 
@@ -88,6 +87,7 @@ private:
     bool editKey(QKeyEvent* event);
     void editCommand(Capture::Command command);
     void beginText(QPoint point, bool replace);
+    void syncText();
     void finishText(bool commit);
     void confirm(Capture::Actions actions);
     void updateHover();
@@ -153,10 +153,8 @@ private:
     QRect m_hoverPixels;
     Capture::Plan m_plan;
     Capture::Editor m_editor;
-    QPlainTextEdit* m_text = nullptr;
-    QPoint m_textPoint;
-    Capture::Style m_textStyle;
-    bool m_replaceText = false;
+    Capture::TextInput* m_text = nullptr;
+    bool m_selectingText = false;
     SnipToolbar     *m_toolbar = nullptr;
 
     // ---- 放大镜动画状态 ----

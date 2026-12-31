@@ -39,6 +39,7 @@ signals:
     void toolChanged();
     void styleOpening();
     void sizePreview(int size);
+    void anglePreview(int angle);
     void styleChanged(Style style);
     void watermarkPreviewed(Watermark value);
     void watermarkAccepted(Watermark value);

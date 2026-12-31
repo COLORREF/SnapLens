@@ -1,6 +1,7 @@
 #include "overlay.h"
 #include "toolbar.h"
 #include "edit_bar.h"
+#include "text_input.h"
 #include "rendering/annotations.h"
 #include "rendering/selection_geometry.h"
 
@@ -170,7 +171,19 @@ void SnipOverlay::mousePressEvent(QMouseEvent *event)
         tools->dismissStyle();
     }
     if (dismissMenu()) return;
-    if (m_text) { finishText(true); return; }
+    if (m_text) {
+        const auto point = (event->position() * dpr()).toPoint();
+        if (event->button() == Qt::LeftButton && m_editor.textControlHit(point)) {
+            m_text->setFocus();
+            editPress(event);
+        } else if (event->button() == Qt::LeftButton && m_editor.selected()->hit(point, dpr())) {
+            m_selectingText = true;
+            m_text->placeCursor(point, event->modifiers().testFlag(Qt::ShiftModifier));
+        } else {
+            finishText(true);
+        }
+        return;
+    }
     if (event->button() == Qt::RightButton) {
         emit cancelled();
         return;
@@ -195,8 +208,11 @@ void SnipOverlay::mouseMoveEvent(QMouseEvent *event)
 {
     if (m_state == Selected) {
         m_cursorPixel = (event->position() * dpr()).toPoint();
-        if (m_editor.busy()) {
+        if (m_selectingText) {
+            m_text->placeCursor(m_cursorPixel, true);
+        } else if (m_editor.busy()) {
             m_editor.drag(m_cursorPixel, event->modifiers().testFlag(Qt::ShiftModifier));
+            syncText();
             if (m_editor.adjustingSegment()) updateEditCursor();
             if ((event->position() - m_anchor).manhattanLength() >= 2) m_toolbar->hide();
             update();
@@ -223,6 +239,10 @@ void SnipOverlay::syncCursorPosition()
 
 void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton && m_selectingText) {
+        m_selectingText = false;
+        return;
+    }
     if (event->button() == Qt::LeftButton && m_editor.busy()) {
         m_cursorPixel = (event->position() * dpr()).toPoint();
         m_editor.release(m_cursorPixel, event->modifiers().testFlag(Qt::ShiftModifier));
@@ -251,11 +271,16 @@ void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
 
 void SnipOverlay::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (event->button() != Qt::LeftButton || m_state != Selected || m_text || m_editor.busy()) return;
+    if (event->button() != Qt::LeftButton || m_state != Selected || m_editor.busy()) return;
     const auto point = (event->position() * dpr()).toPoint();
     const auto* item = m_editor.selected();
+    if (m_text) {
+        if (item->hit(point, dpr())) m_text->placeCursor(point, false, true);
+        return;
+    }
     if (item && item->tool == Capture::Tool::Text && item->hit(point, dpr())) {
         beginText(item->start, true);
+        m_text->placeCursor(point, false);
     } else if (m_toolbar->editBar()->tool() == Capture::Tool::Select) {
         if (selectionPixels().contains(point)) confirm(m_plan.confirm);
     } else {
@@ -415,7 +440,8 @@ void SnipOverlay::paintEvent(QPaintEvent * /*event*/)
                        m_state == Selected ? selectionPixels() : dragPixels();
 
     Capture::drawSelection(painter, m_shot, m_editor, crop, cross, m_crosshair);
-    if (m_state == Selected && !m_text)
+    if (m_text) m_text->drawGuides(painter);
+    if (m_state == Selected)
         Capture::drawEditorGrips(painter, m_editor, m_shot, m_toolbar->editBar()->tool() == Capture::Tool::Select);
     if (m_state != Idle && !crop.isEmpty())
         drawSizeLabel(painter, crop, cross);

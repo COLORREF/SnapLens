@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mark.h"
+#include <QPointer>
 #include <QWidget>
 
 class QSlider;
@@ -23,6 +24,7 @@ public:
 
 signals:
     void sizePreview(int size);
+    void anglePreview(int angle);
     void changed(Style style);
 
 protected:
@@ -35,7 +37,7 @@ private:
     class StyleChoice;
     bool custom() const;
     void editColor(bool on);
-    void applySize(int size);
+    void adjustSlider(QSlider* slider, int value);
     void apply();
     void refreshChoices();
     int choiceOffset() const;
@@ -49,9 +51,11 @@ private:
     QList<StyleChoice*> m_choices;
     ColorSwatches* m_colors;
     QSlider* m_slider;
+    QSlider* m_angle;
+    QSlider* m_dragging = nullptr;
     StyleColorEditor* m_custom;
+    QPointer<QWidget> m_previousFocus;
     bool m_restoreGrab = false;
-    bool m_dragging = false;
     Style m_style;
     Tool m_tool = Tool::Select;
 };
