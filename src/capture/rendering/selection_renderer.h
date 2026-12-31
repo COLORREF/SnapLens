@@ -8,6 +8,8 @@ struct ScreenShot;
 
 namespace Capture {
 
+class Editor;
+
 struct CrosshairStyle {
     QColor color = Qt::white;
     bool invert = true;
@@ -15,7 +17,7 @@ struct CrosshairStyle {
 };
 
 // 绘制时使用物理像素，返回后恢复调用方的逻辑坐标系。
-void drawSelection(QPainter& painter, const ScreenShot& shot, const QRect& frame,
+void drawSelection(QPainter& painter, const ScreenShot& shot, const Editor& editor, const QRect& frame,
                    const QRect& cross, const CrosshairStyle& style);
 void drawMagnifierGuides(QPainter& painter, qreal scale, const QRect& bounds,
                          QPoint center, const CrosshairStyle& style);

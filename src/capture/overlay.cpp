@@ -404,9 +404,9 @@ void SnipOverlay::paintEvent(QPaintEvent * /*event*/)
     const QRect frame = m_state == Dragging
         ? Capture::dragFrame(crop, (m_anchor * dpr()).toPoint(), cross) : crop;
 
-    Capture::drawSelection(painter, m_shot, frame, cross, m_crosshair);
-    if (m_state == Selected)
-        Capture::drawEditor(painter, m_editor, m_shot, (!m_editor.busy() || m_editor.adjustingCrop()) && !m_text);
+    Capture::drawSelection(painter, m_shot, m_editor, frame, cross, m_crosshair);
+    if (m_state == Selected && (!m_editor.busy() || m_editor.adjustingCrop()) && !m_text)
+        Capture::drawEditorGrips(painter, m_editor, m_shot);
     if (m_state != Idle && !crop.isEmpty())
         drawSizeLabel(painter, crop.size(), cross);
     if (showGuides)

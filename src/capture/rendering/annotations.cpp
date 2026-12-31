@@ -72,12 +72,32 @@ void drawMark(QPainter& p, const Mark& mark, qreal scale)
     }
 }
 
-// 预览、导出和识别使用同一套遮挡合成。实色最后覆盖，边缘不使用抗锯齿。
-void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, bool privacyOnly)
+void drawMosaic(QPainter& p, const Editor& editor, const ScreenShot& shot, QRect box, int step)
 {
+    if (box.isEmpty()) return;
+    const QSize cells(qMax(1, box.width() / step), qMax(1, box.height() / step));
+    auto source = shot.pixmap.copy(box).toImage();
+    source.setDevicePixelRatio(1);
+    // 重叠的马赛克不能把实色遮挡下的原始像素混入相邻区块。
+    for (const auto& cover : editor.marks()) {
+        if (cover.tool != Tool::Cover) continue;
+        const auto overlap = cover.bounds(shot.dpr()).intersected(box);
+        if (overlap.isEmpty()) continue;
+        QPainter mask(&source);
+        mask.fillRect(overlap.translated(-box.topLeft()), QColor::fromRgb(cover.style.color.rgb()));
+    }
+    const auto blocks = source.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    p.drawImage(box, blocks, blocks.rect());
+}
+
+enum class LayerUse { Preview, Output, Recognition };
+
+void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const QRect& frame, LayerUse use)
+{
+    if (editor.marks().isEmpty()) return;
     p.save();
-    p.setClipRect(editor.crop(), Qt::IntersectClip);
-    if (!privacyOnly) {
+    if (use != LayerUse::Preview) p.setClipRect(frame, Qt::IntersectClip);
+    if (use != LayerUse::Recognition) {
         for (const auto& mark : editor.marks())
             if (!mark.privacy()) drawMark(p, mark, shot.dpr());
     }
@@ -85,22 +105,12 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, bool p
     p.setRenderHint(QPainter::SmoothPixmapTransform, false);
     for (const auto& mark : editor.marks()) {
         if (mark.tool != Tool::Mosaic) continue;
-        const auto box = mark.bounds(shot.dpr()).intersected(editor.crop());
-        if (box.isEmpty()) continue;
+        const auto box = mark.bounds(shot.dpr()).intersected(shot.pixmap.rect());
         const int step = mark.width(shot.dpr());
-        const QSize cells(qMax(1, box.width() / step), qMax(1, box.height() / step));
-        auto source = shot.pixmap.copy(box).toImage();
-        source.setDevicePixelRatio(1);
-        // 重叠的马赛克不能把实色遮挡下的原始像素混入相邻区块。
-        for (const auto& cover : editor.marks()) {
-            if (cover.tool != Tool::Cover) continue;
-            const auto overlap = cover.bounds(shot.dpr()).intersected(box);
-            if (overlap.isEmpty()) continue;
-            QPainter mask(&source);
-            mask.fillRect(overlap.translated(-box.topLeft()), QColor::fromRgb(cover.style.color.rgb()));
-        }
-        const auto blocks = source.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        p.drawImage(box, blocks, blocks.rect());
+        // 预览保留框外马赛克。框内按导出范围独立采样，避免框外颜色混入结果。
+        if (use == LayerUse::Preview && !frame.contains(box))
+            drawMosaic(p, editor, shot, box, step);
+        drawMosaic(p, editor, shot, box.intersected(frame), step);
     }
     for (const auto& mark : editor.marks()) {
         if (mark.tool == Tool::Cover)
@@ -132,35 +142,37 @@ void markGrip(QPainter& painter, QPoint point, qreal scale)
 }
 } // namespace
 
-void drawEditor(QPainter& p, const Editor& editor, const ScreenShot& shot, bool showGrips)
+void drawAnnotationLayer(QPainter& p, const Editor& editor, const ScreenShot& shot, const QRect& frame)
+{
+    composite(p, editor, shot, frame, LayerUse::Preview);
+}
+
+void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot)
 {
     p.save();
     p.scale(1. / shot.dpr(), 1. / shot.dpr());
-    composite(p, editor, shot, false);
-    if (showGrips) {
-        const auto box = editor.crop();
-        p.setRenderHint(QPainter::Antialiasing);
-        drawFrameGrips(p, box, shot);
-        if (const auto* mark = editor.selected()) {
-            const auto bounds = mark->bounds(shot.dpr());
-            p.setClipRect(box);
-            p.setPen(QPen(QColor(20, 20, 20, 190), shot.dpr()));
-            p.setBrush(Qt::NoBrush);
-            p.drawRect(bounds);
-            p.setPen(QPen(Qt::white, shot.dpr(), Qt::DashLine));
-            p.drawRect(bounds);
-            if (mark->box()) {
-                for (auto at : handles(bounds)) markGrip(p, at, shot.dpr());
-            } else if (mark->segment()) {
-                markGrip(p, mark->start, shot.dpr());
-                markGrip(p, mark->end, shot.dpr());
-            }
+    const auto box = editor.crop();
+    p.setRenderHint(QPainter::Antialiasing);
+    drawFrameGrips(p, box, shot);
+    if (const auto* mark = editor.selected()) {
+        const auto bounds = mark->bounds(shot.dpr());
+        p.setClipRect(box);
+        p.setPen(QPen(QColor(20, 20, 20, 190), shot.dpr()));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(bounds);
+        p.setPen(QPen(Qt::white, shot.dpr(), Qt::DashLine));
+        p.drawRect(bounds);
+        if (mark->box()) {
+            for (auto at : handles(bounds)) markGrip(p, at, shot.dpr());
+        } else if (mark->segment()) {
+            markGrip(p, mark->start, shot.dpr());
+            markGrip(p, mark->end, shot.dpr());
         }
     }
     p.restore();
 }
 
-static QPixmap renderCrop(const Editor& editor, const ScreenShot& shot, bool privacyOnly)
+static QPixmap renderCrop(const Editor& editor, const ScreenShot& shot, LayerUse use)
 {
     const auto crop = editor.crop().intersected(shot.pixmap.rect());
     if (crop.isEmpty()) return {};
@@ -169,7 +181,7 @@ static QPixmap renderCrop(const Editor& editor, const ScreenShot& shot, bool pri
         result.setDevicePixelRatio(1);
         QPainter painter(&result);
         painter.translate(-crop.topLeft());
-        composite(painter, editor, shot, privacyOnly);
+        composite(painter, editor, shot, crop, use);
     }
     result.setDevicePixelRatio(shot.dpr());
     return result;
@@ -180,11 +192,11 @@ Images renderImages(const Editor& editor, const ScreenShot& shot, Actions action
     Images images;
     images.redacted = editor.hasPrivacy();
     if (actions & (Action::Pick | Action::Ocr | Action::Translate))
-        images.recognition = renderCrop(editor, shot, true);
+        images.recognition = renderCrop(editor, shot, LayerUse::Recognition);
     if (actions & (Action::Copy | Action::Save | Action::SaveAs | Action::Pin)) {
         const bool same = !images.recognition.isNull()
             && std::all_of(editor.marks().cbegin(), editor.marks().cend(), [](const Mark& m) { return m.privacy(); });
-        images.output = same ? images.recognition : renderCrop(editor, shot, false);
+        images.output = same ? images.recognition : renderCrop(editor, shot, LayerUse::Output);
     }
     return images;
 }

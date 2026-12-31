@@ -1,4 +1,5 @@
 #include "selection_renderer.h"
+#include "annotations.h"
 #include "selection_geometry.h"
 #include "capture/screen_capture.h"
 #include "ui/theme/theme.h"
@@ -44,13 +45,14 @@ void drawCrosshair(QPainter& p, const QRect& bounds, const QRect& cross, const C
 
 } // namespace
 
-void drawSelection(QPainter& painter, const ScreenShot& shot, const QRect& frame,
+void drawSelection(QPainter& painter, const ScreenShot& shot, const Editor& editor, const QRect& frame,
                    const QRect& cross, const CrosshairStyle& style)
 {
     painter.save();
     painter.scale(1.0 / shot.dpr(), 1.0 / shot.dpr());
     const QRect screen = shot.pixmap.rect();
     painter.drawPixmap(screen, shot.pixmap, screen);
+    drawAnnotationLayer(painter, editor, shot, frame);
     fillAround(painter, screen, frame, SnapUi::OverlayColor::mask);
     drawCrosshair(painter, screen, cross, style);
     // 悬停窗口的边界可能穿过准星，最后绘制可保持蓝色。
