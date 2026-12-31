@@ -3,11 +3,13 @@
 #include "settings.h"
 #include "notify/notify_manager.h"
 #include "ui/main_window.h"
+#include "ui/capture_options.h"
 #include "ui/image_input.h"
 #include "ocr/language_packs.h"
 #include "ocr/ocr_window.h"
 #include "ui/settings/ocr_lang_manager.h"
 #include "translate/translation_page.h"
+#include "translate/translate_window.h"
 #include "translate/translation_composer.h"
 #include <QClipboard>
 #include <QTextEdit>
@@ -187,16 +189,69 @@ int checkOcrPaste()
     if (page->input()->image().cacheKey() == original || page->isBusy() || !result->toPlainText().isEmpty())
         return fail("Local file paste did not replace the image or clear stale text");
 
-    OcrWindow popup(QPixmap::fromImage(image), &settings);
+    settings.ocr_tessdata_dir.clear();
+    const auto source = QPixmap::fromImage(image);
+    OcrWindow popup(source, &settings);
+    auto* copy = popup.findChild<QPushButton*>("copyImage");
+    if (!copy || !copy->isEnabled() || popup.findChild<QPushButton*>("pasteImage"))
+        return fail("Screenshot OCR must offer copy instead of paste during recognition");
     popup.show();
     popup.activateWindow();
     auto* popupPage = popup.findChild<OcrPage*>();
     if (!popupPage || !waitFor([&] { return popupPage->isVisible() && popup.isActiveWindow(); }))
         return fail("OCR popup did not become visible and active");
+    if (!waitFor([&] { return !popup.isBusy(); }, 10000)) return fail("Screenshot OCR timed out");
+    auto* popupText = popupPage->findChild<QPlainTextEdit*>();
+    if (!popupText || !popupText->toPlainText().contains("HELLO")) return fail("Screenshot OCR lost text");
+    popupPage->grab().save("regression/ocr-screenshot.png");
     clipboard->setImage(image.scaledToWidth(320));
     pressPaste(&popup);
-    if (popupPage->input()->image().width() != 320 || page->input()->image().width() != image.width())
-        return fail("Paste did not target the active OCR window");
+    if (popupPage->input()->image().cacheKey() != source.cacheKey() || page->input()->image().width() != image.width()
+        || popupPage->input()->accepts(clipboard->mimeData()))
+        return fail("Paste reached a screenshot or an inactive OCR page");
+    copy->click();
+    if (clipboard->image().convertToFormat(image.format()) != image || popup.isBusy())
+        return fail("Screenshot OCR did not copy original pixels");
+    popupText->selectAll();
+    QKeyEvent copyText(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier);
+    QApplication::sendEvent(popupText, &copyText);
+    if (clipboard->text() != popupText->toPlainText()) return fail("Ctrl+C no longer copies selected OCR text");
+    popup.hide();
+
+    settings.ai_prefer_image = true;
+    TranslateWindow translation(source, &settings, false);
+    translation.show();
+    translation.activateWindow();
+    auto* composer = translation.findChild<TranslationComposer*>();
+    auto* originalImage = translation.findChild<QPushButton*>("copyImage");
+    auto* route = translation.findChild<QComboBox*>("screenshotInput");
+    auto* editor = translation.findChild<QTextEdit*>("translationSource");
+    if (!composer || !originalImage || !editor || !route ||
+        !waitFor([&] { return originalImage->isVisible() && translation.isActiveWindow(); }))
+        return fail("Screenshot translation has no copy action");
+    if (composer->acceptDrops() || composer->findChild<QToolButton*>("chooseImage")
+        || composer->findChild<QToolButton*>("removeTranslationImage") || !composer->sendsImage())
+        return fail("Screenshot translation exposes image replacement actions");
+    clipboard->setImage(image.scaledToWidth(320));
+    pressPaste(editor);
+    if (composer->imageCount() != 1 || composer->input()->image().cacheKey() != source.cacheKey())
+        return fail("Translation paste replaced or appended a screenshot");
+    clipboard->setText("before");
+    pressPaste(editor);
+    originalImage->click();
+    if (editor->toPlainText() != "before" || clipboard->image().convertToFormat(image.format()) != image)
+        return fail("Translation lost text paste or failed to copy original pixels");
+    route->setCurrentIndex(0);
+    if (!waitFor([&] { return !translation.isBusy(); }, 10000)) return fail("Translation OCR timed out");
+    auto* corrected = translation.findChild<QTextEdit*>("translationOcrText");
+    if (!corrected || !corrected->toPlainText().contains("HELLO")) return fail("Missing editable OCR source");
+    corrected->selectAll();
+    clipboard->setText("HELLO WORLD");
+    pressPaste(corrected);
+    originalImage->click();
+    if (corrected->toPlainText() != "HELLO WORLD" || clipboard->image().convertToFormat(image.format()) != image)
+        return fail("Copying the screenshot changed the OCR correction or copied a thumbnail");
+    composer->grab().save("regression/translation-screenshot.png");
     return 0;
 }
 
@@ -212,7 +267,8 @@ int checkTranslationPaste()
     Settings settings(Settings::defaultsDict());
     settings.setPersistenceEnabled(false);
     settings.ai_prefer_image = true;
-    TranslationComposer composer(&settings, nullptr, nullptr);
+    CaptureOptions options(&settings, nullptr);
+    TranslationComposer composer(&settings, &options, nullptr);
     composer.resize(480, 600);
     composer.show();
     composer.activateWindow();
