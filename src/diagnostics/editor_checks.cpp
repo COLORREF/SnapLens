@@ -356,6 +356,74 @@ void checkLayerPreview(QStringList& failures)
     }
 }
 
+void checkHighlights(QStringList& failures)
+{
+    const QRect crop(20, 20, 340, 200), rect(60, 60, 121, 111), ellipse(140, 60, 121, 111);
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        ScreenShot shot;
+        shot.devicePixelRatio = scale;
+        shot.pixmap = QPixmap(520, 240);
+        shot.pixmap.setDevicePixelRatio(scale);
+        shot.pixmap.fill(Qt::white);
+        Editor editor(shot.pixmap.size(), scale);
+        editor.setCrop(crop);
+        auto output = [&] { return Capture::renderImage(editor, shot).toImage(); };
+        const auto original = output();
+        Capture::Style style;
+        style.size = Capture::sizeRange(Tool::Highlight).initial;
+        editor.press(rect.topLeft(), Tool::Highlight, style);
+        editor.release(rect.bottomRight(), false);
+        style.ellipse = true;
+        editor.press(ellipse.bottomRight(), Tool::Highlight, style);
+        editor.release(ellipse.topLeft(), false);
+        const auto image = output();
+        const auto shade = image.pixelColor(0, 0);
+        if (editor.highlightOpacity() != 50 || editor.hasPrivacy() || qAbs(shade.red() - 127) > 1
+            || image.pixelColor(rect.topLeft() - crop.topLeft()) != Qt::white
+            || image.pixelColor(rect.intersected(ellipse).center() - crop.topLeft()) != Qt::white
+            || image.pixelColor(ellipse.center() - crop.topLeft()) != Qt::white
+            || image.pixelColor(ellipse.topRight() - crop.topLeft()) != shade
+            || !editor.selected() || editor.selected()->hit(ellipse.topRight(), scale))
+            failures << "Highlight union, ellipse hit area or mask opacity";
+        auto view = shot.pixmap.toImage();
+        QPainter painter(&view);
+        Capture::drawSelection(painter, shot, editor, crop, {}, {});
+        painter.end();
+        if (view.copy(crop) != image) failures << "Highlight preview differs from export";
+
+        editor.previewSize(0);
+        if (output() != original) failures << "Zero opacity left a highlight mask";
+        editor.previewSize(100);
+        const auto opaque = output();
+        style.size = 100;
+        editor.setStyle(style);
+        if (opaque.pixelColor(0, 0) != Qt::black || opaque != output() || editor.marks().size() != 2
+            || editor.marks().first().style.size != 100 || editor.marks().last().style.size != 100)
+            failures << "Highlight opacity not committed to both regions";
+        editor.undo();
+        if (output() != image) failures << "Highlight opacity undo";
+        editor.press(ellipse.center(), Tool::Select, {});
+        editor.release(ellipse.center() + QPoint(70, 0), false);
+        if (output().pixelColor(ellipse.center() - crop.topLeft()) != shade) failures << "Move highlight";
+        editor.undo();
+        editor.setCrop({380, 20, 120, 200});
+        if (output() != shot.pixmap.copy(editor.crop()).toImage()) failures << "Offscreen highlight dimmed crop";
+        editor.undo();
+        if (output() != image) failures << "Restoring crop lost highlight regions";
+
+        Capture::Style fill{Qt::red, 1};
+        fill.filled = true;
+        editor.press({110, 96}, Tool::Rectangle, fill);
+        editor.release({320, 132}, false);
+        editor.press({92, 80}, Tool::Mosaic, {});
+        editor.release({340, 154}, false);
+        const auto covered = output();
+        if (!editor.hasPrivacy() || covered.pixelColor(rect.center() - crop.topLeft()) != Qt::red
+            || covered.pixelColor(QPoint(300, 116) - crop.topLeft()) != Qt::red)
+            failures << "Highlight interfered with redaction layers";
+    }
+}
+
 void checkMosaicSizes(QStringList& failures)
 {
     ScreenShot shot;
@@ -759,6 +827,103 @@ void checkStyleMenu(QStringList& failures)
     overlay.hide();
 }
 
+void checkEffectMenu(QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    const auto shot = sample();
+    SnipOverlay overlay(shot, {}, nullptr, &settings);
+    overlay.show();
+    const QRect crop(113, 64, 734, 325);
+    overlay.restoreSelection(crop);
+    auto* bar = overlay.findChild<SnipToolbar*>();
+    auto* arrow = overlay.findChild<QToolButton*>("captureEffectArrow");
+    auto* main = overlay.findChild<QToolButton*>("mark_mosaic");
+    auto* actions = overlay.findChild<QPushButton*>("captureMenuArrow");
+    if (!bar || !arrow || !main || !actions) { failures << "Missing effects button"; return; }
+    auto* edit = bar->editBar();
+    auto key = [&](Qt::Key k, Qt::KeyboardModifiers mods = {}) {
+        QKeyEvent event(QEvent::KeyPress, k, mods);
+        QApplication::sendEvent(&overlay, &event);
+    };
+    auto mouse = [](QWidget* target, QEvent::Type type, QPoint pos) {
+        QMouseEvent event(type, pos, target->mapToGlobal(pos), Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(target, &event);
+    };
+    key(Qt::Key_E);
+    main->click();
+    if (edit->tool() != Tool::Mosaic) failures << "Default effects button should select mosaic";
+    arrow->click();
+    auto* menu = overlay.findChild<QWidget*>("captureEffectMenu");
+    auto* mosaic = overlay.findChild<QPushButton*>("effectMosaic");
+    auto* light = overlay.findChild<QPushButton*>("effectHighlight");
+    if (!menu || !mosaic || !light || !menu->isVisible() || !mosaic->isChecked()) {
+        failures << "Missing effects menu or wrong default";
+        return;
+    }
+    key(Qt::Key_Down);
+    key(Qt::Key_Return);
+    auto* panel = overlay.findChild<QWidget*>("captureStylePopup");
+    auto* rect = overlay.findChild<QToolButton*>("styleHighlightRectangle");
+    auto* ellipse = overlay.findChild<QToolButton*>("styleHighlightEllipse");
+    auto* slider = overlay.findChild<QSlider*>("styleSize");
+    if (menu->isVisible() || arrow->isChecked() || edit->tool() != Tool::Highlight || !main->isChecked()
+        || !panel || !panel->isVisible() || !rect || !rect->isChecked() || !ellipse || !slider
+        || slider->minimum() != 0 || slider->maximum() != 100 || slider->value() != 50) {
+        failures << "Highlight menu did not open the rectangle and opacity controls";
+        return;
+    }
+    const QRect box(365, 163, 204, 120);
+    mouse(&overlay, QEvent::MouseButtonPress, box.topLeft());
+    mouse(&overlay, QEvent::MouseButtonRelease, box.bottomRight());
+    auto image = [&] { return overlay.image().toImage(); };
+    const auto rectangle = image();
+    if (panel->isVisible() || rectangle.pixelColor(box.topLeft() - crop.topLeft()) != Qt::white
+        || rectangle.pixelColor(QPoint(565, 290) - crop.topLeft()) == Qt::white) failures << "First highlight swallowed";
+    main->click();
+    ellipse->click();
+    const auto oval = image();
+    if (oval == rectangle || !ellipse->isChecked()) failures << "Selected highlight did not switch shape";
+    overlay.grab().save("regression/highlight-style.png");
+    const QPoint track(slider->width() * 3 / 4, slider->height() / 2);
+    mouse(slider, QEvent::MouseButtonPress, track);
+    const auto darker = image();
+    mouse(slider, QEvent::MouseButtonRelease, track);
+    if (darker == oval || darker != image()) failures << "Highlight opacity did not preview live";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (image() != oval || edit->style().size != 50) failures << "Undo did not restore shared opacity";
+    main->click();
+    slider->setValue(0);
+    if (image() != shot.pixmap.copy(crop).toImage()) failures << "Opacity with no selected mark";
+    slider->setValue(50);
+    key(Qt::Key_P);
+    main->click();
+    if (edit->tool() != Tool::Highlight || image() != oval) failures << "Effects button forgot highlight";
+    arrow->click();
+    if (!light->isChecked() || panel->isVisible()) failures << "Highlight not selected in effects menu";
+    overlay.grab().save("regression/highlight-menu.png");
+    actions->click();
+    auto* actionMenu = overlay.findChild<QWidget*>("captureActionMenu");
+    if (!actionMenu || !actionMenu->isVisible() || menu->isVisible()) failures << "Competing effects menu";
+    arrow->click();
+    mosaic->click();
+    if (edit->tool() != Tool::Mosaic || !panel->isVisible() || slider->value() != 14 || ellipse->isVisible())
+        failures << "Mosaic settings mixed with highlight";
+    key(Qt::Key_G);
+    if (edit->tool() != Tool::Highlight) failures << "Highlight shortcut";
+    key(Qt::Key_M);
+    if (edit->tool() != Tool::Mosaic) failures << "Mosaic shortcut";
+    for (const auto pos : {QPoint(), QPoint(overlay.width() - bar->width(), overlay.height() - bar->height())}) {
+        bar->move(pos);
+        arrow->click();
+        if (!menu->isVisible() || !overlay.rect().contains(menu->geometry()) || menu->geometry().intersects(bar->geometry()))
+            failures << "Effects menu placement";
+        arrow->click();
+    }
+    overlay.hide();
+}
+
 void checkArrowMenu(QStringList& failures)
 {
     Settings settings(Settings::defaultsDict());
@@ -1146,11 +1311,13 @@ int checkCaptureEditor()
     checkEditing(failures);
     checkDrawingLimits(failures);
     checkLayerPreview(failures);
+    checkHighlights(failures);
     checkMosaicSizes(failures);
     checkRedaction(failures);
     checkSelectionRendering(failures);
     checkEscape(failures);
     checkStyleMenu(failures);
+    checkEffectMenu(failures);
     checkArrowMenu(failures);
     checkOverlay(failures);
     QFile file("regression/editor-report.txt");
