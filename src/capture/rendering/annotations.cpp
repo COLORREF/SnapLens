@@ -22,6 +22,22 @@ void drawArrow(QPainter& p, const Mark& mark, qreal scale)
     p.drawPolygon(arrow.fill);
 }
 
+void drawNumber(QPainter& p, const Mark& mark, qreal scale)
+{
+    const auto box = mark.bounds(scale);
+    const auto color = mark.style.color;
+    const bool filled = mark.style.filled;
+    const qreal stroke = filled ? qMax(1., scale) : qMax(1.5 * scale, mark.width(scale) / 11.);
+    const qreal inset = stroke / 2.;
+    p.setBrush(filled ? QBrush(color) : QBrush(Qt::NoBrush));
+    p.setPen(QPen(filled ? QColor(Qt::white) : color, stroke));
+    p.drawEllipse(QRectF(box).adjusted(inset, inset, -inset, -inset));
+    const QColor contrast = qGray(color.rgb()) > 163 ? Qt::black : Qt::white;
+    p.setPen(filled ? contrast : color);
+    p.setFont(mark.font(scale));
+    p.drawText(box, Qt::AlignCenter, QString::number(mark.number));
+}
+
 namespace {
 
 void drawMark(QPainter& p, const Mark& mark, qreal scale)
@@ -61,12 +77,7 @@ void drawMark(QPainter& p, const Mark& mark, qreal scale)
         p.drawText(QRect(mark.start, QSize(100000, 100000)), Qt::AlignLeft | Qt::AlignTop, mark.text);
         break;
     case Tool::Number:
-        p.setBrush(color);
-        p.setPen(QPen(Qt::white, qMax(1., scale)));
-        p.drawEllipse(QRectF(box));
-        p.setPen(qGray(color.rgb()) > 163 ? Qt::black : Qt::white);
-        p.setFont(mark.font(scale));
-        p.drawText(box, Qt::AlignCenter, QString::number(mark.number));
+        drawNumber(p, mark, scale);
         break;
     default: break;
     }

@@ -8,8 +8,9 @@ namespace Capture {
 class Editor;
 struct Mark;
 
-// 样式面板与截图使用相同的箭头轮廓和笔宽。
+// 样式面板与截图共用箭头和编号的绘制逻辑。
 void drawArrow(QPainter& painter, const Mark& mark, qreal scale);
+void drawNumber(QPainter& painter, const Mark& mark, qreal scale);
 
 // 标注在遮罩之前以本屏物理像素合成，手柄在遮罩和选区描边之后绘制。
 void drawAnnotationLayer(QPainter& painter, const Editor& editor, const ScreenShot& shot, const QRect& frame);

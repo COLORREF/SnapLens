@@ -73,7 +73,7 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
         {Tool::Pen, ElaIconType::Pen, "画笔（P）", "pen"},
         {Tool::Marker, ElaIconType::Highlighter, "荧光笔（H）", "marker"},
         {Tool::Text, ElaIconType::T, "文字（T） · 点击输入", "text"},
-        {Tool::Number, ElaIconType::Circle1, "自动编号（N）", "number"},
+        {Tool::Number, ElaIconType::Circle1, "自动编号（N） · 点击递增，再次点击工具切换空心或填充", "number"},
         {Tool::Mosaic, ElaIconType::Grid4, "马赛克（M）", "mosaic"}
     };
     for (const auto& def : defs) {

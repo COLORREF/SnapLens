@@ -54,8 +54,11 @@ public:
             setAccessibleName(text() + "箭头");
         } else {
             setObjectName(m_alternate ? "styleFill" : "styleOutline");
-            setText(m_alternate ? "填充" : "描边");
-            setToolTip(m_alternate ? "使用当前颜色实心填充" : "仅绘制边线");
+            setText(m_alternate ? "填充" : tool == Tool::Number ? "空心" : "描边");
+            if (tool == Tool::Number)
+                setToolTip(m_alternate ? "填充编号背景，数字自动切换黑白" : "仅绘制圆环和数字");
+            else
+                setToolTip(m_alternate ? "使用当前颜色实心填充" : "仅绘制边线");
             setAccessibleName(text());
         }
     }
@@ -76,6 +79,13 @@ public:
         if (m_tool == Tool::Arrow) {
             const auto arrow = m_alternate ? ArrowStyle::Tapered : ArrowStyle::Standard;
             drawArrow(p, Mark{Tool::Arrow, {ink, 3, arrow}, {15, 16}, {65, 16}}, 1.);
+        } else if (m_tool == Tool::Number) {
+            Mark icon{Tool::Number, {ink, 12}, {41, 15}};
+            icon.style.filled = m_alternate;
+            icon.number = 1;
+            p.save();
+            drawNumber(p, icon, 1.);
+            p.restore();
         } else {
             p.setPen(QPen(ink, 1.6));
             if (m_alternate) p.setBrush(ink);
@@ -309,7 +319,7 @@ private:
     }
 
     int choiceOffset() const { return m_tool == Tool::Arrow || canFill(m_tool) ? choiceRow : 0; }
-    bool filled() const { return canFill(m_tool) && m_style.filled; }
+    bool solidShape() const { return isAreaShape(m_tool) && m_style.filled; }
 
     int optionsHeight(bool fill) const
     {
@@ -321,7 +331,7 @@ private:
     void arrange()
     {
         const bool colors = !custom() && m_tool != Tool::Mosaic;
-        const bool size = !custom() && !filled();
+        const bool size = !custom() && !solidShape();
         for (auto* choice : m_choices) choice->setVisible(!custom() && choiceOffset());
         for (int i = 0; i < m_chips.size(); ++i) {
             m_chips[i]->move(margin + 28 * i, 32 + choiceOffset());
@@ -329,7 +339,7 @@ private:
         }
         refreshChoices();
         m_slider->setVisible(size);
-        setFixedSize(panelWidth, custom() ? m_custom->height() : optionsHeight(filled()));
+        setFixedSize(panelWidth, custom() ? m_custom->height() : optionsHeight(solidShape()));
         m_slider->setGeometry(margin - 7, height() - 36, inner + 14, 28);
         reposition();
         update();
@@ -366,7 +376,7 @@ private:
             p.setPen(QColor("#cccccf"));
             p.drawText(header, Qt::AlignVCenter | Qt::AlignRight, m_style.color.name().toUpper());
         }
-        if (filled()) return;
+        if (solidShape()) return;
         const int y = m_tool == Tool::Mosaic ? 8 : 68 + choiceOffset();
         const int size = m_slider->sliderPosition();
         p.setPen(Qt::white);
@@ -398,10 +408,21 @@ private:
             drawArrow(p, arrow, 1.);
             return;
         }
-        if (m_tool == Tool::Text || m_tool == Tool::Number) {
+        if (m_tool == Tool::Number) {
+            Mark number{Tool::Number, m_style, area.center()};
+            number.number = 12;
+            number.style.size = size;
+            const qreal zoom = qMin(1., (area.height() - 4.) / number.bounds(1.).height());
+            p.translate(area.center());
+            p.scale(zoom, zoom);
+            p.translate(-area.center());
+            drawNumber(p, number, 1.);
+            return;
+        }
+        if (m_tool == Tool::Text) {
             p.setPen(ink);
             p.setFont(Mark{m_tool, {ink, size}}.font(1));
-            p.drawText(area, Qt::AlignCenter, m_tool == Tool::Number ? "12" : "示例 Aa");
+            p.drawText(area, Qt::AlignCenter, "示例 Aa");
             return;
         }
         p.setPen(QPen(ink, size, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -460,7 +481,8 @@ void StyleButton::sync(Tool tool, Style style)
     const auto label = QString("%1 %2 px").arg(sizeTitle(tool)).arg(style.size);
     QString hint = tool == Tool::Mosaic ? label : "颜色和" + label;
     if (tool == Tool::Arrow) hint = (style.arrow == ArrowStyle::Tapered ? "渐粗箭头 · " : "标准箭头 · ") + label;
-    if (canFill(tool)) hint = style.filled ? "填充颜色" : "描边颜色和" + label;
+    if (tool == Tool::Number) hint = (style.filled ? "填充编号 · " : "空心编号 · ") + label;
+    if (isAreaShape(tool)) hint = style.filled ? "填充颜色" : "描边颜色和" + label;
     setToolTip(hint);
     setAccessibleName(hint);
     update();
@@ -511,7 +533,7 @@ void StyleButton::paintEvent(QPaintEvent*)
             p.fillRect(8 + 8 * (i % 2), 8 + 8 * (i / 2), 8, 8, (i == 0 || i == 3) ? Qt::white : Qt::gray);
     }
     p.setPen(Qt::white);
-    const bool filled = canFill(m_tool) && m_style.filled;
+    const bool filled = isAreaShape(m_tool) && m_style.filled;
     const int size = open ? m_popup->displaySize() : m_style.size;
     p.drawText(QRect(24, 0, 30, height()), Qt::AlignCenter, filled ? QString("填充") : QString::number(size));
     p.setPen(QPen(Qt::white, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));

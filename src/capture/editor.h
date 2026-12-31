@@ -15,7 +15,8 @@ enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Nu
 enum class ArrowStyle { Standard, Tapered };
 enum class Layer { Annotation, Mosaic, Fill };
 
-constexpr bool canFill(Tool tool) { return tool == Tool::Rectangle || tool == Tool::Ellipse; }
+constexpr bool isAreaShape(Tool tool) { return tool == Tool::Rectangle || tool == Tool::Ellipse; }
+constexpr bool canFill(Tool tool) { return isAreaShape(tool) || tool == Tool::Number; }
 
 struct Style {
     QColor color{239, 68, 68};
@@ -38,9 +39,9 @@ struct Mark {
 
     Layer layer() const {
         if (tool == Tool::Mosaic) return Layer::Mosaic;
-        return canFill(tool) && style.filled ? Layer::Fill : Layer::Annotation;
+        return isAreaShape(tool) && style.filled ? Layer::Fill : Layer::Annotation;
     }
-    bool box() const { return canFill(tool) || tool == Tool::Mosaic; }
+    bool box() const { return isAreaShape(tool) || tool == Tool::Mosaic; }
     QRegion fillRegion() const;
     bool segment() const { return tool == Tool::Line || tool == Tool::Arrow; }
     int width(qreal scale) const;
