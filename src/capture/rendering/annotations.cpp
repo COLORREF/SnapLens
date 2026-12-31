@@ -1,7 +1,7 @@
 #include "annotations.h"
+#include "selection_geometry.h"
 #include "capture/editor.h"
 #include "capture/screen_capture.h"
-#include "ui/theme/theme.h"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -109,17 +109,26 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, bool p
     p.restore();
 }
 
-void grip(QPainter& painter, QPoint point, qreal scale, bool object)
+void drawFrameGrips(QPainter& painter, const QRect& crop, const ScreenShot& shot)
 {
-    const int r = qMax(3, qRound((object ? 3 : 4) * scale));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Qt::white);
+    for (const auto& grip : frameGrips(crop, shot.pixmap.rect(), shot.dpr())) {
+        for (const auto& bar : {grip.horizontal, grip.vertical}) {
+            if (bar.isEmpty()) continue;
+            const qreal radius = qMin(bar.width(), bar.height()) / 2.;
+            painter.drawRoundedRect(QRectF(bar), radius, radius);
+        }
+    }
+}
+
+void markGrip(QPainter& painter, QPoint point, qreal scale)
+{
+    const int r = qMax(3, qRound(3 * scale));
     const QRect box(point - QPoint(r, r), point + QPoint(r, r));
     painter.setPen(QPen(QColor(0, 0, 0, 135), qMax(1., scale)));
     painter.setBrush(Qt::white);
     painter.drawRoundedRect(box, scale * 2, scale * 2);
-    if (!object) {
-        const int inset = qMax(1, qRound(scale * 1.6));
-        painter.fillRect(box.adjusted(inset, inset, -inset, -inset), SnapUi::OverlayColor::selection);
-    }
 }
 } // namespace
 
@@ -131,8 +140,7 @@ void drawEditor(QPainter& p, const Editor& editor, const ScreenShot& shot, bool 
     if (showGrips) {
         const auto box = editor.crop();
         p.setRenderHint(QPainter::Antialiasing);
-        if (box.width() >= 16 * shot.dpr() && box.height() >= 16 * shot.dpr())
-            for (auto at : handles(box)) grip(p, at, shot.dpr(), false);
+        drawFrameGrips(p, box, shot);
         if (const auto* mark = editor.selected()) {
             const auto bounds = mark->bounds(shot.dpr());
             p.setClipRect(box);
@@ -142,10 +150,10 @@ void drawEditor(QPainter& p, const Editor& editor, const ScreenShot& shot, bool 
             p.setPen(QPen(Qt::white, shot.dpr(), Qt::DashLine));
             p.drawRect(bounds);
             if (mark->box()) {
-                for (auto at : handles(bounds)) grip(p, at, shot.dpr(), true);
+                for (auto at : handles(bounds)) markGrip(p, at, shot.dpr());
             } else if (mark->segment()) {
-                grip(p, mark->start, shot.dpr(), true);
-                grip(p, mark->end, shot.dpr(), true);
+                markGrip(p, mark->start, shot.dpr());
+                markGrip(p, mark->end, shot.dpr());
             }
         }
     }

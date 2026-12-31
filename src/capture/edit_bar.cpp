@@ -134,7 +134,7 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
     auto* options = new QHBoxLayout;
     options->setSpacing(2);
     options->addStretch();
-    m_hint = note(m_rows, "拖动标注或选区 · 双击文字编辑 · 方向键微调 · Delete 删除");
+    m_hint = note(m_rows, {});
     options->addWidget(m_hint);
     const QList<QPair<QString, QColor>> colors{
         {"红色", QColor("#ef4444")}, {"橙色", QColor("#ff922b")}, {"黄色", QColor("#ffdd38")},
@@ -229,7 +229,7 @@ void EditBar::refresh()
     const bool select = m_properties == Tool::Select;
     const bool mosaic = m_properties == Tool::Mosaic;
     m_hint->setVisible(select || mosaic);
-    m_hint->setText(mosaic ? "马赛克块大小" : "拖动标注或选区 · 双击文字编辑 · 方向键微调 · Delete 删除");
+    m_hint->setText(mosaic ? "马赛克块大小" : "拖边框移动 · 拖白色手柄缩放 · 双击文字编辑 · Delete 删除");
     for (auto* item : m_colors) {
         item->setVisible(!select && !mosaic);
         item->setChecked(static_cast<Button*>(item)->swatch == m_current.color);

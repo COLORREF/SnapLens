@@ -57,7 +57,14 @@ void SnipOverlay::syncEditor()
 {
     if (!m_toolbar) return;
     m_toolbar->editBar()->sync(m_editor);
+    updateEditCursor();
     update();
+}
+
+void SnipOverlay::updateEditCursor()
+{
+    const auto shape = m_editor.cursor(m_cursorPixel, m_toolbar->editBar()->tool());
+    if (cursor().shape() != shape) setCursor(shape);
 }
 
 void SnipOverlay::restoreSelection(const QRect& pixels)
@@ -82,15 +89,17 @@ void SnipOverlay::confirm(Capture::Actions actions)
 bool SnipOverlay::editPress(QMouseEvent* event)
 {
     auto* tools = m_toolbar->editBar();
-    const auto point = (event->position() * dpr()).toPoint();
-    if (tools->tool() == Tool::Text && selectionPixels().contains(point)) {
+    m_anchor = event->position();
+    m_cursorPixel = (m_anchor * dpr()).toPoint();
+    updateEditCursor();
+    if (!m_editor.press(m_cursorPixel, tools->tool(), tools->style())) {
+        if (tools->tool() != Tool::Text || !selectionPixels().contains(m_cursorPixel)) return false;
         m_editor.deselect();
-        beginText(point, false);
+        beginText(m_cursorPixel, false);
         return true;
     }
-    m_anchor = event->position();
-    if (!m_editor.press(point, tools->tool(), tools->style())) return false;
-    update();
+    if (m_editor.busy()) update();
+    else syncEditor();
     return true;
 }
 

@@ -43,6 +43,7 @@ public:
     int selection() const { return m_selected; }
     bool hasPrivacy() const;
     bool busy() const { return m_gesture != Gesture::None; }
+    bool adjustingCrop() const { return m_gesture == Gesture::MoveCrop || m_gesture == Gesture::ResizeCrop; }
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
     void clear();
@@ -66,7 +67,6 @@ private:
     enum class Gesture { None, MoveCrop, ResizeCrop, Draw, MoveMark, ResizeMark };
     void remember(const Scene& before);
     int hit(QPoint point) const;
-    Qt::Edges cropEdges(QPoint point) const;
     Qt::Edges markEdges(QPoint point) const;
     void moveMark(QPoint delta);
 

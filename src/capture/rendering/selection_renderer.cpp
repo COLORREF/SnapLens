@@ -1,7 +1,6 @@
 #include "selection_renderer.h"
 #include "selection_geometry.h"
 #include "capture/screen_capture.h"
-#include "ui/theme/metrics.h"
 #include "ui/theme/theme.h"
 
 #include <QPainter>
@@ -55,7 +54,7 @@ void drawSelection(QPainter& painter, const ScreenShot& shot, const QRect& frame
     fillAround(painter, screen, frame, SnapUi::OverlayColor::mask);
     drawCrosshair(painter, screen, cross, style);
     // 悬停窗口的边界可能穿过准星，最后绘制可保持蓝色。
-    drawBorder(painter, frame, qMax(1, qRound(SnapUi::Dim::SelectionBorder * shot.dpr())));
+    drawBorder(painter, frame, selectionBorder(shot.dpr()));
     painter.restore();
 }
 

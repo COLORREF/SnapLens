@@ -179,11 +179,6 @@ int Editor::hit(QPoint point) const
     return -1;
 }
 
-Qt::Edges Editor::cropEdges(QPoint point) const
-{
-    return edges(crop(), point, qRound(5 * m_scale));
-}
-
 Qt::Edges Editor::markEdges(QPoint point) const
 {
     const auto* mark = selected();
@@ -202,29 +197,34 @@ Qt::Edges Editor::markEdges(QPoint point) const
 
 Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
 {
+    const auto frame = frameHit(crop(), m_screen, m_scale, point);
+    if (frame.resize) return resizeCursor(frame.resize);
+    if (frame.move) return Qt::SizeAllCursor;
     if (auto edge = markEdges(point)) return selected()->segment() ? Qt::CrossCursor : resizeCursor(edge);
-    if (tool == Tool::Select) {
-        if (auto edge = cropEdges(point)) return resizeCursor(edge);
-    }
     if (!crop().contains(point)) return Qt::CrossCursor;
     if (tool == Tool::Text) return Qt::IBeamCursor;
-    return tool == Tool::Select ? Qt::SizeAllCursor : Qt::CrossCursor;
+    if (tool == Tool::Select) return hit(point) >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor;
+    return Qt::CrossCursor;
 }
 
 bool Editor::press(QPoint point, Tool tool, Style style)
 {
     if (busy()) return true;
     m_origin = point;
-    if ((m_edges = markEdges(point))) {
-        m_gesture = Gesture::ResizeMark;
-    } else if (tool == Tool::Select && (m_edges = cropEdges(point))) {
+    const auto frame = frameHit(crop(), m_screen, m_scale, point);
+    if (frame.resize || frame.move) {
         deselect();
-        m_gesture = Gesture::ResizeCrop;
+        m_edges = frame.resize;
+        m_gesture = frame.resize ? Gesture::ResizeCrop : Gesture::MoveCrop;
+    } else if ((m_edges = markEdges(point))) {
+        m_gesture = Gesture::ResizeMark;
     } else if (!crop().contains(point)) {
         return false;
     } else if (tool == Tool::Select) {
         m_selected = hit(point);
-        m_gesture = selected() ? Gesture::MoveMark : Gesture::MoveCrop;
+        // 空白处只取消标注选择，等待可能的双击，不建立拖动手势。
+        if (!selected()) return true;
+        m_gesture = Gesture::MoveMark;
     } else {
         if (tool == Tool::Text) return false;
         m_gesture = Gesture::Draw;
@@ -253,7 +253,15 @@ void Editor::moveMark(QPoint delta)
 void Editor::drag(QPoint point, bool constrain)
 {
     if (!busy()) return;
-    const auto delta = point - m_origin;
+    auto delta = point - m_origin;
+    // 抓住框外手柄时保留按下偏移，到达屏幕边缘后仍能把选区拖到最边上。
+    if (adjustingCrop()) {
+        const auto offset = m_origin - bounded(m_origin, m_before.crop);
+        if ((offset.x() < 0 && point.x() <= m_screen.left()) || (offset.x() > 0 && point.x() >= m_screen.right()))
+            delta.rx() += offset.x();
+        if ((offset.y() < 0 && point.y() <= m_screen.top()) || (offset.y() > 0 && point.y() >= m_screen.bottom()))
+            delta.ry() += offset.y();
+    }
     if (m_gesture == Gesture::ResizeCrop) {
         m_scene.crop = resize(m_before.crop, m_edges, delta, m_screen);
     } else if (m_gesture == Gesture::MoveCrop) {

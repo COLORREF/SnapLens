@@ -132,7 +132,6 @@ void SnipOverlay::enterSelected(const QRect& logical, const QRect& pixels)
     if (m_toolbar) m_toolbar->editBar()->select(Capture::Tool::Select);
     else showToolbar();
     syncEditor();
-    setCursor(Qt::ArrowCursor);
     emit regionSelected(this, m_selection);
     update();
 }
@@ -187,13 +186,13 @@ void SnipOverlay::mousePressEvent(QMouseEvent *event)
 void SnipOverlay::mouseMoveEvent(QMouseEvent *event)
 {
     if (m_state == Selected) {
-        const QPoint point = (event->position() * dpr()).toPoint();
+        m_cursorPixel = (event->position() * dpr()).toPoint();
         if (m_editor.busy()) {
-            m_editor.drag(point, event->modifiers().testFlag(Qt::ShiftModifier));
+            m_editor.drag(m_cursorPixel, event->modifiers().testFlag(Qt::ShiftModifier));
             if ((event->position() - m_anchor).manhattanLength() >= 2) m_toolbar->hide();
             update();
         } else {
-            setCursor(m_editor.cursor(point, m_toolbar->editBar()->tool()));
+            updateEditCursor();
         }
         return;
     }
@@ -221,13 +220,15 @@ void SnipOverlay::syncCursorPosition()
 void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton && m_editor.busy()) {
-        m_editor.release((event->position() * dpr()).toPoint(), event->modifiers().testFlag(Qt::ShiftModifier));
+        m_cursorPixel = (event->position() * dpr()).toPoint();
+        m_editor.release(m_cursorPixel, event->modifiers().testFlag(Qt::ShiftModifier));
         syncEditor();
         return;
     }
     if (event->button() != Qt::LeftButton || m_state != Dragging)
         return;
 
+    m_cursorPixel = (event->position() * dpr()).toPoint();
     QPoint pt = event->pos();
     if ((pt - m_anchor.toPoint()).manhattanLength() < MIN_DRAG) {
         // 单击：优先取悬停窗口，否则整屏
@@ -405,7 +406,7 @@ void SnipOverlay::paintEvent(QPaintEvent * /*event*/)
 
     Capture::drawSelection(painter, m_shot, frame, cross, m_crosshair);
     if (m_state == Selected)
-        Capture::drawEditor(painter, m_editor, m_shot, !m_editor.busy() && !m_text);
+        Capture::drawEditor(painter, m_editor, m_shot, (!m_editor.busy() || m_editor.adjustingCrop()) && !m_text);
     if (m_state != Idle && !crop.isEmpty())
         drawSizeLabel(painter, crop.size(), cross);
     if (showGuides)
@@ -843,7 +844,7 @@ void SnipOverlay::drawSizeLabel(QPainter &painter, const QSize &pixels, const QR
     QFontMetrics metrics = painter.fontMetrics();
     double w = metrics.horizontalAdvance(text) + 12;
     double h = metrics.height() + 8;
-    constexpr qreal gap = 4;
+    const qreal gap = m_state == Selected ? 9 : 4;
     const qreal maxX = qMax(0.0, width() - w);
     qreal x = qMin(sel.left(), maxX);
     qreal y = sel.top() - h - gap;

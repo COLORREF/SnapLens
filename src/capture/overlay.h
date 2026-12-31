@@ -82,6 +82,7 @@ private:
     void showToolbar();
     void positionToolbar();
     void syncEditor();
+    void updateEditCursor();
     bool editPress(QMouseEvent* event);
     bool editKey(QKeyEvent* event);
     void editCommand(Capture::Command command);
