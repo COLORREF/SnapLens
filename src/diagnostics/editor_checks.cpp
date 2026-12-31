@@ -22,6 +22,7 @@ namespace {
 using Capture::Editor;
 using Capture::Tool;
 using Capture::Action;
+using Capture::ArrowStyle;
 
 void checkFrame(QStringList& failures)
 {
@@ -120,6 +121,38 @@ void checkSegments(QStringList& failures)
     editor.release({400, 180}, false);
     if (editor.cursor({320, 215}, Tool::Arrow) != Qt::SizeAllCursor)
         failures << "Wide arrowhead outside shaft was not draggable";
+}
+
+void checkTaperedArrow(QStringList& failures)
+{
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        ScreenShot shot;
+        shot.devicePixelRatio = scale;
+        shot.pixmap = QPixmap(640, 340);
+        shot.pixmap.fill(Qt::white);
+        shot.pixmap.setDevicePixelRatio(scale);
+        Editor editor(shot.pixmap.size(), scale);
+        editor.setCrop(shot.pixmap.rect());
+        const QPoint tail(50, 170), tip(590, 170);
+        editor.press(tail, Tool::Arrow, {Qt::red, 16, ArrowStyle::Tapered});
+        editor.release(tip, false);
+        const auto images = Capture::renderImages(editor, shot, Action::Copy | Action::Ocr);
+        const auto image = images.output.toImage();
+        const QPoint nearTail(80, 187), front(426, 184);
+        if (image.pixelColor(nearTail) != Qt::white || image.pixelColor(front) != Qt::red
+            || images.recognition.toImage() != shot.pixmap.toImage()
+            || editor.cursor(nearTail, Tool::Arrow) != Qt::CrossCursor
+            || editor.cursor(front, Tool::Arrow) != Qt::SizeAllCursor)
+            failures << "Tapered shaft paint, hit area or recognition image";
+        editor.press(tip, Tool::Arrow, {});
+        editor.release({50, 72}, false);
+        if (!editor.selected() || editor.selected()->start != tail || editor.selected()->style.arrow != ArrowStyle::Tapered
+            || !editor.selected()->hit({50, 100}, scale) || editor.selected()->hit({85, 157}, scale))
+            failures << "Rotating and shortening a tapered arrow";
+        editor.undo();
+        if (Capture::renderImages(editor, shot, Action::Save).output.toImage() != image)
+            failures << "Undo tapered endpoint";
+    }
 }
 
 void checkEditing(QStringList& failures)
@@ -523,6 +556,79 @@ void checkStyleMenu(QStringList& failures)
     overlay.hide();
 }
 
+void checkArrowMenu(QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    auto shot = sample();
+    shot.pixmap.fill(QColor("#2a2a2a"));
+    SnipOverlay overlay(shot, {}, nullptr, &settings);
+    overlay.show();
+    overlay.restoreSelection({90, 44, 776, 288});
+    auto* arrow = overlay.findChild<QToolButton*>("mark_arrow");
+    auto* bar = overlay.findChild<SnipToolbar*>();
+    if (!arrow || !bar) { failures << "Missing arrow tool"; return; }
+    auto* edit = bar->editBar();
+    edit->select(Tool::Arrow);
+    arrow->click();
+    auto* menu = overlay.findChild<QWidget*>("captureStylePopup");
+    auto* standard = overlay.findChild<QToolButton*>("styleArrowStandard");
+    auto* tapered = overlay.findChild<QToolButton*>("styleArrowTapered");
+    auto* slider = overlay.findChild<QSlider*>("styleSize");
+    auto* blue = overlay.findChild<QToolButton*>("style_3297ff");
+    auto* custom = overlay.findChild<QToolButton*>("styleCustom");
+    auto* hex = overlay.findChild<QLineEdit*>("styleHex");
+    auto* accept = overlay.findChild<QToolButton*>("styleAccept");
+    if (!menu || !standard || !tapered || !slider || !blue || !custom || !hex || !accept
+        || !standard->isVisible() || !standard->isChecked() || tapered->isChecked()) {
+        failures << "Missing arrow choices or changed default";
+        return;
+    }
+    auto stroke = [&](QPoint start, QPoint end) {
+        QMouseEvent down(QEvent::MouseButtonPress, start, start, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent up(QEvent::MouseButtonRelease, end, end, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&overlay, &down);
+        QApplication::sendEvent(&overlay, &up);
+    };
+    tapered->click();
+    slider->setValue(5);
+    blue->click();
+    if (edit->style().arrow != ArrowStyle::Tapered || standard->isChecked() || !tapered->isChecked())
+        failures << "Arrow choice lost after changing color or width";
+    const bool above = menu->y() < bar->y();
+    custom->click();
+    if (tapered->isVisible() || !hex->isVisible() || above != (menu->y() < bar->y()))
+        failures << "Custom color editor displaced arrow menu";
+    hex->selectAll();
+    QKeyEvent typeHex(QEvent::KeyPress, 0, Qt::NoModifier, "#FA3B3C");
+    QApplication::sendEvent(hex, &typeHex);
+    accept->click();
+    if (!tapered->isVisible() || edit->style().arrow != ArrowStyle::Tapered || edit->style().color != QColor("#fa3b3c"))
+        failures << "Custom arrow color";
+    stroke({126, 88}, {556, 220});
+    edit->select(Tool::Pen);
+    edit->styleButton()->click();
+    if (standard->isVisible() || tapered->isVisible()) failures << "Arrow choices leaked into pen settings";
+    edit->select(Tool::Arrow);
+    if (edit->style().arrow != ArrowStyle::Tapered) failures << "Arrow tool forgot its shape";
+    stroke({130, 287}, {468, 98});
+    edit->styleButton()->click();
+    slider->setValue(24);
+    QApplication::processEvents();
+    if (!overlay.rect().contains(menu->geometry()) || menu->geometry().intersects(bar->geometry()))
+        failures << "Arrow menu clipped or overlapping toolbar";
+    overlay.grab().save("regression/tapered-preview.png");
+    auto output = [&] { return overlay.images(Action::Copy).output.toImage(); };
+    const auto before = output();
+    standard->click();
+    if (before == output() || !standard->isChecked() || tapered->isChecked())
+        failures << "Switching an existing arrow did not change output";
+    QKeyEvent undo(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
+    QApplication::sendEvent(&overlay, &undo);
+    if (before != output()) failures << "Arrow style undo";
+    overlay.hide();
+}
+
 void checkOverlay(QStringList& failures)
 {
     Settings settings(Settings::defaultsDict());
@@ -721,12 +827,14 @@ int checkCaptureEditor()
     QStringList failures;
     checkFrame(failures);
     checkSegments(failures);
+    checkTaperedArrow(failures);
     checkEditing(failures);
     checkDrawingLimits(failures);
     checkLayerPreview(failures);
     checkRedaction(failures);
     checkSelectionRendering(failures);
     checkStyleMenu(failures);
+    checkArrowMenu(failures);
     checkOverlay(failures);
     QFile file("regression/editor-report.txt");
     if (file.open(QIODevice::WriteOnly)) file.write(failures.join('\n').toUtf8());
