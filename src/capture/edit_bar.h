@@ -1,6 +1,7 @@
 #pragma once
 
-#include "style_button.h"
+#include "style_popup.h"
+#include <QPointer>
 #include <QWidget>
 #include <array>
 
@@ -18,17 +19,21 @@ public:
     explicit EditBar(QWidget* parent);
     void addControls(QHBoxLayout* row);
     void sync(const Editor& editor);
+    void positionStyle(const QRect& selection);
     Tool tool() const { return m_tool; }
     Style style() const { return m_styles.at(int(m_tool)); }
-    StyleButton* styleButton() const { return m_style; }
+    StylePopup* stylePopup() const { return m_popup; }
     QToolButton* effectArrow() const { return m_effectArrow; }
     Tool effect() const;
     void select(Tool tool);
+    void activate(Tool tool);
     void toggle();
     bool expanded() const;
 
 signals:
     void toolChanged();
+    void styleOpening();
+    void sizePreview(int size);
     void styleChanged(Style style);
     void command(Command command);
     void layoutChanged();
@@ -38,11 +43,13 @@ private:
     void apply(Style style);
     Tool m_tool = Tool::Select;
     Tool m_properties = Tool::Select;
+    Style m_current;
     std::array<Style, int(Tool::Highlight) + 1> m_styles;
     QList<Button*> m_tools;
     Button* m_effectButton;
     QToolButton* m_effectArrow;
-    StyleButton* m_style;
+    QPointer<StylePopup> m_popup;
+    QRect m_selection;
     QToolButton* m_toggle;
     QToolButton* m_undo;
     QToolButton* m_redo;

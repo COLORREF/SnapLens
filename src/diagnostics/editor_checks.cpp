@@ -607,7 +607,11 @@ void checkEscape(QStringList& failures)
                 if (input) input->setPlainText("未完成");
                 target = input;
             }
-            if (stage >= Style) tools->styleButton()->click();
+            if (stage >= Style) {
+                auto* pen = tools->findChild<QToolButton*>("mark_pen");
+                if (!pen) { failures << "Missing pen for Escape"; return; }
+                pen->click();
+            }
             if (stage == Slider) {
                 auto* slider = overlay.findChild<QSlider*>("styleSize");
                 if (!slider) { failures << "Missing slider for Escape"; return; }
@@ -637,10 +641,14 @@ void checkStyleMenu(QStringList& failures)
     overlay.restoreSelection(crop);
     auto* bar = overlay.findChild<SnipToolbar*>();
     auto* pen = overlay.findChild<QToolButton*>("mark_pen");
-    auto* entry = overlay.findChild<QToolButton*>("captureStyle");
-    if (!bar || !pen || !entry) { failures << "Missing style button"; return; }
+    auto* mosaic = overlay.findChild<QToolButton*>("mark_mosaic");
+    auto* rectangle = overlay.findChild<QToolButton*>("mark_rectangle");
+    auto* ellipse = overlay.findChild<QToolButton*>("mark_ellipse");
+    auto* textTool = overlay.findChild<QToolButton*>("mark_text");
+    if (!bar || !pen || !mosaic || !rectangle || !ellipse || !textTool) { failures << "Missing drawing tool"; return; }
+    if (overlay.findChild<QToolButton*>("captureStyle")) failures << "Separate style button still present";
     auto* edit = bar->editBar();
-    edit->select(Tool::Pen);
+    edit->toggle();
     pen->click();
     auto* menu = overlay.findChild<QWidget*>("captureStylePopup");
     auto* slider = overlay.findChild<QSlider*>("styleSize");
@@ -648,11 +656,15 @@ void checkStyleMenu(QStringList& failures)
     auto* hex = overlay.findChild<QLineEdit*>("styleHex");
     auto* accept = overlay.findChild<QToolButton*>("styleAccept");
     auto* blue = overlay.findChild<QToolButton*>("style_3297ff");
-    if (!menu || !slider || !custom || !hex || !accept || !blue || !menu->isVisible()) {
-        failures << "Cannot open style menu by clicking current tool";
+    if (!menu || !slider || !custom || !hex || !accept || !blue || !menu->isVisible() || edit->tool() != Tool::Pen) {
+        failures << "First pen click did not select the tool and open its menu";
         return;
     }
     auto contained = [&] { return overlay.rect().contains(menu->geometry()) && !menu->geometry().intersects(bar->geometry()); };
+    auto anchored = [&](QToolButton* button) {
+        const int center = button->mapTo(&overlay, button->rect().center()).x();
+        return menu->isVisible() && contained() && qAbs(menu->geometry().center().x() - center) <= 2;
+    };
     auto mouse = [](QWidget* widget, QEvent::Type type, QPoint pos) {
         QMouseEvent event(type, pos, widget->mapToGlobal(pos), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
                           type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
@@ -665,15 +677,21 @@ void checkStyleMenu(QStringList& failures)
         QApplication::sendEvent(slider, &event);
     };
     auto image = [&] { return overlay.image().toImage(); };
-    if (!contained() || slider->value() != 3 || !slider->isVisible() || bar->height() > 94)
+    if (!anchored(pen) || slider->value() != 3 || !slider->isVisible() || bar->height() > 94)
         failures << "Initial style menu geometry or default width";
     slider->setValue(12);
     QApplication::processEvents();
     overlay.grab().save("regression/style-preview.png");
     blue->click();
     if (edit->style().color != QColor("#3297ff") || !menu->isVisible()) failures << "Preset style";
+    textTool->click();
+    if (!anchored(textTool) || slider->value() != 22 || blue->isChecked())
+        failures << "Changing tools did not switch to independent text settings";
+    pen->click();
+    if (!anchored(pen) || slider->value() != 12 || !blue->isChecked())
+        failures << "Pen color or thickness lost on tool switch";
     custom->click();
-    if (!contained() || !hex->isVisible() || slider->isVisible()) failures << "Custom picker geometry";
+    if (!anchored(pen) || !hex->isVisible() || slider->isVisible()) failures << "Custom picker geometry";
     auto typeHex = [&](const QString& text) {
         hex->selectAll();
         QKeyEvent key(QEvent::KeyPress, 0, Qt::NoModifier, text);
@@ -707,7 +725,7 @@ void checkStyleMenu(QStringList& failures)
         || line.pixelColor(QPoint(360, 165) - crop.topLeft()) == chosen)
         failures << "First stroke swallowed or wrong color/width";
 
-    entry->click();
+    pen->click();
     wheel(60);
     if (slider->value() != 12 || image() != line) failures << "Partial wheel notch changed width";
     wheel(60);
@@ -715,19 +733,20 @@ void checkStyleMenu(QStringList& failures)
     wheel(-120);
     if (slider->value() != 12 || image() != line) failures << "Reverse wheel did not restore stroke";
     const auto before = menu->grab().toImage();
-    const auto buttonBefore = entry->grab().toImage();
     const int handleX = 10 + qRound((slider->width() - 21) * 11. / 31);
     mouse(slider, QEvent::MouseButtonPress, {handleX, 14});
     mouse(slider, QEvent::MouseMove, {145, 14});
     const auto middle = image();
     mouse(slider, QEvent::MouseMove, {195, 14});
     const auto thick = image();
+    const auto after = menu->grab().toImage();
     const QPoint edge(360, 168);
     if (slider->sliderPosition() <= 12 || middle == line || thick == middle
         || middle.pixelColor(edge - crop.topLeft()) == chosen || thick.pixelColor(edge - crop.topLeft()) != chosen
-        || overlay.grab().toImage().pixelColor(edge) != chosen || entry->grab().toImage() == buttonBefore
-        || menu->grab().toImage().copy(12, 90, 256, 48) == before.copy(12, 90, 256, 48))
-        failures << "Slider did not update the selected stroke, button and preview while dragging";
+        || overlay.grab().toImage().pixelColor(edge) != chosen
+        || after.copy(200, 68, 68, 21) == before.copy(200, 68, 68, 21)
+        || after.copy(12, 90, 256, 48) == before.copy(12, 90, 256, 48))
+        failures << "Slider did not update the selected stroke, value and preview while dragging";
     mouse(slider, QEvent::MouseButtonRelease, {195, 14});
     if (image() != thick) failures << "Releasing the slider changed the preview";
     const int committed = slider->value();
@@ -736,7 +755,7 @@ void checkStyleMenu(QStringList& failures)
     if (!overlay.dismissMenu() || image() != thick || edit->style().size != committed)
         failures << "Closing the panel did not restore the previous stroke";
     mouse(slider, QEvent::MouseButtonRelease, {65, 14});
-    entry->click();
+    pen->click();
     if (slider->value() != committed || image() != thick) failures << "Cancelled drag was committed on release";
     mouse(slider, QEvent::MouseButtonPress, {195, 14});
     mouse(slider, QEvent::MouseMove, {40, 14});
@@ -758,9 +777,18 @@ void checkStyleMenu(QStringList& failures)
     QKeyEvent redo(QEvent::KeyPress, Qt::Key_Y, Qt::ControlModifier);
     QApplication::sendEvent(&overlay, &redo);
     if (image() != thick) failures << "Redo did not restore the released thickness";
-    edit->select(Tool::Mosaic);
-    entry->click();
-    if (custom->isVisible() || !slider->isVisible() || slider->minimum() != 1 || slider->value() != 14
+    QKeyEvent select(QEvent::KeyPress, Qt::Key_V, Qt::NoModifier);
+    QApplication::sendEvent(&overlay, &select);
+    mouse(&overlay, QEvent::MouseButtonPress, {360, 158});
+    mouse(&overlay, QEvent::MouseButtonRelease, {360, 158});
+    pen->click();
+    if (!anchored(pen) || slider->value() != committed || edit->tool() != Tool::Select)
+        failures << "Opening the selected pen's settings changed selection mode";
+    blue->click();
+    if (image().pixelColor(QPoint(360, 158) - crop.topLeft()) != QColor("#3297ff"))
+        failures << "Pen settings did not update the selected stroke";
+    mosaic->click();
+    if (!anchored(mosaic) || custom->isVisible() || !slider->isVisible() || slider->minimum() != 1 || slider->value() != 14
         || slider->maximum() != 48) failures << "Mosaic options";
     wheel(-120);
     if (slider->value() != 13 || edit->style().size != 13) failures << "Mosaic wheel step";
@@ -770,12 +798,11 @@ void checkStyleMenu(QStringList& failures)
     wheel(-120);
     if (edit->style().size != 1) failures << "Minimum mosaic size not selectable";
     wheel(60);
-    for (const auto tool : {Tool::Rectangle, Tool::Ellipse}) {
-        edit->select(tool);
-        entry->click();
+    for (auto* tool : {rectangle, ellipse}) {
+        tool->click();
         auto* fill = overlay.findChild<QToolButton*>("styleFill");
         auto* outline = overlay.findChild<QToolButton*>("styleOutline");
-        if (!fill || !outline || !outline->isChecked() || !slider->isVisible() || !contained()) {
+        if (!fill || !outline || !outline->isChecked() || !slider->isVisible() || !anchored(tool)) {
             failures << "Missing outline and fill options";
             return;
         }
@@ -797,19 +824,18 @@ void checkStyleMenu(QStringList& failures)
             failures << "Outline width lost after toggling fill";
         fill->click();
     }
-    edit->select(Tool::Text);
-    entry->click();
-    if (!custom->isVisible() || slider->value() != 22 || !contained()) failures << "Text options";
+    textTool->click();
+    if (!custom->isVisible() || slider->value() != 22 || !anchored(textTool)) failures << "Text options";
     wheel(120);
     if (slider->value() != 23 || edit->style().size != 23) failures << "Text wheel step";
     auto* arrow = bar->findChild<QPushButton*>("captureMenuArrow");
     if (arrow) arrow->click();
     auto* actions = overlay.findChild<QWidget*>("captureActionMenu");
     if (!actions || !actions->isVisible() || menu->isVisible()) failures << "Competing popup menus";
-    entry->click();
+    textTool->click();
     if (!menu->isVisible() || (actions && actions->isVisible())) failures << "Style menu blocked by actions";
-    entry->click();
-    if (menu->isVisible()) failures << "Style menu toggle";
+    textTool->click();
+    if (menu->isVisible() || edit->tool() != Tool::Text || !textTool->isChecked()) failures << "Style menu toggle";
     const auto toolPos = pen->mapTo(&overlay, QPoint());
     edit->select(Tool::Select);
     if (pen->mapTo(&overlay, QPoint()) != toolPos) failures << "Tool buttons shifted after changing tool";
@@ -817,8 +843,8 @@ void checkStyleMenu(QStringList& failures)
     for (const int x : {0, overlay.width() - bar->width()}) {
         for (const int y : {0, overlay.height() - bar->height()}) {
             bar->move(x, y);
-            entry->click();
-            if (!contained()) failures << "Style panel clipped at screen edge";
+            pen->click();
+            if (!menu->isVisible() || !contained()) failures << "Style panel clipped at screen edge";
             custom->click();
             if (!contained()) failures << "Custom color panel clipped at screen edge";
             overlay.dismissMenu();
@@ -853,23 +879,26 @@ void checkEffectMenu(QStringList& failures)
     };
     key(Qt::Key_E);
     main->click();
-    if (edit->tool() != Tool::Mosaic) failures << "Default effects button should select mosaic";
+    auto* panel = overlay.findChild<QWidget*>("captureStylePopup");
+    if (edit->tool() != Tool::Mosaic || !panel || !panel->isVisible()) {
+        failures << "Default effects button did not open mosaic settings";
+        return;
+    }
     arrow->click();
     auto* menu = overlay.findChild<QWidget*>("captureEffectMenu");
     auto* mosaic = overlay.findChild<QPushButton*>("effectMosaic");
     auto* light = overlay.findChild<QPushButton*>("effectHighlight");
-    if (!menu || !mosaic || !light || !menu->isVisible() || !mosaic->isChecked()) {
+    if (!menu || !mosaic || !light || !menu->isVisible() || panel->isVisible() || !mosaic->isChecked()) {
         failures << "Missing effects menu or wrong default";
         return;
     }
     key(Qt::Key_Down);
     key(Qt::Key_Return);
-    auto* panel = overlay.findChild<QWidget*>("captureStylePopup");
     auto* rect = overlay.findChild<QToolButton*>("styleHighlightRectangle");
     auto* ellipse = overlay.findChild<QToolButton*>("styleHighlightEllipse");
     auto* slider = overlay.findChild<QSlider*>("styleSize");
     if (menu->isVisible() || arrow->isChecked() || edit->tool() != Tool::Highlight || !main->isChecked()
-        || !panel || !panel->isVisible() || !rect || !rect->isChecked() || !ellipse || !slider
+        || !panel->isVisible() || !rect || !rect->isChecked() || !ellipse || !slider
         || slider->minimum() != 0 || slider->maximum() != 100 || slider->value() != 50) {
         failures << "Highlight menu did not open the rectangle and opacity controls";
         return;
@@ -899,7 +928,8 @@ void checkEffectMenu(QStringList& failures)
     slider->setValue(50);
     key(Qt::Key_P);
     main->click();
-    if (edit->tool() != Tool::Highlight || image() != oval) failures << "Effects button forgot highlight";
+    if (edit->tool() != Tool::Highlight || !panel->isVisible() || !ellipse->isChecked() || image() != oval)
+        failures << "Effects button forgot highlight";
     arrow->click();
     if (!light->isChecked() || panel->isVisible()) failures << "Highlight not selected in effects menu";
     overlay.grab().save("regression/highlight-menu.png");
@@ -911,9 +941,9 @@ void checkEffectMenu(QStringList& failures)
     if (edit->tool() != Tool::Mosaic || !panel->isVisible() || slider->value() != 14 || ellipse->isVisible())
         failures << "Mosaic settings mixed with highlight";
     key(Qt::Key_G);
-    if (edit->tool() != Tool::Highlight) failures << "Highlight shortcut";
+    if (edit->tool() != Tool::Highlight || panel->isVisible()) failures << "Highlight shortcut";
     key(Qt::Key_M);
-    if (edit->tool() != Tool::Mosaic) failures << "Mosaic shortcut";
+    if (edit->tool() != Tool::Mosaic || panel->isVisible()) failures << "Mosaic shortcut";
     for (const auto pos : {QPoint(), QPoint(overlay.width() - bar->width(), overlay.height() - bar->height())}) {
         bar->move(pos);
         arrow->click();
@@ -934,10 +964,11 @@ void checkArrowMenu(QStringList& failures)
     overlay.show();
     overlay.restoreSelection({90, 44, 776, 288});
     auto* arrow = overlay.findChild<QToolButton*>("mark_arrow");
+    auto* pen = overlay.findChild<QToolButton*>("mark_pen");
     auto* bar = overlay.findChild<SnipToolbar*>();
-    if (!arrow || !bar) { failures << "Missing arrow tool"; return; }
+    if (!arrow || !pen || !bar) { failures << "Missing arrow or pen tool"; return; }
     auto* edit = bar->editBar();
-    edit->select(Tool::Arrow);
+    edit->toggle();
     arrow->click();
     auto* menu = overlay.findChild<QWidget*>("captureStylePopup");
     auto* standard = overlay.findChild<QToolButton*>("styleArrowStandard");
@@ -964,6 +995,8 @@ void checkArrowMenu(QStringList& failures)
     if (edit->style().arrow != ArrowStyle::Tapered || standard->isChecked() || !tapered->isChecked())
         failures << "Arrow choice lost after changing color or width";
     const bool above = menu->y() < bar->y();
+    if (above || menu->geometry().intersects(overlay.selectionPixels()))
+        failures << "Arrow preview covered the selection despite space below";
     custom->click();
     if (tapered->isVisible() || !hex->isVisible() || above != (menu->y() < bar->y()))
         failures << "Custom color editor displaced arrow menu";
@@ -974,13 +1007,12 @@ void checkArrowMenu(QStringList& failures)
     if (!tapered->isVisible() || edit->style().arrow != ArrowStyle::Tapered || edit->style().color != QColor("#fa3b3c"))
         failures << "Custom arrow color";
     stroke({126, 88}, {556, 220});
-    edit->select(Tool::Pen);
-    edit->styleButton()->click();
-    if (standard->isVisible() || tapered->isVisible()) failures << "Arrow choices leaked into pen settings";
+    pen->click();
+    if (!menu->isVisible() || standard->isVisible() || tapered->isVisible()) failures << "Arrow choices leaked into pen settings";
     edit->select(Tool::Arrow);
     if (edit->style().arrow != ArrowStyle::Tapered) failures << "Arrow tool forgot its shape";
     stroke({130, 287}, {468, 98});
-    edit->styleButton()->click();
+    arrow->click();
     slider->setValue(24);
     QApplication::processEvents();
     if (!overlay.rect().contains(menu->geometry()) || menu->geometry().intersects(bar->geometry()))

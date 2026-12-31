@@ -11,6 +11,7 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <functional>
 
@@ -243,7 +244,7 @@ SnipToolbar::SnipToolbar(double opacity, QWidget* parent, Capture::Plan plan)
     layout->addWidget(makeSeparator());
     m_edit = new Capture::EditBar(this);
     connect(m_edit->effectArrow(), &QToolButton::clicked, this, [this] { toggleMenu(true); });
-    connect(m_edit->styleButton(), &Capture::StyleButton::opening, this, &SnipToolbar::dismissMenu);
+    connect(m_edit, &Capture::EditBar::styleOpening, this, &SnipToolbar::dismissMenu);
     m_edit->addControls(layout);
     root->addWidget(m_edit);
     layout->addStretch();
@@ -305,8 +306,7 @@ void SnipToolbar::toggleMenu(bool effects)
                 item->setObjectName(highlight ? "effectHighlight" : "effectMosaic");
                 connect(item, &QPushButton::clicked, this, [this, tool] {
                     dismissMenu();
-                    if (m_edit->tool() != tool) m_edit->select(tool);
-                    m_edit->styleButton()->click();
+                    m_edit->activate(tool);
                 });
                 m_effectMenu->add(item);
             }
@@ -338,7 +338,7 @@ void SnipToolbar::toggleMenu(bool effects)
 
 bool SnipToolbar::dismissMenu()
 {
-    if (m_edit->styleButton()->dismiss()) return true;
+    if (auto* popup = m_edit->stylePopup(); popup && popup->dismiss()) return true;
     if (m_effectMenu && m_effectMenu->isVisible()) {
         m_effectMenu->hide();
         m_edit->effectArrow()->setChecked(false);
@@ -359,7 +359,8 @@ bool SnipToolbar::handleMenuKey(QKeyEvent* event)
     }
     if (m_effectMenu && m_effectMenu->isVisible()) return m_effectMenu->handleKey(key);
     if (m_menu && m_menu->isVisible()) return m_menu->handleKey(key);
-    return m_edit->styleButton()->handleKey(event);
+    auto* popup = m_edit->stylePopup();
+    return popup && popup->isVisible() && popup->handleKey(event);
 }
 
 void SnipToolbar::paintEvent(QPaintEvent*)

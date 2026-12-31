@@ -1,0 +1,58 @@
+#pragma once
+
+#include "editor.h"
+#include <QWidget>
+
+class QSlider;
+
+namespace Capture {
+class StyleColorEditor;
+
+// 样式面板挂在截图覆盖层上，每次以触发它的标注工具为定位基准。
+class StylePopup final : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit StylePopup(QWidget* toolbar);
+    void open(QWidget* anchor, Tool tool, Style style, const QRect& selection);
+    bool dismiss();
+    bool cancelCustom();
+    bool handleKey(QKeyEvent* event);
+    void reposition();
+
+signals:
+    void sizePreview(int size);
+    void changed(Style style);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    class StyleChoice;
+    class Chip;
+    bool custom() const;
+    void editColor(bool on);
+    void applySize(int size);
+    void apply();
+    void refreshChoices();
+    int choiceOffset() const;
+    bool solidShape() const;
+    int optionsHeight(bool fill, int available) const;
+    void arrange();
+
+    QWidget* m_toolbar;
+    QWidget* m_anchor = nullptr;
+    bool m_preferAbove = false;
+    QList<StyleChoice*> m_choices;
+    QList<Chip*> m_chips;
+    QSlider* m_slider;
+    StyleColorEditor* m_custom;
+    bool m_restoreGrab = false;
+    bool m_dragging = false;
+    Style m_style;
+    Tool m_tool = Tool::Select;
+};
+} // namespace Capture

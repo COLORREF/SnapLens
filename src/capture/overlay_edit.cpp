@@ -26,7 +26,7 @@ void SnipOverlay::showToolbar()
             m_editor.deselect();
         syncEditor();
     });
-    connect(tools->styleButton(), &Capture::StyleButton::sizePreview, this, [this, tools](int size) {
+    connect(tools, &Capture::EditBar::sizePreview, this, [this, tools](int size) {
         m_editor.previewSize(size, tools->tool());
         update();
     });
@@ -56,7 +56,7 @@ void SnipOverlay::positionToolbar()
     }
     bar->move(qBound(4, pos.x(), right), qBound(4, pos.y(), bottom));
     bar->raise();
-    bar->editBar()->styleButton()->reposition();
+    bar->editBar()->positionStyle(area);
 }
 
 void SnipOverlay::syncEditor()
