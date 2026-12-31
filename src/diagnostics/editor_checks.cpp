@@ -71,11 +71,16 @@ void checkSegments(QStringList& failures)
             editor.press(tail, tool, {});
             editor.release(tip, false);
             const QPoint offset(0, qRound(5 * scale));
+            if (editor.cursor(tip + offset, tool) != Qt::SizeHorCursor) failures << "Horizontal tip hover";
             editor.press(tip + offset, tool, {});
             editor.drag(tail + offset, false);
             editor.release(reversed + offset, false);
             expect(tail, reversed);
+            if (editor.cursor(tail, Tool::Select) != Qt::SizeVerCursor || editor.cursor(reversed, tool) != Qt::SizeVerCursor)
+                failures << "Vertical segment endpoint hover";
             editor.press(tail, Tool::Select, {});
+            editor.drag(tail + QPoint(1, 0), false);
+            if (editor.cursor(tail, Tool::Select) != Qt::SizeVerCursor) failures << "Endpoint jitter changed cursor";
             editor.release(reversed, false);
             expect(tail, reversed);
             editor.undo();
@@ -99,6 +104,8 @@ void checkSegments(QStringList& failures)
             const auto center = (tail + tip) / 2;
             const QPoint delta(20, 30);
             editor.press(center, tool, {});
+            editor.drag(center + delta, false);
+            if (editor.cursor(center + delta, tool) != Qt::SizeAllCursor) failures << "Segment move cursor";
             editor.release(center + delta, false);
             expect(tail + delta, tip + delta);
             editor.press(tip + delta, tool, {});
@@ -585,16 +592,19 @@ void checkOverlay(QStringList& failures)
     const QPoint tail(628, 308), tip(538, 254), moved(728, 348);
     drag(tail, tip);
     const auto arrow = output().toImage();
-    hover(tip, Qt::OpenHandCursor);
+    hover(tip, Qt::SizeHorCursor);
     hover((tail + tip) / 2, Qt::SizeAllCursor);
     hover({tail.x(), tip.y()}, Qt::CrossCursor);
-    hover(tail, Qt::OpenHandCursor);
+    hover(tail, Qt::SizeHorCursor);
     mouse(QEvent::MouseButtonPress, tail);
-    if (overlay.cursor().shape() != Qt::ClosedHandCursor) failures << "Endpoint press cursor";
+    if (overlay.cursor().shape() != Qt::SizeHorCursor) failures << "Endpoint press cursor";
+    mouse(QEvent::MouseMove, {714, 308});
+    mouse(QEvent::MouseMove, {714, 348});
+    if (overlay.cursor().shape() != Qt::SizeVerCursor) failures << "Endpoint turned vertically";
     mouse(QEvent::MouseMove, moved);
-    if (overlay.cursor().shape() != Qt::ClosedHandCursor) failures << "Endpoint drag cursor";
+    if (overlay.cursor().shape() != Qt::SizeHorCursor) failures << "Endpoint turned horizontally";
     mouse(QEvent::MouseButtonRelease, moved);
-    if (overlay.cursor().shape() != Qt::OpenHandCursor) failures << "Endpoint release cursor";
+    if (overlay.cursor().shape() != Qt::SizeHorCursor) failures << "Endpoint release cursor";
     const auto preview = overlay.grab().toImage();
     preview.save("regression/arrow-preview.png");
     const auto exported = output().toImage();
@@ -611,7 +621,7 @@ void checkOverlay(QStringList& failures)
     }
     if (grips != 3) failures << "Arrow selection should show only two endpoint grips";
     key(Qt::Key_V);
-    hover(moved, Qt::OpenHandCursor);
+    hover(moved, Qt::SizeHorCursor);
     drag(moved, tail);
     if (output().toImage() != arrow) failures << "Dragging back did not restore the arrow";
     key(Qt::Key_Escape);
