@@ -1,0 +1,85 @@
+#pragma once
+
+#include <QColor>
+#include <QFont>
+#include <QList>
+#include <QPolygon>
+#include <QString>
+
+namespace Capture {
+
+enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic, Cover };
+
+struct Style {
+    QColor color{239, 68, 68};
+    int size = 1;
+};
+
+struct Mark {
+    Tool tool = Tool::Select;
+    Style style;
+    QPoint start, end;
+    QPolygon points;
+    QString text;
+    int number = 0;
+
+    bool privacy() const { return tool == Tool::Mosaic || tool == Tool::Cover; }
+    bool box() const { return tool == Tool::Rectangle || tool == Tool::Ellipse || privacy(); }
+    bool segment() const { return tool == Tool::Line || tool == Tool::Arrow; }
+    int width(qreal scale) const;
+    QFont font(qreal scale) const;
+    QRect bounds(qreal scale) const;
+    bool hit(QPoint point, qreal scale) const;
+    void translate(QPoint delta);
+};
+
+// 只保存本屏物理像素坐标。选区移动时，遮挡和其他标注保持对准原来的屏幕内容。
+class Editor {
+public:
+    Editor(QSize pixels, qreal scale);
+    QRect crop() const { return m_scene.crop; }
+    const QList<Mark>& marks() const { return m_scene.marks; }
+    const Mark* selected() const;
+    int selection() const { return m_selected; }
+    bool hasPrivacy() const;
+    bool busy() const { return m_gesture != Gesture::None; }
+    bool canUndo() const { return !m_undo.isEmpty(); }
+    bool canRedo() const { return !m_redo.isEmpty(); }
+    void clear();
+    void setCrop(QRect rect);
+    void deselect() { m_selected = -1; }
+    Qt::CursorShape cursor(QPoint point, Tool tool) const;
+    bool press(QPoint point, Tool tool, Style style);
+    void drag(QPoint point, bool constrain);
+    void release(QPoint point, bool constrain);
+    void cancel();
+    void nudge(QPoint delta);
+    void setStyle(Style style);
+    void setText(QPoint point, const QString& text, Style style, bool replace);
+    void remove();
+    void clearMarks();
+    void undo();
+    void redo();
+
+private:
+    struct Scene { QRect crop; QList<Mark> marks; };
+    enum class Gesture { None, MoveCrop, ResizeCrop, Draw, MoveMark, ResizeMark };
+    void remember(const Scene& before);
+    int hit(QPoint point) const;
+    Qt::Edges cropEdges(QPoint point) const;
+    Qt::Edges markEdges(QPoint point) const;
+    void moveMark(QPoint delta);
+
+    const QRect m_screen;
+    const qreal m_scale;
+    Scene m_scene, m_before;
+    QList<Scene> m_undo, m_redo;
+    int m_selected = -1;
+    Gesture m_gesture = Gesture::None;
+    QPoint m_origin;
+    Qt::Edges m_edges;
+};
+
+QList<QPoint> handles(const QRect& rect);
+
+} // namespace Capture
