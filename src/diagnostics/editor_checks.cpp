@@ -572,7 +572,9 @@ void checkStyleMenu(QStringList& failures)
     mouse(plane, QEvent::MouseButtonPress, {220, 16});
     mouse(plane, QEvent::MouseButtonRelease, {220, 16});
     if (hex->text() == "#16A583" || !accept->isEnabled()) failures << "Color plane did not update HEX";
-    if (!overlay.escapeEdit() || !menu->isVisible() || hex->isVisible() || edit->style().color != chosen)
+    mouse(&overlay, QEvent::MouseButtonPress, crop.center());
+    mouse(&overlay, QEvent::MouseButtonRelease, crop.center());
+    if (!menu->isVisible() || hex->isVisible() || edit->style().color != chosen)
         failures << "Custom color cancel changed style or closed screenshot";
 
     mouse(&overlay, QEvent::MouseButtonPress, {240, 158});
@@ -609,8 +611,8 @@ void checkStyleMenu(QStringList& failures)
     const int committed = slider->value();
     mouse(slider, QEvent::MouseButtonPress, {65, 14});
     if (image() == thick) failures << "Clicking the track did not preview immediately";
-    if (!overlay.escapeEdit() || image() != thick || edit->style().size != committed)
-        failures << "Escape did not restore the previous stroke";
+    if (!overlay.dismissMenu() || image() != thick || edit->style().size != committed)
+        failures << "Closing the panel did not restore the previous stroke";
     mouse(slider, QEvent::MouseButtonRelease, {65, 14});
     entry->click();
     if (slider->value() != committed || image() != thick) failures << "Cancelled drag was committed on release";
@@ -684,7 +686,8 @@ void checkStyleMenu(QStringList& failures)
     if (!actions || !actions->isVisible() || menu->isVisible()) failures << "Competing popup menus";
     entry->click();
     if (!menu->isVisible() || (actions && actions->isVisible())) failures << "Style menu blocked by actions";
-    if (!overlay.escapeEdit() || menu->isVisible()) failures << "Style menu escape";
+    entry->click();
+    if (menu->isVisible()) failures << "Style menu toggle";
     const auto toolPos = pen->mapTo(&overlay, QPoint());
     edit->select(Tool::Select);
     if (pen->mapTo(&overlay, QPoint()) != toolPos) failures << "Tool buttons shifted after changing tool";
@@ -965,7 +968,7 @@ void checkOverlay(QStringList& failures)
     hover(moved, Qt::SizeHorCursor);
     drag(moved, tail);
     if (output().toImage() != arrow) failures << "Dragging back did not restore the arrow";
-    key(Qt::Key_Escape);
+    drag({840, 77}, {840, 77});
     hover(tail, Qt::SizeAllCursor);
     key(Qt::Key_T);
     hover(border, Qt::SizeAllCursor);
@@ -993,14 +996,11 @@ void checkOverlay(QStringList& failures)
         failures << "Double click did not reopen the original label";
         return;
     }
-    replacement->setPlainText("discard");
-    if (!overlay.escapeEdit() || output().toImage() != withText) failures << "Escape committed the replacement";
-    key(Qt::Key_P);
-    mouse(QEvent::MouseButtonPress, {447, 302});
-    mouse(QEvent::MouseMove, {580, 302});
-    key(Qt::Key_Escape);
-    mouse(QEvent::MouseButtonRelease, {580, 302});
-    if (output().toImage() != withText) failures << "Escape committed the unfinished stroke";
+    replacement->setPlainText("已更新");
+    QApplication::sendEvent(replacement, &enter);
+    if (output().toImage() == withText) failures << "Text replacement did not update the label";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (output().toImage() != withText) failures << "Undo did not restore the original label";
     key(Qt::Key_R);
     rectangle->click();
     auto* fill = overlay.findChild<QToolButton*>("styleFill");

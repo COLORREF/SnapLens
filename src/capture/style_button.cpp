@@ -359,8 +359,8 @@ private:
 
     void keyPressEvent(QKeyEvent* e) override
     {
-        if (custom() && e->key() == Qt::Key_Escape) editColor(false);
-        e->accept();
+        // 颜色输入框释放了键盘抓取，将 Esc 交给截图窗口统一取消。
+        e->setAccepted(e->key() != Qt::Key_Escape);
     }
 
     void paintEvent(QPaintEvent*) override

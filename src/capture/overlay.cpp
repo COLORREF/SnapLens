@@ -341,7 +341,7 @@ void SnipOverlay::keyPressEvent(QKeyEvent *event)
         return;
     }
     if (event->key() == Qt::Key_Escape) {
-        if (!event->isAutoRepeat() && !escapeEdit()) emit cancelled();
+        if (!event->isAutoRepeat()) emit cancelled();
         return;
     }
     if (m_state == Selected && (m_editor.busy() || m_text || m_toolbar->handleMenuKey(event) || editKey(event))) return;

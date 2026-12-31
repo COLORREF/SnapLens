@@ -276,7 +276,6 @@ bool SnipToolbar::handleMenuKey(QKeyEvent* event)
         return true;
     }
     if (!m_menu || !m_menu->isVisible()) return m_edit->styleButton()->handleKey(event);
-    if (key == Qt::Key_Escape) return dismissMenu();
     if (key == Qt::Key_Up || key == Qt::Key_Down) {
         const int count = int(m_items.size());
         selectItem((m_current + count + (key == Qt::Key_Down ? 1 : -1)) % count);

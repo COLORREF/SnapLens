@@ -40,7 +40,6 @@ public:
     void setPlan(const Capture::Plan& plan) { m_plan = plan; }
     void setCanRepeat(bool available) { m_canRepeat = available; }
     bool dismissMenu();
-    bool escapeEdit();
     void restoreSelection(const QRect& pixels);
     QRect selectionPixels() const { return m_editor.crop(); }
     QPixmap image() const;

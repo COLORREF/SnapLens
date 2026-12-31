@@ -22,7 +22,6 @@ public:
     StyleButton* styleButton() const { return m_style; }
     void select(Tool tool);
     void toggle();
-    bool collapse();
     bool expanded() const;
 
 signals:

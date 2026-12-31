@@ -118,11 +118,9 @@ bool SnipSession::start(Capture::Destination destination, const CaptureArea& pre
         overlay->show();
     }
 
-    // 覆盖层失焦时也能取消。若 Esc 已被占用，仍由覆盖层处理按键。
+    // Esc 直接结束整个会话。若热键已被占用，仍由覆盖层处理按键。
     m_cancelProvider = createHotkeyProvider(this);
-    connect(m_cancelProvider, &IHotkeyProvider::triggered, this, [this] {
-        if (!m_activeOverlay || !m_activeOverlay->escapeEdit()) close();
-    }, Qt::QueuedConnection);
+    connect(m_cancelProvider, &IHotkeyProvider::triggered, this, &SnipSession::close, Qt::QueuedConnection);
     m_cancelProvider->start("Esc");
 
     // 光标限制

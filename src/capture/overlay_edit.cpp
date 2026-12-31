@@ -171,26 +171,6 @@ bool SnipOverlay::editKey(QKeyEvent* event)
     return false;
 }
 
-bool SnipOverlay::escapeEdit()
-{
-    if (m_toolbar && m_toolbar->editBar()->styleButton()->cancelCustom()) return true;
-    if (dismissMenu()) return true;
-    if (m_text) { finishText(false); return true; }
-    if (m_editor.busy()) {
-        m_editor.cancel();
-        syncEditor();
-        return true;
-    }
-    if (m_state != Selected) return false;
-    auto* tools = m_toolbar->editBar();
-    if (tools->tool() != Tool::Select || m_editor.selected()) {
-        m_editor.deselect();
-        tools->select(Tool::Select);
-        return true;
-    }
-    return tools->collapse();
-}
-
 void SnipOverlay::beginText(QPoint point, bool replace)
 {
     m_replaceText = replace;
@@ -204,7 +184,7 @@ void SnipOverlay::beginText(QPoint point, bool replace)
     edit->setFont(sample.font(1));
     edit->setLineWrapMode(QPlainTextEdit::NoWrap);
     edit->setPlaceholderText("输入文字");
-    edit->setToolTip("Enter 完成 · Shift+Enter 换行 · Esc 放弃");
+    edit->setToolTip("Enter 完成 · Shift+Enter 换行 · Esc 取消截图");
     edit->setTabChangesFocus(false);
     auto pal = edit->palette();
     pal.setColor(QPalette::Base, qGray(m_textStyle.color.rgb()) < 75 ? QColor(250, 250, 250) : QColor(34, 34, 34));
@@ -251,7 +231,6 @@ bool SnipOverlay::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == m_text && event->type() == QEvent::KeyPress) {
         auto* key = static_cast<QKeyEvent*>(event);
-        if (key->key() == Qt::Key_Escape) { finishText(false); return true; }
         if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
             && !key->modifiers().testFlag(Qt::ShiftModifier)) {
             finishText(true);

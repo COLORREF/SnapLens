@@ -133,13 +133,6 @@ void EditBar::select(Tool tool)
 bool EditBar::expanded() const { return m_toggle->isChecked(); }
 void EditBar::toggle() { m_toggle->click(); }
 
-bool EditBar::collapse()
-{
-    if (!expanded()) return false;
-    m_toggle->click();
-    return true;
-}
-
 void EditBar::apply(Style style)
 {
     m_styles[int(m_properties)] = style;

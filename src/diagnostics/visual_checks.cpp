@@ -393,7 +393,7 @@ int checkCaptureMenu()
         settle(toolbar, 100);
         const auto bounds = menu->geometry().united(toolbar->geometry());
         overlay.grab(bounds).save("regression/capture-" + name + ".png");
-        key(Qt::Key_Escape);
+        key(Qt::Key_Down, Qt::AltModifier);
         if (menu->isVisible() || actions.size() != 1) return 1;
         arrow->click();
         const QPoint outside = top ? QPoint(10, 10) : QPoint(600, 20);
@@ -429,6 +429,8 @@ int checkCaptureMenu()
         key(Qt::Key_Return);
         key(Qt::Key_Enter, Qt::KeypadModifier);
         mouse(QEvent::MouseButtonDblClick, region.center());
+        key(Qt::Key_Down, Qt::AltModifier);
+        if (!menu->isVisible()) return 1;
         key(Qt::Key_Escape);
         expected << Action::Copy << Action::Save << Action::SaveAs << confirm << confirm << confirm << Action::Cancel;
         if (actions != expected || colors != 1) {
