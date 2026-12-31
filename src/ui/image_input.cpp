@@ -105,6 +105,13 @@ void ImageInput::setBusy(bool busy)
     emit busyChanged(busy);
 }
 
+Capture::Destination ImageInput::captureDestination() const
+{
+    if (m_busy || isScreenshot()) return Capture::Destination::Clipboard;
+    if (m_mode == Mode::Multiple) return Capture::Destination::TranslationPage;
+    return m_image.isNull() ? Capture::Destination::OcrPage : Capture::Destination::ReplaceOcr;
+}
+
 void ImageInput::requestCapture()
 {
     if (!m_busy && !isScreenshot()) emit captureRequested(this);

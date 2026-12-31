@@ -1,6 +1,8 @@
 #ifndef SNAPLENS_CAPTURE_SNIP_SESSION_H
 #define SNAPLENS_CAPTURE_SNIP_SESSION_H
 
+#include "capture_destination.h"
+
 #include <QObject>
 #include <QRect>
 #include <QPixmap>
@@ -29,7 +31,7 @@ public:
     /// 抓屏前按偏好临时隐藏工具窗口，结束会话时自动恢复。
     void prepareWindows(QWidget* toolbox, const QList<QWidget*>& results = {});
     /** @brief 抓取桌面并显示覆盖层；失败时结束会话并返回 false。 */
-    bool start(bool pickImage = false);
+    bool start(Capture::Destination destination = Capture::Destination::Clipboard);
     /** @brief 幂等释放覆盖层和系统输入约束，并发送 finished。 */
     void close();
 

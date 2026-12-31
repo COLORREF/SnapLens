@@ -2,6 +2,7 @@
 #define SNAPLENS_CAPTURE_TOOLBAR_H
 
 #include <QWidget>
+#include "capture_destination.h"
 #include "ui/ela_widgets.h"
 
 class QPaintEvent;
@@ -16,7 +17,8 @@ class SnipToolbar : public QWidget
     Q_OBJECT
 
 public:
-    explicit SnipToolbar(double opacity = 1.0, QWidget *parent = nullptr, bool pickImage = false);
+    explicit SnipToolbar(double opacity = 1.0, QWidget *parent = nullptr,
+                         Capture::Destination destination = Capture::Destination::Clipboard);
 
 signals:
     void actionChosen(const QString &action);
@@ -27,8 +29,7 @@ protected:
 private:
     ElaIconButton *makeButton(ElaIconType::IconName icon,
                             const QString &action,
-                            const QString &tooltip,
-                            bool accent = false);
+                            const QString &tooltip);
     QWidget *makeSeparator();
 };
 

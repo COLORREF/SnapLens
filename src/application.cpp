@@ -126,6 +126,7 @@ void AppController::startSnip(ImageInput* target)
 
     auto* session = new SnipSession(_settings, this);
     _session = session;
+    const auto destination = target ? target->captureDestination() : Capture::Destination::Clipboard;
     if (target) connect(session, &SnipSession::imagePicked, target, &ImageInput::setImage);
     connect(session, &SnipSession::saveRequested, this, &AppController::onSave);
     connect(session, &SnipSession::pinRequested, this, &AppController::onPin);
@@ -137,7 +138,7 @@ void AppController::startSnip(ImageInput* target)
         session->deleteLater();
     });
     session->prepareWindows(m_mainWindow, m_results->windows());
-    if (!session->start(target != nullptr))
+    if (!session->start(destination))
         _notifyManager->notify("capture_fail", "SnapLens", "屏幕抓取失败，请重试。");
 }
 

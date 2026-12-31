@@ -1,6 +1,7 @@
 #pragma once
 
 #include "snapkit.h"
+#include "capture/capture_destination.h"
 #include <QPixmap>
 
 class CaptureOptions;
@@ -15,6 +16,7 @@ public:
     enum class Mode { Single, Multiple, Screenshot };
     ImageInput(QWidget* host, Mode mode);
     bool isScreenshot() const { return m_mode == Mode::Screenshot; }
+    Capture::Destination captureDestination() const;
     QPushButton* createCopyButton(QWidget* parent);
     void chooseFile();
     bool loadFile(const QString& path);

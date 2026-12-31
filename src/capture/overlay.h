@@ -12,6 +12,7 @@
 #include <QVariantAnimation>
 
 #include "screen_capture.h"
+#include "capture_destination.h"
 #include "rendering/selection_renderer.h"
 #include "platform/platform_base.h"
 
@@ -32,7 +33,7 @@ public:
                 const Settings *settings,
                 QWidget *parent = nullptr);
 
-    void setPickImage(bool enabled) { m_pickImage = enabled; }
+    void setDestination(Capture::Destination destination) { m_destination = destination; }
     void clearSelection();
     void syncCursorPosition();
 
@@ -128,7 +129,7 @@ private:
     QPoint m_cursorPixel;  // 相对于本屏截图的物理像素，同一帧的所有图层共用
     QRect  m_selection;
     QRect m_hoverPixels;
-    bool m_pickImage = false;
+    Capture::Destination m_destination = Capture::Destination::Clipboard;
     SnipToolbar     *m_toolbar = nullptr;
 
     // ---- 放大镜动画状态 ----

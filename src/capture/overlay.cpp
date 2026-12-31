@@ -140,7 +140,7 @@ void SnipOverlay::removeToolbar()
 void SnipOverlay::showToolbar()
 {
     removeToolbar();
-    auto *tb = new SnipToolbar(m_toolbarOpacity, this, m_pickImage);
+    auto *tb = new SnipToolbar(m_toolbarOpacity, this, m_destination);
     connect(tb, &SnipToolbar::actionChosen, this, &SnipOverlay::actionChosen);
     tb->adjustSize();
     QSize size = tb->size();
@@ -240,7 +240,7 @@ void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
 void SnipOverlay::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton && m_state == Selected)
-        emit actionChosen(m_pickImage ? QStringLiteral("pick") : QStringLiteral("copy"));
+        emit actionChosen(Capture::confirmAction(m_destination));
 }
 
 void SnipOverlay::wheelEvent(QWheelEvent *event)
@@ -342,8 +342,10 @@ void SnipOverlay::keyPressEvent(QKeyEvent *event)
         emit copyColorRequested(formatColorCopy(c.red(), c.green(), c.blue()));
     } else if (m_state == Selected) {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-            emit actionChosen(m_pickImage ? QStringLiteral("pick") : QStringLiteral("copy"));
-        } else if (!m_pickImage && event->matches(QKeySequence::Save)) {
+            emit actionChosen(Capture::confirmAction(m_destination));
+        } else if (event->matches(QKeySequence::Copy)) {
+            emit actionChosen(QStringLiteral("copy"));
+        } else if (event->matches(QKeySequence::Save)) {
             emit actionChosen(QStringLiteral("save"));
         }
     }
@@ -789,7 +791,10 @@ void SnipOverlay::drawHint(QPainter &painter)
     if (m_state != Idle)
         return;
 
-    QString text = QStringLiteral("拖动选择区域 · 单击窗口截图 · 双击/回车复制 · Esc 取消");
+    const QString text = m_destination != Capture::Destination::Clipboard
+        ? QStringLiteral("拖动框选 · 单击选窗 · 双击/回车%1 · Ctrl+C 复制选区 · Esc 取消")
+              .arg(Capture::confirmLabel(m_destination))
+        : QStringLiteral("拖动选择区域 · 单击窗口截图 · 双击/回车复制 · Esc 取消");
     QFontMetrics metrics = painter.fontMetrics();
     double w = metrics.horizontalAdvance(text) + 24;
     double h = metrics.height() + 12;

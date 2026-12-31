@@ -58,7 +58,7 @@ void SnipSession::prepareWindows(QWidget* toolbox, const QList<QWidget*>& result
         DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
 }
 
-bool SnipSession::start(bool pickImage)
+bool SnipSession::start(Capture::Destination destination)
 {
     if (m_closed || m_desktop) return false;
     m_desktop = std::make_unique<CapturedDesktop>();
@@ -83,7 +83,7 @@ bool SnipSession::start(bool pickImage)
     if (modal) connect(modal, &QObject::destroyed, this, &SnipSession::close);
     for (const auto &shot : m_desktop->shots) {
         auto *overlay = new SnipOverlay(shot, windows, m_cursorProvider, m_settings, modal);
-        overlay->setPickImage(pickImage);
+        overlay->setDestination(destination);
         connect(overlay, &SnipOverlay::selectionStarted,
                 this, &SnipSession::onSelectionStarted);
         connect(overlay, &SnipOverlay::regionSelected,

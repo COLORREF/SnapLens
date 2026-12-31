@@ -162,7 +162,7 @@ void checkPopupCapture(MainWindow& window, QStringList& failures)
 
             if (copy) {
                 const auto pixels = overlay->m_shot.pixelRect(selected).size();
-                for (auto* action : toolbar->findChildren<ElaIconButton*>()) {
+                for (auto* action : toolbar->findChildren<QPushButton*>()) {
                     if (action->toolTip().startsWith("复制")) {
                         clickOverlay(overlay, action->mapTo(overlay, action->rect().center()));
                         break;

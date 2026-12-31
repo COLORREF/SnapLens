@@ -203,7 +203,7 @@ int runRegressionChecks(QApplication& app)
     {
         SnipSession session(&settings);
         session.prepareWindows(&window);
-        check(session.start(true), "main window capture did not start");
+        check(session.start(Capture::Destination::OcrPage), "main window capture did not start");
         const auto* provider = session.findChild<IWindowProvider*>();
         bool foundMain = false;
         if (provider) {
@@ -798,7 +798,8 @@ int runRegressionChecks(QApplication& app)
         QPixmap picked;
         QObject::connect(&session, &SnipSession::imagePicked, &window,
                          [&](const QPixmap& image) { picked = image; });
-        check(session.start(pick), "screen capture session could not start");
+        check(session.start(pick ? Capture::Destination::TranslationPage : Capture::Destination::Clipboard),
+              "screen capture session could not start");
         auto* overlay = qobject_cast<SnipOverlay*>(QWidget::keyboardGrabber());
         if (overlay) {
             const QRect region(30, 40, 120, 80);
