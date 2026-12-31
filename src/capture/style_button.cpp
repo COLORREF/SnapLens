@@ -174,16 +174,20 @@ public:
         m_slider = new SnapUi::SettingsSlider(this, SnapUi::SettingsSlider::Appearance::CaptureOverlay);
         m_slider->setObjectName("styleSize");
         m_slider->setFocusPolicy(Qt::NoFocus);
-        m_slider->setTracking(false);
-        // 拖动期间只刷新样例，松开后一次写入历史。
+        // 拖动时同步画布、样例和按钮，松开后只提交一次。
         m_slider->installEventFilter(this);
-        connect(m_slider, &QSlider::sliderMoved, this, [this] { update(); });
         connect(m_slider, &QSlider::sliderReleased, this, [this] {
+            if (!m_dragging) return;
             m_dragging = false;
             applySize(m_slider->sliderPosition());
         });
         connect(m_slider, &QSlider::valueChanged, this, [this](int value) {
-            if (!m_dragging) applySize(value);
+            if (m_dragging) {
+                emit m_button->sizePreview(value);
+                m_button->update();
+            } else {
+                applySize(value);
+            }
             update();
         });
 
@@ -216,6 +220,7 @@ public:
     }
 
     bool custom() const { return !m_custom->isHidden(); }
+    int displaySize() const { return m_slider->sliderPosition(); }
 
     void editColor(bool on)
     {
@@ -334,7 +339,11 @@ private:
     {
         const QSignalBlocker block(m_slider);
         m_slider->setSliderDown(false);
-        m_dragging = false;
+        if (m_dragging) {
+            m_dragging = false;
+            m_slider->setValue(m_style.size);
+            emit m_button->sizePreview(m_style.size);
+        }
         QWidget::hideEvent(event);
     }
 
@@ -503,7 +512,8 @@ void StyleButton::paintEvent(QPaintEvent*)
     }
     p.setPen(Qt::white);
     const bool filled = canFill(m_tool) && m_style.filled;
-    p.drawText(QRect(24, 0, 30, height()), Qt::AlignCenter, filled ? QString("填充") : QString::number(m_style.size));
+    const int size = open ? m_popup->displaySize() : m_style.size;
+    p.drawText(QRect(24, 0, 30, height()), Qt::AlignCenter, filled ? QString("填充") : QString::number(size));
     p.setPen(QPen(Qt::white, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     const QPointF chevron[] = {{54, 14}, {58, 18}, {62, 14}};
     p.drawPolyline(chevron, 3);

@@ -62,7 +62,7 @@ class Editor {
 public:
     Editor(QSize pixels, qreal scale);
     QRect crop() const { return m_scene.crop; }
-    const QList<Mark>& marks() const { return m_scene.marks; }
+    const QList<Mark>& marks() const { return m_previewMarks.isEmpty() ? m_scene.marks : m_previewMarks; }
     const Mark* selected() const;
     int selection() const { return m_selected; }
     bool hasPrivacy() const;
@@ -73,13 +73,14 @@ public:
     bool canRedo() const { return !m_redo.isEmpty(); }
     void clear();
     void setCrop(QRect rect);
-    void deselect() { m_selected = -1; }
+    void deselect() { m_previewMarks.clear(); m_selected = -1; }
     Qt::CursorShape cursor(QPoint point, Tool tool) const;
     bool press(QPoint point, Tool tool, Style style);
     void drag(QPoint point, bool constrain);
     void release(QPoint point, bool constrain);
     void cancel();
     void nudge(QPoint delta);
+    void previewSize(int size);
     void setStyle(Style style);
     void setText(QPoint point, const QString& text, Style style, bool replace);
     void remove();
@@ -97,10 +98,12 @@ private:
     bool onSelectedSegment(QPoint point, Tool tool) const;
     Qt::Edges markEdges(QPoint point) const;
     void moveMark(QPoint delta);
+    void applyStyle(Mark& mark, Style style) const;
 
     const QRect m_screen;
     const qreal m_scale;
     Scene m_scene, m_before;
+    QList<Mark> m_previewMarks;
     QList<Scene> m_undo, m_redo;
     int m_selected = -1;
     Gesture m_gesture = Gesture::None;

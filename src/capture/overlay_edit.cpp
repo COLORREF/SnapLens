@@ -26,6 +26,11 @@ void SnipOverlay::showToolbar()
             m_editor.deselect();
         syncEditor();
     });
+    connect(tools->styleButton(), &Capture::StyleButton::sizePreview, this, [this](int size) {
+        if (!m_editor.selected()) return;
+        m_editor.previewSize(size);
+        update();
+    });
     connect(tools, &Capture::EditBar::styleChanged, this, [this](Capture::Style style) {
         m_editor.setStyle(style);
         syncEditor();

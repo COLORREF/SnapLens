@@ -236,7 +236,7 @@ Editor::Editor(QSize pixels, qreal scale) : m_screen(QPoint(), pixels), m_scale(
 
 const Mark* Editor::selected() const
 {
-    return m_selected < 0 ? nullptr : &m_scene.marks.at(m_selected);
+    return m_selected < 0 ? nullptr : &marks().at(m_selected);
 }
 
 bool Editor::hasPrivacy() const
@@ -499,14 +499,36 @@ void Editor::nudge(QPoint delta)
     remember(before);
 }
 
+void Editor::previewSize(int size)
+{
+    if (m_selected < 0) return;
+    const auto& original = m_scene.marks.at(m_selected);
+    if (size == original.style.size) {
+        m_previewMarks.clear();
+        return;
+    }
+    // 同一次拖动复用预览列表，每一帧都从原标注计算，避免文字位置和裁剪范围累积变化。
+    if (m_previewMarks.isEmpty()) m_previewMarks = m_scene.marks;
+    auto& mark = m_previewMarks[m_selected];
+    mark = original;
+    auto style = original.style;
+    style.size = size;
+    applyStyle(mark, style);
+}
+
 void Editor::setStyle(Style style)
 {
+    m_previewMarks.clear();
     if (!selected()) return;
     const auto& current = selected()->style;
     if (current.size == style.size && current.color == style.color && current.arrow == style.arrow
         && current.filled == style.filled) return;
     remember(m_scene);
-    auto& mark = m_scene.marks[m_selected];
+    applyStyle(m_scene.marks[m_selected], style);
+}
+
+void Editor::applyStyle(Mark& mark, Style style) const
+{
     const auto oldInk = inkBounds(mark, m_scale);
     mark.style = style;
     if (mark.tool == Tool::Text || mark.tool == Tool::Number) {

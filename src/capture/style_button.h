@@ -21,6 +21,7 @@ public:
 
 signals:
     void opening();
+    void sizePreview(int size);
     void changed(Style style);
 
 protected:
