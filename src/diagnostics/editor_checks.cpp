@@ -385,11 +385,15 @@ void checkHighlights(QStringList& failures)
             || image.pixelColor(ellipse.topRight() - crop.topLeft()) != shade
             || !editor.selected() || editor.selected()->hit(ellipse.topRight(), scale))
             failures << "Highlight union, ellipse hit area or mask opacity";
-        auto view = shot.pixmap.toImage();
-        QPainter painter(&view);
-        Capture::drawSelection(painter, shot, editor, crop, {}, {});
-        painter.end();
-        if (view.copy(crop) != image) failures << "Highlight preview differs from export";
+        auto preview = [&](QRect frame) {
+            auto view = shot.pixmap.toImage();
+            QPainter painter(&view);
+            Capture::drawSelection(painter, shot, editor, frame, {}, {});
+            painter.end();
+            return view;
+        };
+        const auto full = preview(crop);
+        if (full.copy(crop) != image) failures << "Highlight preview differs from export";
 
         editor.previewSize(0);
         if (output() != original) failures << "Zero opacity left a highlight mask";
@@ -406,10 +410,45 @@ void checkHighlights(QStringList& failures)
         editor.release(ellipse.center() + QPoint(70, 0), false);
         if (output().pixelColor(ellipse.center() - crop.topLeft()) != shade) failures << "Move highlight";
         editor.undo();
+        // 拖动左侧手柄穿过椭圆。矩形已完全在框外，交叠处与单个亮区应同样清晰。
+        const QPoint grip(crop.left() - 2, crop.center().y());
+        editor.press(grip, Tool::Select, {});
+        editor.drag(grip + QPoint(190, 0), false);
+        const auto partial = editor.crop();
+        const auto split = preview(partial);
+        const auto dim = split.pixelColor(rect.center());
+        const auto background = full.pixelColor(490, 100);
+        if (partial.left() != 210 || split.copy(partial) != output()
+            || dim.red() <= background.red() || dim.red() >= 255
+            || split.pixelColor(rect.intersected(ellipse).center()) != dim
+            || split.pixelColor(ellipse.center()) != dim || split.pixelColor(200, 50) != background
+            || split.pixelColor(230, 110) != Qt::white
+            || split.pixelColor(partial.left() - 1, 110) != SnapUi::OverlayColor::selection)
+            failures << QString("Clipped or double-shaded highlight while resizing at %1x").arg(scale);
+        editor.cancel();
+        // 重新框选时预览用的是正在拖出的框，此时编辑器仍持有上一个选区。
+        const QRect next(110, 20, 230, 200);
+        const auto redraw = preview(next);
+        if (redraw.pixelColor(80, 100) != dim || redraw.pixelColor(130, 100) != Qt::white)
+            failures << "Highlight ignored live selection bounds";
         editor.setCrop({380, 20, 120, 200});
-        if (output() != shot.pixmap.copy(editor.crop()).toImage()) failures << "Offscreen highlight dimmed crop";
+        const auto outside = preview(editor.crop());
+        if (outside.pixelColor(ellipse.center()) != dim || outside.pixelColor(ellipse.topRight()) != background
+            || outside.pixelColor(rect.center()) != dim || outside.copy(editor.crop()) != output()
+            || output() != shot.pixmap.copy(editor.crop()).toImage())
+            failures << "Fully excluded highlights vanished or affected export";
+        editor.previewSize(0, Tool::Highlight);
+        if (preview(editor.crop()).pixelColor(rect.center()) != background)
+            failures << "Zero opacity left a highlight outside the crop";
+        editor.previewSize(100, Tool::Highlight);
+        const auto strong = preview(editor.crop()).pixelColor(rect.center());
+        if (strong.red() <= dim.red() || strong.red() >= 255)
+            failures << "Outside highlight lost contrast or full-strength dimming";
         editor.undo();
-        if (output() != image) failures << "Restoring crop lost highlight regions";
+        if (output() != image || preview(crop) != full) failures << "Restoring crop lost highlight regions";
+        editor.setCrop({ellipse.right() + 1, 20, 120, 200});
+        if (output() != shot.pixmap.copy(editor.crop()).toImage()) failures << "Adjacent highlight dimmed crop";
+        editor.undo();
 
         Capture::Style fill{Qt::red, 1};
         fill.filled = true;
@@ -951,6 +990,25 @@ void checkEffectMenu(QStringList& failures)
             failures << "Effects menu placement";
         arrow->click();
     }
+    // 拖动选区经过亮区，验证松手前后的实际覆盖层，并检查移回时完整恢复。
+    const QRect initial(320, 64, 350, 325);
+    overlay.restoreSelection(initial);
+    const auto before = image();
+    const QPoint edge(390, initial.top() - 1);
+    mouse(&overlay, QEvent::MouseButtonPress, edge);
+    mouse(&overlay, QEvent::MouseMove, edge + QPoint(180, 0));
+    const auto partial = overlay.grab().toImage();
+    partial.save("regression/highlight-partial.png");
+    mouse(&overlay, QEvent::MouseButtonRelease, edge + QPoint(270, 0));
+    const auto outside = overlay.grab().toImage();
+    outside.save("regression/highlight-outside.png");
+    const auto dim = outside.pixelColor(390, 215);
+    if (dim.red() <= outside.pixelColor(350, 215).red() || dim.red() >= 255
+        || partial.pixelColor(390, 215) != dim || partial.pixelColor(540, 215) != Qt::white
+        || image() != shot.pixmap.copy(initial.translated(270, 0)).toImage())
+        failures << "Moving selection lost the highlight preview or changed the unmarked output";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (image() != before) failures << "Moving selection back did not restore the highlight";
     overlay.hide();
 }
 
