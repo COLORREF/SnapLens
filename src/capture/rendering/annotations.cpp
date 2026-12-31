@@ -93,10 +93,9 @@ void drawFill(QPainter& p, const Mark& mark)
     p.restore();
 }
 
-void drawMosaic(QPainter& p, const Editor& editor, const ScreenShot& shot, QRect box, const Mark& mosaic)
+void drawMosaic(QPainter& p, const Editor& editor, const ScreenShot& shot, QRect box, int step)
 {
     if (box.isEmpty()) return;
-    const int step = qMax(2, mosaic.width(shot.dpr()));
     const QSize cells(qMax(1, box.width() / step), qMax(1, box.height() / step));
     auto source = shot.pixmap.copy(box).toImage();
     source.setDevicePixelRatio(1);
@@ -108,16 +107,7 @@ void drawMosaic(QPainter& p, const Editor& editor, const ScreenShot& shot, QRect
             if (mark.layer() == Layer::Fill && mark.bounds(shot.dpr()).intersects(box)) drawFill(mask, mark);
     }
     const auto blocks = source.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    if (mosaic.style.size == 1) {
-        // 直接按 1 像素采样会原样返回。最低档把小色块与已应用填充的图像各混合一半。
-        QPainter blend(&source);
-        blend.setOpacity(.5);
-        blend.drawImage(source.rect(), blocks, blocks.rect());
-        blend.end();
-        p.drawImage(box, source, source.rect());
-    } else {
-        p.drawImage(box, blocks, blocks.rect());
-    }
+    p.drawImage(box, blocks, blocks.rect());
 }
 
 enum class LayerUse { Preview, Output };
@@ -140,10 +130,11 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const 
     for (const auto& mark : editor.marks()) {
         if (mark.layer() != Layer::Mosaic) continue;
         const auto box = mark.bounds(shot.dpr()).intersected(shot.pixmap.rect());
+        const int step = mark.width(shot.dpr());
         // 预览保留框外马赛克。框内按导出范围独立采样，避免框外颜色混入结果。
         if (use == LayerUse::Preview && !frame.contains(box))
-            drawMosaic(p, editor, shot, box, mark);
-        drawMosaic(p, editor, shot, box.intersected(frame), mark);
+            drawMosaic(p, editor, shot, box, step);
+        drawMosaic(p, editor, shot, box.intersected(frame), step);
     }
     for (const auto& mark : editor.marks())
         if (mark.layer() == Layer::Fill) drawFill(p, mark);
