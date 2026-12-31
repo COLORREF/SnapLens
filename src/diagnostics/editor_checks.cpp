@@ -17,6 +17,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSlider>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QWheelEvent>
 
@@ -691,8 +692,9 @@ void checkEscape(QStringList& failures)
     const auto shot = sample();
     const QRect crop(140, 86, 680, 250);
     // 每个场景单独开始一次模拟截图，按键发给实际接收输入的控件。
-    enum Stage { Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color, Watermark, WatermarkColor };
-    for (const auto stage : {Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color, Watermark, WatermarkColor}) {
+    enum Stage { Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color, Watermark, WatermarkColor, WatermarkNumber };
+    for (const auto stage : {Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color,
+                             Watermark, WatermarkColor, WatermarkNumber}) {
         SnipOverlay overlay(shot, {}, nullptr, &settings);
         SnipSession session(&settings);
         QObject::connect(&overlay, &SnipOverlay::cancelled, &session, &SnipSession::close);
@@ -721,6 +723,10 @@ void checkEscape(QStringList& failures)
             if (stage >= Watermark) {
                 tools->select(Tool::Watermark);
                 target = overlay.findChild<QLineEdit*>("watermarkText");
+                if (stage == WatermarkNumber) {
+                    target = overlay.findChild<QSpinBox*>("watermarkAngle");
+                    if (target) target->setFocus();
+                }
                 if (stage == WatermarkColor) {
                     auto* custom = overlay.findChild<QToolButton*>("watermarkCustom");
                     if (!custom) { failures << "Missing watermark color button"; return; }
@@ -1219,6 +1225,7 @@ void checkWatermarkMenu(QStringList& failures)
     if (!bar || !arrow) { failures << "Missing watermark menu trigger"; return; }
     auto* tools = bar->editBar();
     const auto original = image();
+    QApplication::processEvents();
     key(Qt::Key_G);
     arrow->click();
     auto* item = overlay.findChild<QPushButton*>("effectWatermark");
@@ -1261,23 +1268,48 @@ void checkWatermarkMenu(QStringList& failures)
     QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
     QApplication::sendEvent(hex, &enter);
     if (!text->isVisible() || image() == preset) failures << "Custom watermark color did not apply";
-    static constexpr struct { const char* name; int value; } sliders[] = {
+    static constexpr struct { const char* name; int value; } fields[] = {
         {"watermarkFontSize", 21}, {"watermarkOpacity", 32}, {"watermarkAngle", -25}, {"watermarkSpacing", 60}
     };
-    for (const auto& [name, value] : sliders) {
-        auto* slider = panel->findChild<QSlider*>(name);
-        if (!slider || !slider->isVisible()) { failures << "Missing watermark slider"; return; }
+    QList<QRect> boxes;
+    for (const auto& [name, value] : fields) {
+        auto* spin = panel->findChild<QSpinBox*>(name);
+        if (!spin || !spin->isVisible()) { failures << "Missing watermark number field"; return; }
+        boxes.append(QRect(spin->mapTo(panel, QPoint()), spin->size()));
         const auto before = image();
-        slider->setValue(value - 1);
-        if (before == image()) failures << QString("Watermark preview lag: %1").arg(name);
-        const auto pos = slider->rect().center();
-        QWheelEvent event(pos, slider->mapToGlobal(pos), {}, {0, 120}, Qt::NoButton, Qt::NoModifier,
-                          Qt::NoScrollPhase, false);
-        QApplication::sendEvent(slider, &event);
-        if (slider->value() != value) failures << "Watermark wheel step";
+        spin->setFocus();
+        spin->selectAll();
+        for (const auto ch : QString::number(value)) {
+            QKeyEvent digit(QEvent::KeyPress, ch.unicode(), Qt::NoModifier, QString(ch));
+            QApplication::sendEvent(spin, &digit);
+        }
+        const auto typed = image();
+        if (spin->value() != value || before == typed) failures << QString("Watermark number input: %1").arg(name);
+        text->setFocus();
+        auto wheel = [&](int delta) {
+            const auto pos = spin->rect().center();
+            QWheelEvent event(pos, spin->mapToGlobal(pos), {}, {0, delta}, Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+            QApplication::sendEvent(spin, &event);
+        };
+        wheel(60);
+        if (spin->value() != value) failures << "Partial watermark wheel step";
+        wheel(60);
+        if (spin->value() != value + 1 || image() == typed) failures << QString("Watermark wheel preview: %1").arg(name);
+        wheel(-120);
+        if (spin->value() != value || image() != typed) failures << "Watermark reverse wheel step";
+        auto* number = spin->findChild<QLineEdit*>();
+        if (!number || number->hasSelectedText() || !text->hasFocus())
+            failures << "Hovering watermark wheel stole text focus or left a selection";
     }
+    if (boxes[0].top() != boxes[1].top() || boxes[2].top() != boxes[3].top()
+        || boxes[0].left() != boxes[2].left() || boxes[1].left() != boxes[3].left()
+        || boxes[0].right() >= boxes[1].left() || boxes[0].bottom() >= boxes[2].top())
+        failures << "Watermark numbers not arranged in two rows and columns";
     const auto applied = image();
-    QApplication::sendEvent(text, &enter);
+    auto* angle = panel->findChild<QSpinBox*>("watermarkAngle");
+    angle->setFocus();
+    QApplication::sendEvent(angle, &enter);
     if (panel->isVisible() || tools->tool() != Tool::Select || image() != applied)
         failures << "Enter did not commit the preview";
     key(Qt::Key_Z, Qt::ControlModifier);
@@ -1288,6 +1320,10 @@ void checkWatermarkMenu(QStringList& failures)
     if (!remove->isVisible() || text->text() != "仅供内部使用" || image() != applied)
         failures << "Reopening lost watermark";
     QApplication::processEvents();
+    for (auto* input : panel->findChildren<QSpinBox*>()) {
+        if (const auto* number = input->findChild<QLineEdit*>(); number && number->hasSelectedText())
+            failures << "Reopened watermark retained a number selection";
+    }
     overlay.grab().save("regression/watermark-style.png");
     applied.save("regression/watermark-output.png");
     text->setText("未提交的修改");
@@ -1300,6 +1336,9 @@ void checkWatermarkMenu(QStringList& failures)
     if (image() != applied) failures << "Watermark removal undo";
     checkDestinations(overlay, settings, failures);
     tools->toggle();
+    key(Qt::Key_W);
+    QApplication::sendEvent(text, &enter);
+    if (panel->isVisible() || image() != applied) failures << "Watermark text Enter";
     key(Qt::Key_W);
     text->setText("内部资料");
     const auto edited = image();
