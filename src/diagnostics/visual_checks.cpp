@@ -3,6 +3,8 @@
 #include "settings.h"
 #include "notify/notify_manager.h"
 #include "ui/main_window.h"
+#include "ui/image_input.h"
+#include "ocr/ocr_window.h"
 #include "ui/settings/ocr_lang_manager.h"
 #include "translate/translation_page.h"
 #include "translate/translation_composer.h"
@@ -21,7 +23,10 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPlainTextEdit>
 #include <QScreen>
 #include <QTemporaryDir>
 #include <QScrollArea>
@@ -88,6 +93,106 @@ void checkDownloadDialog(QWidget* modal, const QString& path, QStringList& failu
     if (activated != repo) failures << "GitHub 仓库链接未指向语言包源仓库";
 }
 
+int checkOcrPaste()
+{
+    auto fail = [](const char* message) {
+        qCritical("%s", message);
+        return 1;
+    };
+    if (QGuiApplication::platformName() != "offscreen") return fail("OCR paste requires an isolated clipboard");
+    auto waitFor = [](auto ready, int timeout = 2000) {
+        QElapsedTimer deadline;
+        deadline.start();
+        while (!ready() && deadline.elapsed() < timeout) settle(nullptr, 15);
+        return ready();
+    };
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    settings.ocr_tessdata_dir.clear();
+    settings.ai_ocr_langs = "eng";
+    NotifyManager notify;
+    notify.setSettings(&settings);
+    MainWindow window(&settings, &notify);
+    window.resize(900, 600);
+    window.show();
+    window.activateWindow();
+    settle(&window);
+    auto* page = window.findChild<OcrPage*>();
+    if (!page) return fail("Missing OCR page");
+    auto* paste = page->findChild<QPushButton*>("pasteImage");
+    auto* result = page->findChild<QPlainTextEdit*>();
+    if (!paste || !result) return fail("Missing OCR paste button or result");
+
+    QImage image(540, 120, QImage::Format_RGB32);
+    image.fill(Qt::white);
+    {
+        QPainter painter(&image);
+        QFont font("Arial");
+        font.setPixelSize(50);
+        painter.setFont(font);
+        painter.drawText(20, 80, "HELLO WORLD");
+    }
+    auto* clipboard = QGuiApplication::clipboard();
+    clipboard->setImage(image);
+    auto pressPaste = [](QWidget* target) {
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier);
+        QApplication::sendEvent(target, &key);
+    };
+    pressPaste(&window);
+    if (!page->input()->image().isNull()) return fail("Hidden OCR page intercepted paste");
+    window.navigation(window.property("tool.ocr").toString());
+    if (!waitFor([&] { return paste->isVisible() && window.isActiveWindow(); }))
+        return fail("OCR paste button is hidden or window is inactive");
+    QDir().mkpath("regression");
+    page->grab().save("regression/ocr-empty.png");
+    result->setFocus();
+    pressPaste(result);
+    if (!page->isBusy() || paste->isEnabled() || page->input()->image().size() != image.size())
+        return fail("Ctrl+V in OCR result did not start recognition");
+    const auto original = page->input()->image().cacheKey();
+    clipboard->setImage(image.scaledToWidth(120));
+    pressPaste(result);
+    paste->click();
+    if (page->input()->image().cacheKey() != original) return fail("Busy OCR accepted another image");
+    if (!waitFor([&] { return !page->isBusy(); }, 10000)) return fail("Pasted image recognition timed out");
+    const auto recognized = result->toPlainText();
+    if (!paste->isEnabled() || !recognized.contains("HELLO")) return fail("Pasted image was not recognized");
+    page->grab().save("regression/ocr-pasted.png");
+
+    clipboard->setText("plain text");
+    paste->click();
+    QTemporaryDir files;
+    const auto path = files.filePath("picture.png");
+    if (!files.isValid() || !image.save(path)) return fail("Cannot create local paste fixture");
+    const auto file = QUrl::fromLocalFile(path);
+    auto* multiple = new QMimeData;
+    multiple->setUrls({file, file});
+    multiple->setImageData(image.scaledToWidth(120));
+    clipboard->setMimeData(multiple);
+    paste->click();
+    if (page->input()->image().cacheKey() != original || result->toPlainText() != recognized)
+        return fail("Invalid paste replaced the OCR result");
+    settings.ai_ocr_langs = "missing";
+    auto* single = new QMimeData;
+    single->setUrls({file});
+    clipboard->setMimeData(single);
+    paste->click();
+    if (page->input()->image().cacheKey() == original || page->isBusy() || !result->toPlainText().isEmpty())
+        return fail("Local file paste did not replace the image or clear stale text");
+
+    OcrWindow popup(QPixmap::fromImage(image), &settings);
+    popup.show();
+    popup.activateWindow();
+    auto* popupPage = popup.findChild<OcrPage*>();
+    if (!popupPage || !waitFor([&] { return popupPage->isVisible() && popup.isActiveWindow(); }))
+        return fail("OCR popup did not become visible and active");
+    clipboard->setImage(image.scaledToWidth(320));
+    pressPaste(&popup);
+    if (popupPage->input()->image().width() != 320 || page->input()->image().width() != image.width())
+        return fail("Paste did not target the active OCR window");
+    return 0;
+}
+
 // Ctrl+V 的按键处理结束时旧编辑框可能重新绘制插入光标，仅检查焦点不足以发现。
 int checkTranslationPaste()
 {
@@ -147,6 +252,7 @@ int checkTranslationPaste()
 
 std::optional<int> runUiChecks(QApplication& app)
 {
+    if (app.arguments().contains("--ui-smoke-ocr-paste")) return checkOcrPaste();
     if (app.arguments().contains("--ui-smoke-translation-paste")) return checkTranslationPaste();
 
     // 非持久化的对话框回归检查：自动点击确认/取消及本页重置。

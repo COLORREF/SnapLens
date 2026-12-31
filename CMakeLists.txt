@@ -82,13 +82,18 @@ if(SNAPLENS_BUILD_TESTS)
     add_test(NAME ui_painting COMMAND ${CMAKE_COMMAND}
         "-DAPP_DIR=${PROJECT_SOURCE_DIR}/src" "-DELA_DIR=${PROJECT_BINARY_DIR}/ela"
         -P "${PROJECT_SOURCE_DIR}/tests/ui_painting.cmake")
-    # 使用进程内剪贴板，连续粘贴测试不接触 Windows 剪贴板。
+    # 使用进程内剪贴板，粘贴测试不接触 Windows 剪贴板。
     if(TARGET Qt6::QOffscreenIntegrationPlugin)
         if(SNAPLENS_QT_LINKAGE STREQUAL "STATIC")
             qt_import_plugins(SnapLens INCLUDE Qt6::QOffscreenIntegrationPlugin)
         endif()
         add_test(NAME translation_paste COMMAND SnapLens -platform offscreen --ui-smoke-translation-paste)
-        set_tests_properties(translation_paste PROPERTIES TIMEOUT 20)
+        add_test(NAME ocr_paste COMMAND SnapLens -platform offscreen --ui-smoke-ocr-paste)
+        set_tests_properties(translation_paste ocr_paste PROPERTIES TIMEOUT 20)
+        if(WIN32)
+            # 离屏平台需要字体目录才能绘制供 Tesseract 识别的样图。
+            set_property(TEST ocr_paste PROPERTY ENVIRONMENT "QT_QPA_FONTDIR=$ENV{WINDIR}/Fonts")
+        endif()
     endif()
     add_test(NAME regression COMMAND SnapLens --regression-checks)
     add_test(NAME dialogs COMMAND SnapLens --ui-smoke-dialogs)
