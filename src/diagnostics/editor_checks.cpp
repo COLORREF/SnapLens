@@ -3,6 +3,7 @@
 #include "capture/edit_bar.h"
 #include "capture/overlay.h"
 #include "capture/snip_session.h"
+#include "capture/text_frame.h"
 #include "capture/toolbar.h"
 #include "capture/rendering/annotations.h"
 #include "capture/rendering/selection_geometry.h"
@@ -12,13 +13,14 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QInputMethodEvent>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSlider>
 #include <QSpinBox>
+#include <QTextEdit>
 #include <QToolButton>
 #include <QWheelEvent>
 
@@ -122,7 +124,7 @@ void checkBoxMove(QStringList& failures)
     editor.setText({225, 210}, "备注", {}, false);
     editor.press(box.topLeft(), Tool::Rectangle, {});
     editor.release(box.bottomRight(), false);
-    const auto label = editor.marks().first().bounds(1.).center();
+    const auto label = editor.marks().first().start + QPoint(17, 14);
     editor.press(label, Tool::Select, {});
     editor.release(label + QPoint(20, 5), false);
     if (!editor.selected() || editor.selected()->tool != Tool::Text || editor.marks().last().bounds(1.) != box)
@@ -300,6 +302,106 @@ void checkEditing(QStringList& failures)
     if (editor.marks().size() != 4) failures << "Clear undo";
     editor.redo();
     if (!editor.marks().isEmpty()) failures << "Clear redo";
+}
+
+QPoint textAngleTarget(const Capture::TextFrame& frame, int degrees)
+{
+    const auto center = frame.rect().center();
+    return (center + QTransform().rotate(degrees).map(frame.rotationHandle() - center)).toPoint();
+}
+
+void checkTextFrame(QStringList& failures)
+{
+    const QRect crop(80, 60, 1080, 760);
+    const QString label = "请核对本周进度\nABCDEFGHIJKL";
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        ScreenShot shot;
+        shot.pixmap = QPixmap(1280, 900);
+        shot.pixmap.fill(Qt::white);
+        shot.devicePixelRatio = scale;
+        shot.pixmap.setDevicePixelRatio(scale);
+        Editor editor(shot.pixmap.size(), scale);
+        editor.setCrop(crop);
+        const Capture::Style style{Qt::blue, 18};
+        editor.beginText({370, 245}, style, false);
+        editor.updateText("请核对本周进度");
+        if (!editor.editingText() || !editor.selected()) { failures << "No active text frame"; return; }
+        auto frame = [&] { return Capture::TextFrame(editor.marks().first(), scale); };
+        auto output = [&] { return Capture::renderImage(editor, shot).toImage(); };
+        auto drag = [&](QPoint a, QPoint b) {
+            editor.press(a, Tool::Text, style);
+            editor.drag((a + b) / 2, false);
+            editor.release(b, false);
+        };
+        auto right = [&] {
+            const auto box = frame().rect();
+            return frame().transform().map(QPointF(box.right(), box.center().y())).toPoint();
+        };
+        const auto oneLine = frame().rect();
+        editor.updateText(label);
+        const auto original = frame().rect();
+        if (original.height() <= oneLine.height() || original.width() != oneLine.width())
+            failures << "An explicit line break should grow the frame vertically";
+        // 同时覆盖中文折行和没有断词空格的长英文，宽度恢复后不能留下自动插入的换行。
+        const int shrink = qRound(original.width() - 80 * scale);
+        drag(right(), right() - QPoint(shrink, 0));
+        const auto narrow = frame().rect();
+        if (narrow.height() <= original.height() || narrow.width() >= original.width()
+            || editor.marks().first().style.size != style.size)
+            failures << QString("Narrow text frame did not reflow at %1x").arg(scale);
+        drag(right(), right() + QPoint(shrink, 0));
+        if (frame().rect() != original || editor.marks().first().text != label)
+            failures << "Widening a text frame did not restore its original paragraphs";
+        const QPoint bottom = QPointF(original.center().x(), original.bottom()).toPoint();
+        const QPoint extra(0, qRound(32 * scale));
+        drag(bottom, bottom + extra);
+        if (frame().rect().height() != original.height() + extra.y() || editor.marks().first().style.size != style.size)
+            failures << "Vertical text handle changed the font instead of the frame";
+        drag(bottom + extra, bottom);
+
+        const auto handle = frame().rotationHandle();
+        if (editor.cursor(handle, Tool::Text) != Qt::OpenHandCursor) failures << "Text rotation hover";
+        drag(handle, textAngleTarget(frame(), 45));
+        const auto rotated = editor.marks().first();
+        if (qAbs(rotated.style.angle - 45) > 1 || !rotated.hit(original.center().toPoint(), scale)
+            || rotated.hit(rotated.bounds(scale).topLeft(), scale) || frame().rect() != original)
+            failures << QString("Incorrect rotated text geometry at %1x").arg(scale);
+        const auto start = frame().documentTransform().map(QPointF());
+        editor.updateText(label + "\n复核通过");
+        if (QLineF(start, frame().documentTransform().map(QPointF())).length() > 1.)
+            failures << "Adding a line shifted the first line of rotated text";
+        editor.updateText(label);
+        const auto grow = QTransform().rotate(rotated.style.angle).map(QPointF(48 * scale, 0)).toPoint();
+        drag(right(), right() + grow);
+        if (qAbs(frame().rect().width() - original.width() - 48 * scale) > 1
+            || editor.marks().first().style.size != style.size || editor.marks().first().style.angle != rotated.style.angle)
+            failures << "Resizing rotated text changed its font, angle or local width";
+        const auto draft = output();
+        editor.finishText(true);
+        if (editor.editingText() || editor.marks().size() != 1 || draft != output())
+            failures << "Finishing text changed the live layout";
+        auto preview = shot.pixmap.toImage();
+        QPainter painter(&preview);
+        Capture::drawSelection(painter, shot, editor, crop, {}, {});
+        painter.end();
+        if (preview.copy(crop) != draft || draft == shot.pixmap.toImage().copy(crop))
+            failures << QString("Rotated text preview and export differ at %1x").arg(scale);
+        editor.undo();
+        if (!editor.marks().isEmpty()) failures << "Editing the text frame required multiple undos";
+        editor.redo();
+        if (output() != draft) failures << "Redo lost text frame geometry";
+        const auto center = frame().rect().center().toPoint();
+        editor.press(center, Tool::Select, {});
+        editor.release(center, false);
+        const auto knob = frame().rotationHandle();
+        const auto to = textAngleTarget(frame(), 76 - editor.marks().first().style.angle);
+        editor.press(knob, Tool::Select, {});
+        editor.release(to, true);
+        if (!editor.selected() || editor.selected()->style.angle != 75)
+            failures << "Shift rotation did not snap committed text to 15 degrees";
+        editor.undo();
+        if (output() != draft) failures << "Undo did not restore committed text rotation";
+    }
 }
 
 void checkDrawingLimits(QStringList& failures)
@@ -926,6 +1028,113 @@ void checkStackingOrder(QStringList& failures)
     }
 }
 
+void checkTextInput(QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    auto shot = sample();
+    // 给文字留出一块浅色背景，工具选项可以展开在选区下方。
+    shot.geometry.setHeight(800);
+    QPixmap canvas(shot.geometry.size());
+    canvas.fill(QColor("#e4edf8"));
+    QPainter page(&canvas);
+    page.drawPixmap(0, 0, shot.pixmap);
+    page.fillRect(QRect(350, 170, 260, 126), QColor("#edf5fa"));
+    page.end();
+    shot.pixmap = canvas;
+    SnipOverlay overlay(shot, {}, nullptr, &settings);
+    overlay.show();
+    const QRect crop(108, 56, 744, 340);
+    overlay.restoreSelection(crop);
+    auto* bar = overlay.findChild<SnipToolbar*>();
+    auto* text = overlay.findChild<QToolButton*>("mark_text");
+    if (!bar || !text) { failures << "Missing text tool"; return; }
+    auto mouse = [](QWidget* widget, QEvent::Type type, QPoint at) {
+        QMouseEvent event(type, at, widget->mapToGlobal(at), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(widget, &event);
+    };
+    auto drag = [&](QPoint a, QPoint b) {
+        mouse(&overlay, QEvent::MouseButtonPress, a);
+        mouse(&overlay, QEvent::MouseMove, b);
+        mouse(&overlay, QEvent::MouseButtonRelease, b);
+    };
+    auto output = [&] { return overlay.image().toImage(); };
+    const auto original = output();
+    const QPoint point(363, 192);
+    bar->editBar()->select(Tool::Text);
+    drag(point, point);
+    auto* input = overlay.findChild<QTextEdit*>("captureText");
+    if (!input || !input->isVisible() || !bar->isVisible()) { failures << "No inline text editor"; return; }
+    input->insertPlainText("本周复核通过");
+    QKeyEvent newline(QEvent::KeyPress, Qt::Key_Return, Qt::ShiftModifier, "\r");
+    QApplication::sendEvent(input, &newline);
+    input->insertPlainText("按计划交付");
+    if (input->toPlainText() != "本周复核通过\n按计划交付") failures << "Shift+Enter lost the manual break";
+    const auto initial = output();
+    Editor reference(shot.pixmap.size(), 1.);
+    reference.setCrop(crop);
+    reference.beginText(point, bar->editBar()->style(), false);
+    reference.updateText(input->toPlainText());
+    const Capture::TextFrame frame(*reference.selected(), 1.);
+    const auto box = frame.rect();
+    const QPoint clear = box.topRight().toPoint() + QPoint(-16, 15);
+    if (initial == original || overlay.grab().toImage().pixel(clear) != shot.pixmap.toImage().pixel(clear))
+        failures << "Text entry hid the screenshot or did not render live";
+    const QPoint edge = box.topLeft().toPoint() + QPoint(qRound(box.width() / 4), 0);
+    const QPoint delta(14, 9);
+    drag(edge, edge + delta);
+    const auto moved = output();
+    if (moved == initial || !input->isVisible() || overlay.selectionPixels() != crop)
+        failures << "Moving the active text border closed input or moved the crop";
+    overlay.grab(QRect(70, 18, 820, 490)).save("regression/text-frame.png");
+    drag(frame.rotationHandle() + delta, textAngleTarget(frame, -20) + delta);
+    const auto rotated = output();
+    if (rotated == moved || !input->isVisible()) failures << "Rotation handle did not turn the draft";
+    text->click();
+    auto* angle = overlay.findChild<QSlider*>("styleAngle");
+    auto* size = overlay.findChild<QSlider*>("styleSize");
+    if (!angle || !angle->isVisible() || !size || !size->isVisible() || !input->isVisible()) {
+        failures << "Text options unavailable while typing";
+        return;
+    }
+    const int fontSize = size->value();
+    if (qAbs(angle->value() + 20) > 1 || angle->minimum() != -180 || angle->maximum() != 180)
+        failures << "The text angle slider did not follow the rotation handle";
+    const auto middle = angle->rect().center();
+    const auto target = middle + QPoint(angle->width() / 16, 0);
+    mouse(angle, QEvent::MouseButtonPress, middle);
+    const auto straight = output();
+    mouse(angle, QEvent::MouseMove, target);
+    const auto tilted = output();
+    mouse(angle, QEvent::MouseButtonRelease, target);
+    if (straight == rotated || tilted == straight || tilted != output() || size->value() != fontSize)
+        failures << "Angle drag did not update independently of font size";
+    overlay.grab().save("regression/text-rotated.png");
+    overlay.dismissMenu();
+    // 在已旋转的草稿内模拟中文输入法。预编辑串只进入预览，正式提交时不能重复插入。
+    const auto previous = input->toPlainText();
+    QInputMethodEvent preedit("le", {{QInputMethodEvent::Cursor, 2, 1, {}}});
+    QApplication::sendEvent(input, &preedit);
+    const auto preeditImage = output();
+    if (preeditImage == tilted || input->toPlainText() != previous)
+        failures << "Composition was invisible or committed early";
+    QInputMethodEvent commit;
+    commit.setCommitString("了");
+    QApplication::sendEvent(input, &commit);
+    const auto caret = input->inputMethodQuery(Qt::ImCursorRectangle).toRect();
+    if (input->toPlainText() != previous + "了" || output() == preeditImage || !input->rect().contains(caret.center()))
+        failures << "Rotated IME caret or committed text is inconsistent";
+    input->textCursor().deletePreviousChar();
+    if (output() != tilted) failures << "IME preedit remained after deleting the committed character";
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(input, &enter);
+    if (input->isVisible() || output() != tilted) failures << "Enter changed the rotated text layout";
+    QKeyEvent undo(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
+    QApplication::sendEvent(&overlay, &undo);
+    if (output() != original) failures << "The text draft was not committed as a single undo step";
+}
+
 void checkEscape(QStringList& failures)
 {
     Settings settings(Settings::defaultsDict());
@@ -957,7 +1166,7 @@ void checkEscape(QStringList& failures)
             else tools->select(stage == Text ? Tool::Text : Tool::Pen);
             if (stage == Drawing || stage == Text) press(&overlay, crop.center());
             if (stage == Text) {
-                auto* input = overlay.findChild<QPlainTextEdit*>("captureText");
+                auto* input = overlay.findChild<QTextEdit*>("captureText");
                 if (input) input->setPlainText("未完成");
                 target = input;
             }
@@ -1795,12 +2004,12 @@ void checkOverlay(QStringList& failures)
     key(Qt::Key_T);
     hover(border, Qt::SizeAllCursor);
     drag(border, border + QPoint(4, 5));
-    if (overlay.selectionPixels() != crop.translated(4, 5) || overlay.findChild<QPlainTextEdit*>("captureText"))
+    if (overlay.selectionPixels() != crop.translated(4, 5) || overlay.findChild<QTextEdit*>("captureText"))
         failures << "Text tool intercepted a border drag";
     key(Qt::Key_Z, Qt::ControlModifier);
     mouse(QEvent::MouseButtonPress, {638, 296});
     mouse(QEvent::MouseButtonRelease, {638, 296});
-    auto* edit = overlay.findChild<QPlainTextEdit*>("captureText");
+    auto* edit = overlay.findChild<QTextEdit*>("captureText");
     if (!edit) { failures << "Text input"; return; }
     edit->setPlainText("已达标");
     QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
@@ -1813,7 +2022,7 @@ void checkOverlay(QStringList& failures)
     key(Qt::Key_V);
     drag(textPoint, textPoint);
     mouse(QEvent::MouseButtonDblClick, textPoint);
-    auto* replacement = overlay.findChild<QPlainTextEdit*>("captureText");
+    auto* replacement = overlay.findChild<QTextEdit*>("captureText");
     if (!replacement || replacement->toPlainText() != "已达标") {
         failures << "Double click did not reopen the original label";
         return;
@@ -1926,7 +2135,7 @@ void checkOverlay(QStringList& failures)
     const QPoint label(279, 111);
     hover(label, Qt::IBeamCursor);
     drag(label, label);
-    auto* note = overlay.findChild<QPlainTextEdit*>("captureText");
+    auto* note = overlay.findChild<QTextEdit*>("captureText");
     if (!note || !note->isVisible()) { failures << "Outside text input"; return; }
     note->setPlainText("已复核");
     QApplication::sendEvent(note, &enter);
@@ -1935,7 +2144,7 @@ void checkOverlay(QStringList& failures)
     const auto onLabel = label + QPoint(6, 10);
     drag(onLabel, onLabel);
     mouse(QEvent::MouseButtonDblClick, onLabel);
-    note = overlay.findChild<QPlainTextEdit*>("captureText");
+    note = overlay.findChild<QTextEdit*>("captureText");
     if (!note || note->toPlainText() != "已复核" || confirmed != 1) {
         failures << "Double click on outside text did not reopen the label";
         return;
@@ -1986,6 +2195,7 @@ int checkCaptureEditor()
     checkSegments(failures);
     checkTaperedArrow(failures);
     checkEditing(failures);
+    checkTextFrame(failures);
     checkDrawingLimits(failures);
     checkLayerPreview(failures);
     checkLayerStack(failures);
@@ -1995,6 +2205,7 @@ int checkCaptureEditor()
     checkMosaicSizes(failures);
     checkRedaction(failures);
     checkSelectionRendering(failures);
+    checkTextInput(failures);
     checkEscape(failures);
     checkStyleMenu(failures);
     checkEffectMenu(failures);
