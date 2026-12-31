@@ -45,5 +45,6 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
+    void pasteImage();
     ImageInput* m_input;
 };

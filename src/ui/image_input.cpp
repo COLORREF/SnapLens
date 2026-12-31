@@ -4,11 +4,14 @@
 #include "zoomable_view.h"
 
 #include <algorithm>
+#include <QClipboard>
 #include <QDragEnterEvent>
 #include <QFileDialog>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImageReader>
 #include <QMimeData>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
@@ -47,7 +50,8 @@ bool ImageInput::loadFile(const QString& path)
 bool ImageInput::accepts(const QMimeData* data) const
 {
     if (!data) return false;
-    if (data->hasImage()) return true;
+    // 文件管理器可能同时提供多条文件路径和一张预览图，单图入口不能误收预览图。
+    if (data->hasImage()) return m_multiple || !data->hasUrls() || data->urls().size() <= 1;
     const auto urls = data->urls();
     return !urls.isEmpty() && (m_multiple || urls.size() == 1)
         && std::all_of(urls.cbegin(), urls.cend(), [](const QUrl& url) { return url.isLocalFile(); });
@@ -90,25 +94,35 @@ void ImageInput::requestCapture()
 ImagePanel::ImagePanel(CaptureOptions* options, QWidget* parent)
     : PanelCard("图片预览", {}, parent), m_input(new ImageInput(this))
 {
+    auto* actions = new QWidget(this);
+    auto* row = new QHBoxLayout(actions);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+    auto* paste = secondaryButton("粘贴图片", actions);
+    paste->setObjectName("pasteImage");
+    paste->setToolTip("从剪贴板粘贴一张图片并识别（Ctrl+V）");
+    row->addWidget(paste);
+    connect(paste, &QPushButton::clicked, this, &ImagePanel::pasteImage);
+    // 跟随按钮的可见和启用状态，预览区、只读结果区和页面导航获得焦点时均可粘贴。
+    auto* shortcut = new QShortcut(QKeySequence::Paste, paste);
+    shortcut->setAutoRepeat(false);
+    connect(shortcut, &QShortcut::activated, paste, &QPushButton::click);
+
     if (options) {
-        auto* actions = new QWidget(this);
-        auto* row = new QHBoxLayout(actions);
-        row->setContentsMargins(0, 0, 0, 0);
-        row->setSpacing(8);
         auto* choose = secondaryButton("选择图片", actions);
         choose->setObjectName("chooseImage");
         auto* capture = new CaptureButton(options, "截取屏幕", actions);
         row->addWidget(choose);
         row->addWidget(capture);
-        addHeaderWidget(actions);
         connect(choose, &QPushButton::clicked, m_input, &ImageInput::chooseFile);
         connect(capture, &CaptureButton::captureRequested, m_input, &ImageInput::requestCapture);
-        connect(m_input, &ImageInput::busyChanged, this, [this, actions](bool busy) {
-            actions->setEnabled(!busy);
-            setAcceptDrops(!busy);
-        });
-        setAcceptDrops(true);
     }
+    addHeaderWidget(actions);
+    connect(m_input, &ImageInput::busyChanged, this, [this, actions](bool busy) {
+        actions->setEnabled(!busy);
+        setAcceptDrops(!busy);
+    });
+    setAcceptDrops(true);
 
     auto* stack = new QStackedWidget(this);
     auto* empty = new QWidget(stack);
@@ -116,8 +130,8 @@ ImagePanel::ImagePanel(CaptureOptions* options, QWidget* parent)
     layout->setSpacing(9);
     layout->addStretch();
     layout->addWidget(iconGlyph(ElaIconType::CameraViewfinder, 38, empty), 0, Qt::AlignCenter);
-    layout->addWidget(cardTitle("拖入图片或截取屏幕", empty), 0, Qt::AlignCenter);
-    layout->addWidget(caption("PNG、JPG、BMP", empty), 0, Qt::AlignCenter);
+    layout->addWidget(cardTitle("拖入图片或按 Ctrl+V 粘贴", empty), 0, Qt::AlignCenter);
+    layout->addWidget(caption("PNG、JPG、BMP · 每次一张", empty), 0, Qt::AlignCenter);
     layout->addStretch();
     stack->addWidget(empty);
     auto* preview = new ZoomableView(stack);
@@ -128,6 +142,24 @@ ImagePanel::ImagePanel(CaptureOptions* options, QWidget* parent)
         stack->setCurrentWidget(preview);
         preview->setPixmap(m_input->image());
     });
+}
+
+void ImagePanel::pasteImage()
+{
+    if (m_input->isBusy()) return;
+    const auto* mime = QGuiApplication::clipboard()->mimeData();
+    if (!m_input->accepts(mime)) {
+        const bool multiple = mime && mime->urls().size() > 1;
+        ElaMessageBar::information(ElaMessageBarType::TopRight, "粘贴图片",
+            multiple ? "每次只能识别一张图片，请只复制一个图片文件。"
+                     : "请先复制一张图片或一个本地图片文件。", 2600, window());
+        return;
+    }
+    const bool hasImage = mime->hasImage();
+    // 文件解码失败时 loadFile 已给出具体原因。
+    if (!m_input->importImage(mime) && hasImage)
+        ElaMessageBar::warning(ElaMessageBarType::TopRight, "无法粘贴图片",
+                               "无法读取剪贴板中的图片，请重新复制后再试。", 2600, window());
 }
 
 void ImagePanel::dragEnterEvent(QDragEnterEvent* event)
