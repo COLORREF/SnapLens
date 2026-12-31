@@ -116,9 +116,9 @@ QPoint SnipOverlay::samplePixel() const
 void SnipOverlay::clearSelection()
 {
     finishText(false);
-    m_editor.clear();
     m_state = Idle;
     removeToolbar();
+    m_editor.clear();
     setCursor(m_cursorEnabled ? Qt::CrossCursor : Qt::BlankCursor);
     update();
 }
@@ -165,10 +165,9 @@ void SnipOverlay::mousePressEvent(QMouseEvent *event)
     m_colorShiftPending = false;
     // 选好样式后直接落笔，无需先点一次画布关闭样式面板。
     if (m_toolbar && event->button() == Qt::LeftButton) {
-        if (auto* popup = m_toolbar->editBar()->stylePopup()) {
-            if (popup->cancelCustom()) return;
-            popup->dismiss();
-        }
+        auto* tools = m_toolbar->editBar();
+        if (tools->cancelCustom()) return;
+        tools->dismissStyle();
     }
     if (dismissMenu()) return;
     if (m_text) { finishText(true); return; }

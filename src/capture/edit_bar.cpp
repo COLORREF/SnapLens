@@ -1,4 +1,5 @@
 #include "edit_bar.h"
+#include "watermark_popup.h"
 #include "ui/ela_widgets.h"
 #include "ui/theme/theme.h"
 #include "ui/widgets/surfaces.h"
@@ -20,6 +21,11 @@ void drawEffectIcon(QPainter& painter, Tool tool, QPointF center, QColor ink)
     if (tool == Tool::Highlight) {
         shape.addEllipse(QPointF(), 4, 4);
         painter.fillPath(shape, ink);
+    } else if (tool == Tool::Watermark) {
+        painter.setClipPath(shape, Qt::IntersectClip);
+        painter.setPen(QPen(ink, 1.6));
+        for (int offset = -10; offset <= 10; offset += 5)
+            painter.drawLine(QPointF(-8, 8 + offset), QPointF(8, -8 + offset));
     } else {
         painter.setClipPath(shape, Qt::IntersectClip);
         painter.fillRect(-8, -8, 8, 8, ink);
@@ -34,6 +40,10 @@ void drawEffectIcon(QPainter& painter, Tool tool, QPointF center, QColor ink)
 namespace {
 using Icon = ElaIconType::IconName;
 const QColor accent(131, 211, 252);
+bool isEffect(Tool tool)
+{
+    return tool == Tool::Mosaic || tool == Tool::Highlight || tool == Tool::Watermark;
+}
 } // namespace
 
 class EditBar::Button final : public QToolButton {
@@ -54,16 +64,23 @@ public:
     {
         if (m_tool == tool) return;
         m_tool = tool;
-        if (tool != Tool::Mosaic && tool != Tool::Highlight) return;
-        const bool highlight = tool == Tool::Highlight;
-        setObjectName(highlight ? "mark_highlight" : "mark_mosaic");
-        setToolTip(highlight ? "高亮（G） · 形状和遮罩不透明度" : "马赛克（M） · 色块大小");
+        if (!isEffect(tool)) return;
+        if (tool == Tool::Watermark) {
+            setObjectName("mark_watermark");
+            setToolTip("水印（W） · 在选区内平铺文字");
+        } else if (tool == Tool::Highlight) {
+            setObjectName("mark_highlight");
+            setToolTip("高亮（G） · 形状和遮罩不透明度");
+        } else {
+            setObjectName("mark_mosaic");
+            setToolTip("马赛克（M） · 色块大小");
+        }
         setAccessibleName(toolTip());
         update();
     }
     void showStyle(bool target, const Style& style)
     {
-        const bool hasColor = target && m_tool != Tool::Mosaic && m_tool != Tool::Highlight;
+        const bool hasColor = target && !isEffect(m_tool);
         const QColor ink = hasColor ? style.color : QColor();
         const bool editing = target && !isChecked();
         if (m_ink == ink && m_editing == editing) return;
@@ -86,7 +103,7 @@ protected:
             p.drawRoundedRect(QRectF(8, 26, 16, 3), 1.5, 1.5);
         }
         p.setPen(!isEnabled() ? QColor(112, 112, 112) : isChecked() ? accent : Qt::white);
-        if (m_tool == Tool::Mosaic || m_tool == Tool::Highlight) {
+        if (isEffect(m_tool)) {
             drawEffectIcon(p, m_tool, {16, 16}, p.pen().color());
         } else if (m_icon != ElaIconType::None) {
             QFont icons("ElaAwesome");
@@ -149,7 +166,7 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
         tools->addWidget(button);
         m_tools.append(button);
     }
-    m_effectArrow = new Button(ElaIconType::None, "选择马赛克或高亮", this);
+    m_effectArrow = new Button(ElaIconType::None, "选择马赛克、高亮或水印", this);
     m_effectArrow->setObjectName("captureEffectArrow");
     m_effectArrow->setCheckable(true);
     m_effectArrow->setFixedWidth(18);
@@ -190,16 +207,18 @@ void EditBar::addControls(QHBoxLayout* row)
 
 void EditBar::select(Tool tool)
 {
-    if (m_popup) m_popup->dismiss();
+    dismissStyle();
     m_tool = tool;
-    if (tool == Tool::Mosaic || tool == Tool::Highlight) m_effectButton->setTool(tool);
+    if (isEffect(tool)) m_effectButton->setTool(tool);
     if (tool != Tool::Select) m_toggle->setChecked(true);
     emit toolChanged();
+    if (tool == Tool::Watermark && parentWidget()->parentWidget()) openWatermark();
 }
 
 void EditBar::activate(Tool tool)
 {
-    if (tool == Tool::Select) return select(tool);
+    if (tool == Tool::Watermark && m_watermarkPopup && m_watermarkPopup->dismiss()) return;
+    if (tool == Tool::Select || tool == Tool::Watermark) return select(tool);
     // 在选择模式下点击已选标注对应的图标，保留选择，仅编辑该标注的样式。
     if (tool == m_properties && m_popup && m_popup->dismiss()) return;
     if (tool != m_properties) select(tool);
@@ -218,10 +237,50 @@ void EditBar::activate(Tool tool)
     }
 }
 
+void EditBar::openWatermark()
+{
+    emit styleOpening();
+    if (!m_watermarkPopup) {
+        m_watermarkPopup = new WatermarkPopup(parentWidget());
+        connect(m_watermarkPopup, &WatermarkPopup::previewed, this, &EditBar::watermarkPreviewed);
+        // 水印作用于整个选区，结束编辑后回到选择模式，保留效果按钮供再次编辑。
+        connect(m_watermarkPopup, &WatermarkPopup::accepted, this, [this](Watermark value) {
+            m_tool = Tool::Select;
+            emit watermarkAccepted(value);
+        });
+        connect(m_watermarkPopup, &WatermarkPopup::removed, this, [this] {
+            m_tool = Tool::Select;
+            emit watermarkRemoved();
+        });
+        connect(m_watermarkPopup, &WatermarkPopup::cancelled, this, [this] {
+            m_tool = Tool::Select;
+            emit watermarkCancelled();
+        });
+    }
+    m_watermarkPopup->open(m_effectButton, m_watermark.value_or(Watermark{}), m_watermark.has_value(), m_selection);
+}
+
+bool EditBar::dismissStyle()
+{
+    return (m_watermarkPopup && m_watermarkPopup->dismiss()) || (m_popup && m_popup->dismiss());
+}
+
+bool EditBar::cancelCustom()
+{
+    return (m_watermarkPopup && m_watermarkPopup->cancelCustom()) || (m_popup && m_popup->cancelCustom());
+}
+
+bool EditBar::handleStyleKey(QKeyEvent* event)
+{
+    if (m_watermarkPopup && m_watermarkPopup->isVisible()) return m_watermarkPopup->handleKey(event);
+    return m_popup && m_popup->isVisible() && m_popup->handleKey(event);
+}
+
 void EditBar::positionStyle(const QRect& selection)
 {
     m_selection = selection;
     if (m_popup && m_popup->isVisible()) m_popup->reposition();
+    if (m_watermarkPopup && m_watermarkPopup->isVisible()) m_watermarkPopup->reposition();
 }
 
 Tool EditBar::effect() const { return m_effectButton->tool(); }
@@ -239,12 +298,14 @@ void EditBar::sync(const Editor& editor)
     m_undo->setEnabled(editor.canUndo());
     m_redo->setEnabled(editor.canRedo());
     m_delete->setEnabled(editor.selected());
-    m_clear->setEnabled(!editor.marks().isEmpty());
+    if (const auto* value = editor.watermark()) m_watermark = *value;
+    else m_watermark.reset();
+    m_clear->setEnabled(!editor.marks().isEmpty() || m_watermark.has_value());
     const int opacity = editor.highlightOpacity();
     if (opacity >= 0) m_styles[int(Tool::Highlight)].size = opacity;
     m_properties = editor.selected() ? editor.selected()->tool : m_tool;
     m_current = editor.selected() ? editor.selected()->style : style();
-    if (m_properties == Tool::Mosaic || m_properties == Tool::Highlight)
+    if (isEffect(m_properties))
         m_effectButton->setTool(m_properties);
     for (auto* button : m_tools) {
         button->setChecked(button->tool() == m_tool);

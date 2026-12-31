@@ -86,6 +86,7 @@ public:
         setCursor(Qt::PointingHandCursor);
     }
     std::function<void()> hovered;
+    Tool effect() const { return m_effect; }
     bool currentEffect = false;
 protected:
     void mouseMoveEvent(QMouseEvent* event) override
@@ -149,19 +150,24 @@ public:
         m_items.append(item);
     }
 
-    void open(SnipToolbar* bar, int effectIndex)
+    void open(SnipToolbar* bar, Tool effect = Tool::Select)
     {
         adjustSize();
         const auto area = parentWidget()->rect().adjusted(4, 4, -4, -4);
         const auto* arrow = bar->editBar()->effectArrow();
-        const int left = effectIndex < 0 ? bar->x()
+        const int left = effect == Tool::Select ? bar->x()
             : arrow->mapTo(parentWidget(), arrow->rect().center()).x() - width() / 2;
         const int below = bar->y() + bar->height() + 4;
         const int top = below + height() <= area.bottom() + 1 ? below : bar->y() - height() - 4;
         move(qBound(area.left(), left, qMax(area.left(), area.right() + 1 - width())),
              qMax(area.top(), top));
-        for (int i = 0; i < m_items.size(); ++i) m_items[i]->currentEffect = i == effectIndex;
-        selectItem(qMax(0, effectIndex));
+        int index = 0;
+        for (int i = 0; i < m_items.size(); ++i) {
+            auto* item = m_items[i];
+            item->currentEffect = effect != Tool::Select && item->effect() == effect;
+            if (item->currentEffect) index = i;
+        }
+        selectItem(index);
         show();
         raise();
     }
@@ -299,19 +305,22 @@ void SnipToolbar::toggleMenu(bool effects)
         if (!m_effectMenu) {
             m_effectMenu = new MenuPanel(this);
             m_effectMenu->setObjectName("captureEffectMenu");
-            for (auto tool : {Tool::Mosaic, Tool::Highlight}) {
-                const bool highlight = tool == Tool::Highlight;
-                auto* item = new MenuItem(ElaIconType::None, highlight ? "高亮" : "马赛克",
-                                          highlight ? "G" : "M", m_effectMenu, tool);
-                item->setObjectName(highlight ? "effectHighlight" : "effectMosaic");
-                connect(item, &QPushButton::clicked, this, [this, tool] {
+            static constexpr struct { Tool tool; const char* label; const char* key; const char* name; } options[] = {
+                {Tool::Mosaic, "马赛克", "M", "effectMosaic"},
+                {Tool::Highlight, "高亮", "G", "effectHighlight"},
+                {Tool::Watermark, "水印", "W", "effectWatermark"}
+            };
+            for (const auto& def : options) {
+                auto* item = new MenuItem(ElaIconType::None, def.label, def.key, m_effectMenu, def.tool);
+                item->setObjectName(def.name);
+                connect(item, &QPushButton::clicked, this, [this, tool = def.tool] {
                     dismissMenu();
                     m_edit->activate(tool);
                 });
                 m_effectMenu->add(item);
             }
         }
-        m_effectMenu->open(this, m_edit->effect() == Tool::Highlight ? 1 : 0);
+        m_effectMenu->open(this, m_edit->effect());
         m_edit->effectArrow()->setChecked(true);
         return;
     }
@@ -332,13 +341,13 @@ void SnipToolbar::toggleMenu(bool effects)
         if (main != Action::Save) add(ElaIconType::FloppyDisk, "仅保存到默认目录", "Ctrl+S", Action::Save);
         add(ElaIconType::FloppyDiskPen, "另存为…", "Ctrl+Shift+S", Action::SaveAs);
     }
-    m_menu->open(this, -1);
+    m_menu->open(this);
     m_arrow->setChecked(true);
 }
 
 bool SnipToolbar::dismissMenu()
 {
-    if (auto* popup = m_edit->stylePopup(); popup && popup->dismiss()) return true;
+    if (m_edit->dismissStyle()) return true;
     if (m_effectMenu && m_effectMenu->isVisible()) {
         m_effectMenu->hide();
         m_edit->effectArrow()->setChecked(false);
@@ -359,8 +368,7 @@ bool SnipToolbar::handleMenuKey(QKeyEvent* event)
     }
     if (m_effectMenu && m_effectMenu->isVisible()) return m_effectMenu->handleKey(key);
     if (m_menu && m_menu->isVisible()) return m_menu->handleKey(key);
-    auto* popup = m_edit->stylePopup();
-    return popup && popup->isVisible() && popup->handleKey(event);
+    return m_edit->handleStyleKey(event);
 }
 
 void SnipToolbar::paintEvent(QPaintEvent*)

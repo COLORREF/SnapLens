@@ -34,6 +34,22 @@ void SnipOverlay::showToolbar()
         m_editor.setStyle(style, tools->tool());
         syncEditor();
     });
+    connect(tools, &Capture::EditBar::watermarkPreviewed, this, [this](const Capture::Watermark& value) {
+        m_editor.previewWatermark(value);
+        update();
+    });
+    connect(tools, &Capture::EditBar::watermarkAccepted, this, [this](const Capture::Watermark& value) {
+        m_editor.setWatermark(value);
+        syncEditor();
+    });
+    connect(tools, &Capture::EditBar::watermarkRemoved, this, [this] {
+        m_editor.removeWatermark();
+        syncEditor();
+    });
+    connect(tools, &Capture::EditBar::watermarkCancelled, this, [this] {
+        m_editor.cancelWatermarkPreview();
+        syncEditor();
+    });
     connect(tools, &Capture::EditBar::command, this, &SnipOverlay::editCommand);
 }
 
@@ -159,11 +175,11 @@ bool SnipOverlay::editKey(QKeyEvent* event)
         {Qt::Key_V, Tool::Select}, {Qt::Key_R, Tool::Rectangle}, {Qt::Key_O, Tool::Ellipse},
         {Qt::Key_L, Tool::Line}, {Qt::Key_A, Tool::Arrow}, {Qt::Key_P, Tool::Pen},
         {Qt::Key_H, Tool::Marker}, {Qt::Key_T, Tool::Text}, {Qt::Key_N, Tool::Number},
-        {Qt::Key_M, Tool::Mosaic}, {Qt::Key_G, Tool::Highlight}
+        {Qt::Key_M, Tool::Mosaic}, {Qt::Key_G, Tool::Highlight}, {Qt::Key_W, Tool::Watermark}
     };
     for (const auto& binding : bindings) {
         if (binding.key == event->key()) {
-            tools->select(binding.tool);
+            if (!event->isAutoRepeat()) tools->select(binding.tool);
             return true;
         }
     }
