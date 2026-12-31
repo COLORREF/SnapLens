@@ -4,6 +4,7 @@
 #include "notify/notify_manager.h"
 #include "ui/main_window.h"
 #include "ui/capture_options.h"
+#include "ui/capture_results.h"
 #include "ui/image_input.h"
 #include "ocr/language_packs.h"
 #include "ocr/ocr_window.h"
@@ -18,6 +19,7 @@
 #include "ui/setup_wizard.h"
 #include "ui/snapkit.h"
 #include "capture/toolbar.h"
+#include "capture/snip_session.h"
 #include "ui/ela_widgets.h"
 
 #include <QApplication>
@@ -30,7 +32,10 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QScreen>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -255,6 +260,142 @@ int checkOcrPaste()
     return 0;
 }
 
+// 通过截图工具栏所用的入口创建结果，使用本机模拟服务控制翻译完成的顺序。
+int checkCaptureResults()
+{
+    auto fail = [](const char* message) {
+        qCritical("%s", message);
+        return 1;
+    };
+    if (QGuiApplication::platformName() != "offscreen") return fail("Capture check requires offscreen");
+    auto waitFor = [](auto ready) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!ready() && timer.elapsed() < 5000) settle(nullptr, 15);
+        return ready();
+    };
+    auto screenshot = [](const QString& text) {
+        QPixmap image(540, 120);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        QFont font("Arial");
+        font.setPixelSize(50);
+        painter.setFont(font);
+        painter.drawText(20, 80, text);
+        painter.end();
+        return image;
+    };
+    const auto first = screenshot("HELLO WORLD");
+    const auto second = screenshot("SECOND IMAGE");
+    QTcpServer server;
+    if (!server.listen(QHostAddress::LocalHost)) return fail("Cannot listen for local test translations");
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    settings.ai_ocr_langs = "eng";
+    settings.ai_prefer_image = false;
+    settings.ai_confirm_before_translate = false;
+    settings.ai.providers.first().type = "custom";
+    settings.ai.providers.first().base = QString("http://127.0.0.1:%1/v1").arg(server.serverPort());
+    settings.ai.providers.first().model.clear();
+    CaptureResults results(&settings, nullptr);
+    results.showTranslation(first);
+    results.showTranslation(second);
+    if (!results.windows().isEmpty()) return fail("Unconfigured translation opened prematurely");
+    results.showOcr(first);
+    results.showOcr(second);
+    if (results.windows().size() != 2 || !results.isBusy()) return fail("Concurrent OCR windows not tracked");
+    QPointer<QWidget> ocrA = results.windows().first();
+    QPointer<QWidget> ocrB = results.windows().last();
+    if (!ocrA->isVisible() || !ocrB->isVisible() || ocrA->windowTitle() == ocrB->windowTitle())
+        return fail("Previous OCR result was hidden or reused");
+    settings.ai.providers.first().model = "fixture";
+    results.refreshSettings();
+    results.showOcr(first);
+    QPointer<QWidget> dismissed = results.windows().last();
+    dismissed->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    if (dismissed) return fail("Closing a busy OCR result did not release its window");
+    if (results.windows().size() != 4 || !waitFor([&] { return !results.isBusy(); }))
+        return fail("Waiting screenshots were overwritten or resumed automatically");
+    if (server.hasPendingConnections()) return fail("Resuming a screenshot sent it without confirmation");
+    auto* textA = ocrA->findChild<QPlainTextEdit*>();
+    auto* textB = ocrB->findChild<QPlainTextEdit*>();
+    if (!textA || !textA->toPlainText().contains("HELLO") || !textB || !textB->toPlainText().contains("SECOND"))
+        return fail("Wrong OCR text after concurrent captures");
+    QPointer<QWidget> a = results.windows().at(2);
+    QPointer<QWidget> b = results.windows().at(3);
+    auto* draftA = a->findChild<TranslationPage*>();
+    auto* draftB = b->findChild<TranslationPage*>();
+    if (!a->isVisible() || !b->isVisible() || a->windowTitle() == b->windowTitle() || !draftA || !draftB
+        || draftA->input()->image().cacheKey() != first.cacheKey()
+        || draftB->input()->image().cacheKey() != second.cacheKey())
+        return fail("Restored screenshots do not match the original translations");
+
+    auto send = [&](QWidget* window, const QByteArray& expected) -> QTcpSocket* {
+        auto* button = window->findChild<QPushButton*>("startTranslation");
+        if (!button || !button->isEnabled()) return nullptr;
+        button->click();
+        if (!waitFor([&] { return server.hasPendingConnections(); })) return nullptr;
+        auto* socket = server.nextPendingConnection();
+        QByteArray request;
+        if (!waitFor([&] { request += socket->readAll(); return request.trimmed().endsWith('}'); })
+            || !request.contains(expected)) return nullptr;
+        return socket;
+    };
+    auto reply = [](QTcpSocket* socket, const QByteArray& text) {
+        const QByteArray body = "{\"choices\":[{\"message\":{\"content\":\"" + text + "\"}}]}";
+        socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                      + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+        socket->disconnectFromHost();
+    };
+    auto* slow = send(a, "HELLO");
+    auto* fast = send(b, "SECOND");
+    if (!slow || !fast) return fail("Did not receive two independent translation requests");
+    settings.ai_confirm_before_translate = true;
+    results.showTranslation(first);
+    if (results.windows().size() != 5 || !draftA->isBusy() || !draftB->isBusy())
+        return fail("Another capture interrupted a translation");
+    QPointer<QWidget> newest = results.windows().last();
+    // 只执行截图前后的窗口处理，不抓取真实桌面或注册系统快捷键。
+    ocrB->showMinimized();
+    for (bool hide : {true, false}) {
+        settings.hide_main_on_capture = hide;
+        SnipSession session(&settings);
+        session.prepareWindows(nullptr, results.windows());
+        if (a->isVisible() == hide || b->isVisible() == hide || ocrA->isVisible() == hide
+            || newest->isVisible() == hide || !ocrB->isMinimized())
+            return fail("Wrong result visibility during a new capture");
+        session.close();
+        if (!a->isVisible() || !b->isVisible() || !ocrA->isVisible() || !newest->isVisible()
+            || !ocrB->isMinimized() || !draftA->isBusy() || !draftB->isBusy())
+            return fail("Capture cancellation changed windows or their active translations");
+    }
+    reply(fast, "second result");
+    auto* targetB = b->findChild<QTextEdit*>("translationResult");
+    if (!waitFor([&] { return !draftB->isBusy(); }) || !targetB || targetB->toPlainText() != "second result"
+        || !draftA->isBusy()) return fail("Out-of-order translation reached another window");
+    settings.ai_target_lang = "日语";
+    results.refreshSettings();
+    b->close();
+    ocrA->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    if (ocrA || b || !ocrB || !a || !newest || results.windows().size() != 3 || !results.isBusy())
+        return fail("Closing one result disrupted another window");
+    reply(slow, "first result");
+    auto* targetA = a->findChild<QTextEdit*>("translationResult");
+    if (!waitFor([&] { return !results.isBusy(); }) || !targetA || targetA->toPlainText() != "first result")
+        return fail("Older translation was lost after closing a newer result");
+    for (auto* window : {a.data(), newest.data()}) {
+        auto* language = window->findChild<QComboBox*>("translationLanguage");
+        if (!language || language->currentText() != settings.ai_target_lang)
+            return fail("Settings not applied to all remaining results");
+    }
+    results.closeAll();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    if (ocrB || a || newest || !results.windows().isEmpty()) return fail("Shutdown leaked a result window");
+    return 0;
+}
+
 // Ctrl+V 的按键处理结束时旧编辑框可能重新绘制插入光标，仅检查焦点不足以发现。
 int checkTranslationPaste()
 {
@@ -315,6 +456,7 @@ int checkTranslationPaste()
 
 std::optional<int> runUiChecks(QApplication& app)
 {
+    if (app.arguments().contains("--ui-smoke-capture-results")) return checkCaptureResults();
     if (app.arguments().contains("--ui-smoke-ocr-paste")) return checkOcrPaste();
     if (app.arguments().contains("--ui-smoke-translation-paste")) return checkTranslationPaste();
 
