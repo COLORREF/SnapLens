@@ -78,15 +78,20 @@ QList<QPoint> handles(const QRect& r)
             r.bottomRight(), {r.center().x(), r.bottom()}, r.bottomLeft(), {r.left(), r.center().y()}};
 }
 
+SizeRange sizeRange(Tool tool)
+{
+    switch (tool) {
+    case Tool::Text: case Tool::Number: return {10, 22, 64};
+    case Tool::Marker: return {4, 22, 48};
+    case Tool::Mosaic: return {4, 14, 48};
+    default: return {1, 3, 32};
+    }
+}
+
 int Mark::width(qreal scale) const
 {
-    static constexpr int strokes[] = {2, 3, 5, 8};
-    static constexpr int letters[] = {16, 22, 30, 42};
-    static constexpr int blocks[] = {8, 14, 22, 32};
-    const int i = qBound(0, style.size, 3);
-    int value = strokes[i];
-    if (tool == Tool::Text || tool == Tool::Number) value = letters[i];
-    if (tool == Tool::Marker || tool == Tool::Mosaic) value = blocks[i];
+    const auto range = sizeRange(tool);
+    const int value = style.size ? qBound(range.minimum, style.size, range.maximum) : range.initial;
     return qMax(1, qRound(scale * value));
 }
 

@@ -11,6 +11,9 @@ namespace SnapUi {
 class SettingsSliderStyle final : public QProxyStyle
 {
 public:
+    explicit SettingsSliderStyle(SettingsSlider::Appearance appearance)
+        : m_overlay(appearance == SettingsSlider::Appearance::CaptureOverlay) {}
+
     QRect subControlRect(ComplexControl cc, const QStyleOptionComplex* opt,
                          SubControl part, const QWidget* widget) const override
     {
@@ -50,27 +53,31 @@ public:
         painter->setRenderHint(QPainter::Antialiasing);
         if (!(opt->state & State_Enabled)) painter->setOpacity(0.55);
         painter->setPen(Qt::NoPen);
-        painter->setBrush(colorIndicator());
+        const QColor accent = m_overlay ? QColor(131, 211, 252) : colorPrimary();
+        const QColor border = m_overlay ? QColor(99, 99, 102) : colorBorder();
+        painter->setBrush(m_overlay ? QColor(135, 135, 138) : colorIndicator());
         painter->drawRoundedRect(rail, 2, 2);
         if (slider->upsideDown) rail.setLeft(center.x());
         else rail.setRight(center.x());
-        painter->setBrush(colorPrimary());
+        painter->setBrush(accent);
         painter->drawRoundedRect(rail, 2, 2);
-        painter->setPen(opt->state & State_HasFocus ? colorPrimary() : colorBorder());
-        painter->setBrush(colorSolid());
+        painter->setPen(opt->state & State_HasFocus ? accent : border);
+        painter->setBrush(m_overlay ? QColor(67, 67, 70) : colorSolid());
         painter->drawEllipse(center, 9, 9);
         painter->setPen(Qt::NoPen);
-        painter->setBrush(colorPrimary());
+        painter->setBrush(accent);
         const int radius = opt->state & State_Sunken ? 4 : opt->state & State_MouseOver ? 6 : 5;
         painter->drawEllipse(center, radius, radius);
         painter->restore();
     }
+private:
+    const bool m_overlay;
 };
 
 
-SettingsSlider::SettingsSlider(QWidget* parent) : QSlider(Qt::Horizontal, parent)
+SettingsSlider::SettingsSlider(QWidget* parent, Appearance appearance) : QSlider(Qt::Horizontal, parent)
 {
-    auto* style = new SettingsSliderStyle;
+    auto* style = new SettingsSliderStyle(appearance);
     style->setParent(this);
     setStyle(style);
     setMinimumWidth(108);

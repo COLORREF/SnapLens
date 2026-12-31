@@ -7,7 +7,8 @@ namespace SnapUi {
 class SettingsSlider final : public QSlider
 {
 public:
-    explicit SettingsSlider(QWidget* parent = nullptr);
+    enum class Appearance { Theme, CaptureOverlay };
+    explicit SettingsSlider(QWidget* parent = nullptr, Appearance appearance = Appearance::Theme);
 };
 
 } // namespace SnapUi

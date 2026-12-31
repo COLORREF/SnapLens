@@ -168,6 +168,7 @@ SnipToolbar::SnipToolbar(double opacity, QWidget* parent, Capture::Plan plan)
     layout->addLayout(split);
     layout->addWidget(makeSeparator());
     m_edit = new Capture::EditBar(this);
+    connect(m_edit->styleButton(), &Capture::StyleButton::opening, this, &SnipToolbar::dismissMenu);
     m_edit->addControls(layout);
     root->addWidget(m_edit);
     layout->addStretch();
@@ -214,6 +215,7 @@ void SnipToolbar::choose(Actions actions)
 
 void SnipToolbar::toggleMenu()
 {
+    m_edit->styleButton()->dismiss();
     if (dismissMenu() || !parentWidget()) return;
     if (!m_menu) {
         m_menu = new MenuPanel(parentWidget());
@@ -259,6 +261,7 @@ void SnipToolbar::selectItem(int index)
 
 bool SnipToolbar::dismissMenu()
 {
+    if (m_edit->styleButton()->dismiss()) return true;
     if (!m_menu || !m_menu->isVisible()) return false;
     m_menu->hide();
     m_arrow->setChecked(false);
@@ -272,7 +275,7 @@ bool SnipToolbar::handleMenuKey(QKeyEvent* event)
         if (!event->isAutoRepeat()) toggleMenu();
         return true;
     }
-    if (!m_menu || !m_menu->isVisible()) return false;
+    if (!m_menu || !m_menu->isVisible()) return m_edit->styleButton()->handleKey(event);
     if (key == Qt::Key_Escape) return dismissMenu();
     if (key == Qt::Key_Up || key == Qt::Key_Down) {
         const int count = int(m_items.size());

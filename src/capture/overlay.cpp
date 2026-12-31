@@ -163,6 +163,12 @@ void SnipOverlay::closeEvent(QCloseEvent* event)
 void SnipOverlay::mousePressEvent(QMouseEvent *event)
 {
     m_colorShiftPending = false;
+    // 选好样式后直接落笔，无需先点一次画布关闭样式面板。
+    if (m_toolbar && event->button() == Qt::LeftButton) {
+        auto* style = m_toolbar->editBar()->styleButton();
+        if (style->cancelCustom()) return;
+        style->dismiss();
+    }
     if (dismissMenu()) return;
     if (m_text) { finishText(true); return; }
     if (event->button() == Qt::RightButton) {

@@ -13,8 +13,11 @@ enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Nu
 
 struct Style {
     QColor color{239, 68, 68};
-    int size = 1;
+    int size = 0; // 逻辑像素，0 使用工具默认值
 };
+
+struct SizeRange { int minimum, initial, maximum; };
+SizeRange sizeRange(Tool tool);
 
 struct Mark {
     Tool tool = Tool::Select;

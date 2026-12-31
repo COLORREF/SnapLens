@@ -25,7 +25,6 @@ void SnipOverlay::showToolbar()
         syncEditor();
     });
     connect(tools, &Capture::EditBar::styleChanged, this, [this](Capture::Style style) {
-        dismissMenu();
         m_editor.setStyle(style);
         syncEditor();
     });
@@ -51,6 +50,7 @@ void SnipOverlay::positionToolbar()
     }
     bar->move(qBound(4, pos.x(), right), qBound(4, pos.y(), bottom));
     bar->raise();
+    bar->editBar()->styleButton()->reposition();
 }
 
 void SnipOverlay::syncEditor()
@@ -162,6 +162,7 @@ bool SnipOverlay::editKey(QKeyEvent* event)
 
 bool SnipOverlay::escapeEdit()
 {
+    if (m_toolbar && m_toolbar->editBar()->styleButton()->cancelCustom()) return true;
     if (dismissMenu()) return true;
     if (m_text) { finishText(false); return true; }
     if (m_editor.busy()) {
