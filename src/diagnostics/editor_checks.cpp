@@ -39,7 +39,7 @@ void checkFrame(QStringList& failures)
                 failures << "Outside grip changed the wrong edges";
             editor.undo();
         }
-        for (const auto at : {QPoint(180, 75), QPoint(480, 150), QPoint(180, 355), QPoint(80, 150)}) {
+        for (const auto at : {QPoint(180, 74), QPoint(481, 150), QPoint(180, 356), QPoint(79, 150)}) {
             if (editor.cursor(at, Tool::Select) != Qt::SizeAllCursor) failures << "Edge hover";
             editor.press(at, Tool::Select, {});
             editor.release(at + QPoint(12, 17), false);
@@ -58,11 +58,12 @@ void checkEditing(QStringList& failures)
     const QRect crop(40, 50, 301, 201);
     Editor editor({500, 400}, 1.5);
     editor.setCrop(crop);
-    for (const auto& grip : Capture::handles(crop)) {
+    const auto frame = crop.adjusted(-1, -1, 1, 1);
+    for (const auto& grip : Capture::handles(frame)) {
         editor.press(grip, Tool::Select, {});
         editor.release(grip + QPoint(7, 9), false);
-        const auto expected = crop.adjusted(grip.x() == crop.left() ? 7 : 0, grip.y() == crop.top() ? 9 : 0,
-                                            grip.x() == crop.right() ? 7 : 0, grip.y() == crop.bottom() ? 9 : 0);
+        const auto expected = crop.adjusted(grip.x() == frame.left() ? 7 : 0, grip.y() == frame.top() ? 9 : 0,
+                                            grip.x() == frame.right() ? 7 : 0, grip.y() == frame.bottom() ? 9 : 0);
         if (editor.crop() != expected) failures << "Wrong resize grip";
         editor.undo();
         if (editor.crop() != crop) failures << "Resize undo failed";
@@ -74,7 +75,7 @@ void checkEditing(QStringList& failures)
     editor.press(crop.center(), Tool::Select, {});
     editor.release(crop.center() + QPoint(40, 25), false);
     if (editor.crop() != crop) failures << "Blank area moved selection";
-    editor.press({105, crop.top()}, Tool::Select, {});
+    editor.press({105, crop.top() - 1}, Tool::Select, {});
     editor.drag({0, 0}, false);
     if (editor.crop().topLeft() != QPoint()) failures << "Move escaped screen";
     editor.cancel();
@@ -114,6 +115,73 @@ void checkEditing(QStringList& failures)
     if (editor.marks().size() != 4) failures << "Clear undo";
     editor.redo();
     if (!editor.marks().isEmpty()) failures << "Clear redo";
+}
+
+void checkDrawingLimits(QStringList& failures)
+{
+    const QRect crop(74, 65, 391, 290);
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        ScreenShot shot;
+        shot.devicePixelRatio = scale;
+        shot.pixmap = QPixmap(560, 430);
+        shot.pixmap.setDevicePixelRatio(scale);
+        shot.pixmap.fill(QColor("#303030"));
+        Editor editor(shot.pixmap.size(), scale);
+        editor.setCrop(crop);
+        auto preview = [&] {
+            QImage view(shot.pixmap.size(), QImage::Format_RGB32);
+            view.setDevicePixelRatio(scale);
+            QPainter painter(&view);
+            Capture::drawSelection(painter, shot, editor, editor.crop(), {}, {});
+            painter.end();
+            return view;
+        };
+        const auto before = preview();
+        editor.press({crop.left(), 110}, Tool::Marker, {Qt::yellow, 3});
+        editor.release({crop.left(), 305}, false);
+        editor.press({195, crop.top()}, Tool::Pen, {Qt::red, 3});
+        editor.release({383, crop.top()}, false);
+        editor.press({crop.right(), 210}, Tool::Rectangle, {Qt::cyan, 3});
+        editor.release({290, crop.bottom()}, false);
+        const auto after = preview();
+        const auto output = Capture::renderImages(editor, shot, Action::Copy).output.toImage();
+        if (output.size() != crop.size() || output.pixel(0, 90) == qRgb(48, 48, 48)
+            || output.pixel(170, 0) != qRgb(255, 0, 0)
+            || output.pixel(crop.width() - 1, crop.height() - 1) != qRgb(0, 255, 255))
+            failures << "Cannot paint the first or last pixel";
+        for (int y = 0; y < after.height(); ++y) {
+            for (int x = 0; x < after.width(); ++x) {
+                const QRgb expected = crop.contains(x, y) ? output.pixel(x - crop.x(), y - crop.y()) : before.pixel(x, y);
+                if (after.pixel(x, y) != expected) {
+                    failures << QString("Stroke crossed the canvas or preview differs at %1,%2 scale %3").arg(x).arg(y).arg(scale);
+                    return;
+                }
+            }
+        }
+        editor.setCrop(shot.pixmap.rect());
+        const auto expanded = preview();
+        if (expanded.pixel(212, crop.top() - 1) != qRgb(48, 48, 48)
+            || expanded.pixel(crop.left() - 1, 180) != qRgb(48, 48, 48)
+            || expanded.pixel(crop.right() + 1, 260) != qRgb(48, 48, 48))
+            failures << "Expanding the crop revealed previously clipped paint";
+        editor.clearMarks();
+        editor.setCrop(crop);
+        editor.press({210, 120}, Tool::Pen, {Qt::red, 3});
+        editor.drag({5, 120}, false);
+        editor.drag({5, 300}, false);
+        editor.release({210, 300}, false);
+        const auto stroke = preview();
+        if (stroke.pixel(crop.left(), 210) != before.pixel(crop.left(), 210)
+            || stroke.pixel(crop.left(), 120) != qRgb(255, 0, 0))
+            failures << "Outside mouse movement left a line on the edge";
+        editor.clearMarks();
+        editor.press({240, 125}, Tool::Marker, {Qt::yellow, 0});
+        editor.release({240, 250}, false);
+        editor.nudge({-230, 0});
+        editor.setStyle({Qt::yellow, 3});
+        if (preview().pixel(crop.left() - 12, 185) != before.pixel(crop.left() - 12, 185))
+            failures << "Widening a moved stroke leaked outside the crop";
+    }
 }
 
 void checkLayerPreview(QStringList& failures)
@@ -158,7 +226,7 @@ void checkLayerPreview(QStringList& failures)
         const auto frame = preview();
         for (int y : {92, 132, 189, 248}) {
             if (frame.pixel(150, y) != dimmed.pixel(150, y) || frame.pixel(340, y) != full.pixel(340, y)
-                || frame.pixel(partial.left(), y) != SnapUi::OverlayColor::selection.rgb())
+                || frame.pixel(partial.left() - 1, y) != SnapUi::OverlayColor::selection.rgb())
                 failures << QString("Wrong annotation layer at %1x, row %2").arg(scale).arg(y);
         }
         const auto images = Capture::renderImages(editor, shot, Action::Pick | Action::Copy);
@@ -290,7 +358,7 @@ void checkOverlay(QStringList& failures)
         QApplication::sendEvent(&overlay, &event);
         if (overlay.cursor().shape() != expected) failures << "Hover required a mouse press";
     };
-    const QPoint border(277, crop.top());
+    const QPoint border(277, crop.top() - 1);
     hover({90, 47}, Qt::SizeFDiagCursor);
     hover({480, 47}, Qt::SizeVerCursor);
     hover(crop.center(), Qt::ArrowCursor);
@@ -397,6 +465,20 @@ void checkOverlay(QStringList& failures)
         failures << "Layer preview or output changed while dragging the frame";
     drag({322, 224}, {89, 224});
     if (output().toImage() != annotated) failures << "Moving the frame back lost a stroke";
+    key(Qt::Key_H);
+    drag({crop.left(), 120}, {crop.left(), 324});
+    key(Qt::Key_P);
+    mouse(QEvent::MouseButtonPress, {270, crop.top()});
+    mouse(QEvent::MouseMove, {540, crop.top()});
+    mouse(QEvent::MouseButtonRelease, {590, 105});
+    const auto boundary = overlay.grab().toImage();
+    boundary.save("regression/boundary-preview.png");
+    const auto edgeOutput = output().toImage();
+    edgeOutput.save("regression/boundary-output.png");
+    if (boundary.pixel(300, crop.top() - 1) != SnapUi::OverlayColor::selection.rgb()
+        || boundary.pixel(300, crop.top()) != edgeOutput.pixel(300 - crop.left(), 0)
+        || boundary.pixel(crop.left(), 149) != edgeOutput.pixel(0, 149 - crop.top()))
+        failures << "Editor decorations obscured ink or the outside blue border";
     overlay.hide();
 }
 } // namespace
@@ -407,6 +489,7 @@ int checkCaptureEditor()
     QStringList failures;
     checkFrame(failures);
     checkEditing(failures);
+    checkDrawingLimits(failures);
     checkLayerPreview(failures);
     checkRedaction(failures);
     checkSelectionRendering(failures);
