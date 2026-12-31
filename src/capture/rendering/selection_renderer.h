@@ -21,5 +21,7 @@ void drawSelection(QPainter& painter, const ScreenShot& shot, const Editor& edit
                    const QRect& cross, const CrosshairStyle& style);
 void drawMagnifierGuides(QPainter& painter, qreal scale, const QRect& bounds,
                          QPoint center, const CrosshairStyle& style);
+void drawColorSwatch(QPainter& painter, qreal scale, QPointF origin, qreal side,
+                     const QColor& sample, const QColor& border);
 
 } // namespace Capture

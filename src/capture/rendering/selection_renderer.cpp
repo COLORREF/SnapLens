@@ -22,10 +22,11 @@ void fillAround(QPainter& p, const QRect& outer, const QRect& inner, const QColo
     p.fillRect(inner.right() + 1, inner.y(), outer.right() - inner.right(), inner.height(), color);
 }
 
-void drawBorder(QPainter& p, const QRect& frame, int width)
+void drawBorder(QPainter& p, const QRect& frame, qreal scale, const QColor& color)
 {
+    const int width = qMax(1, qRound(scale));
     if (!frame.isEmpty())
-        fillAround(p, frame, frame.adjusted(width, width, -width, -width), SnapUi::OverlayColor::selection);
+        fillAround(p, frame, frame.adjusted(width, width, -width, -width), color);
 }
 
 void drawCrosshair(QPainter& p, const QRect& bounds, const QRect& cross, const CrosshairStyle& style)
@@ -68,7 +69,21 @@ void drawMagnifierGuides(QPainter& painter, qreal scale, const QRect& bounds,
     painter.save();
     painter.scale(1.0 / scale, 1.0 / scale);
     drawCrosshair(painter, bounds, crosshairCenter(center, style.thickness), style);
-    drawBorder(painter, bounds, qMax(1, qRound(scale)));
+    drawBorder(painter, bounds, scale, SnapUi::OverlayColor::selection);
+    painter.restore();
+}
+
+void drawColorSwatch(QPainter& painter, qreal scale, QPointF origin, qreal side,
+                     const QColor& sample, const QColor& border)
+{
+    // 标签动画会经过小数坐标。位置与边长分别取整，避免移动时方块宽高相差一个像素。
+    const int pixels = qMax(1, qRound(side * scale));
+    const QRect square((origin * scale).toPoint(), QSize(pixels, pixels));
+    painter.save();
+    painter.scale(1.0 / scale, 1.0 / scale);
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    painter.fillRect(square, QColor::fromRgb(sample.rgb()));
+    drawBorder(painter, square, scale, border);
     painter.restore();
 }
 

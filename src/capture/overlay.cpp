@@ -993,13 +993,8 @@ void SnipOverlay::drawInfoLabelRects(QPainter &painter,
         painter.setPen(textC);
         const qreal rowHeight = painter.fontMetrics().height() + 8;
         const qreal swatchSize = painter.fontMetrics().height();
-        const QRectF swatch(colorPos.x() + 6, colorPos.y() + 4, swatchSize, swatchSize);
-        if (m_colorSwatchEnabled) {
-            QColor sample = cursorColor();
-            sample.setAlpha(255);
-            painter.fillRect(swatch, sample);
-            painter.drawRect(swatch);
-        }
+        if (m_colorSwatchEnabled)
+            Capture::drawColorSwatch(painter, dpr(), colorPos + QPointF(6, 4), swatchSize, cursorColor(), textC);
         const qreal textOffset = m_colorSwatchEnabled ? swatchSize + 12 : 6;
         painter.drawText(QRectF(colorPos.x() + textOffset, colorPos.y(),
                                colorSize.width() - textOffset - 6, rowHeight),
