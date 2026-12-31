@@ -13,10 +13,14 @@
 
 #include "screen_capture.h"
 #include "capture_destination.h"
+#include "editor.h"
+#include "rendering/annotations.h"
 #include "rendering/selection_renderer.h"
 #include "platform/platform_base.h"
 
 class SnipToolbar;
+class QPlainTextEdit;
+namespace Capture { enum class Command; }
 class Settings;
 class ICursorProvider;
 
@@ -34,7 +38,12 @@ public:
                 QWidget *parent = nullptr);
 
     void setPlan(const Capture::Plan& plan) { m_plan = plan; }
+    void setCanRepeat(bool available) { m_canRepeat = available; }
     bool dismissMenu();
+    bool escapeEdit();
+    void restoreSelection(const QRect& pixels);
+    QRect selectionPixels() const { return m_editor.crop(); }
+    Capture::Images images(Capture::Actions actions) const;
     void clearSelection();
     void syncCursorPosition();
 
@@ -42,6 +51,7 @@ public:
     ScreenShot m_shot;
 
 signals:
+    void repeatRequested();
     void selectionStarted(SnipOverlay *overlay);
     void regionSelected(SnipOverlay *overlay, QRect rect);
     void cancelled();
@@ -59,6 +69,7 @@ protected:
     void wheelEvent(QWheelEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     // ---- 坐标换算 ----
@@ -66,9 +77,17 @@ private:
     QPoint samplePixel() const;
 
     // ---- 状态管理 ----
-    void enterSelected(const QRect &rect);
+    void enterSelected(const QRect& logical, const QRect& pixels);
     void removeToolbar();
     void showToolbar();
+    void positionToolbar();
+    void syncEditor();
+    bool editPress(QMouseEvent* event);
+    bool editKey(QKeyEvent* event);
+    void editCommand(Capture::Command command);
+    void beginText(QPoint point, bool replace);
+    void finishText(bool commit);
+    void confirm(Capture::Actions actions);
     void updateHover();
 
     // ---- 绘制层 ----
@@ -126,11 +145,17 @@ private:
 
     // ---- 状态 ----
     State  m_state = Idle;
+    bool m_canRepeat = false;
     QPointF m_anchor;
     QPoint m_cursorPixel;  // 相对于本屏截图的物理像素，同一帧的所有图层共用
     QRect  m_selection;
     QRect m_hoverPixels;
     Capture::Plan m_plan;
+    Capture::Editor m_editor;
+    QPlainTextEdit* m_text = nullptr;
+    QPoint m_textPoint;
+    Capture::Style m_textStyle;
+    bool m_replaceText = false;
     SnipToolbar     *m_toolbar = nullptr;
 
     // ---- 放大镜动画状态 ----

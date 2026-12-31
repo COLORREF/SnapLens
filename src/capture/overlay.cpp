@@ -1,5 +1,7 @@
 #include "overlay.h"
 #include "toolbar.h"
+#include "edit_bar.h"
+#include "rendering/annotations.h"
 #include "rendering/selection_geometry.h"
 
 #include <QPainter>
@@ -29,6 +31,7 @@ SnipOverlay::SnipOverlay(const ScreenShot &shot,
     , m_shot(shot)
     , m_windows(windows)
     , m_cursorProvider(cursorProvider)
+    , m_editor(shot.pixmap.size(), shot.dpr())
 {
     // ---- 快照所有设置 ----
     if (settings) {
@@ -112,6 +115,8 @@ QPoint SnipOverlay::samplePixel() const
 
 void SnipOverlay::clearSelection()
 {
+    finishText(false);
+    m_editor.clear();
     m_state = Idle;
     m_selection = QRect();
     removeToolbar();
@@ -119,11 +124,14 @@ void SnipOverlay::clearSelection()
     update();
 }
 
-void SnipOverlay::enterSelected(const QRect &rect)
+void SnipOverlay::enterSelected(const QRect& logical, const QRect& pixels)
 {
-    m_selection = rect;
+    m_editor.setCrop(pixels);
+    m_selection = logical;
     m_state = Selected;
-    showToolbar();
+    if (m_toolbar) m_toolbar->editBar()->select(Capture::Tool::Select);
+    else showToolbar();
+    syncEditor();
     setCursor(Qt::ArrowCursor);
     emit regionSelected(this, m_selection);
     update();
@@ -144,28 +152,6 @@ bool SnipOverlay::dismissMenu()
     return m_toolbar && m_toolbar->dismissMenu();
 }
 
-void SnipOverlay::showToolbar()
-{
-    removeToolbar();
-    auto *tb = new SnipToolbar(m_toolbarOpacity, this, m_plan);
-    connect(tb, &SnipToolbar::actionChosen, this, &SnipOverlay::actionChosen);
-    tb->adjustSize();
-    QSize size = tb->size();
-    const QRect &sel = m_selection;
-
-    int x = qMin(sel.right() - size.width() + 1, width() - size.width() - 4);
-    x = qMax(4, x);
-    int y = sel.bottom() + 6;
-    if (y + size.height() > height() - 4)
-        y = sel.top() - size.height() - 6;
-    if (y < 4)
-        y = qMax(4, qMin(sel.bottom() - size.height() - 4, height() - size.height() - 4));
-
-    tb->move(x, y);
-    tb->show();
-    tb->raise();
-    m_toolbar = tb;
-}
 
 // ============================================================================
 // 鼠标事件
@@ -181,13 +167,15 @@ void SnipOverlay::mousePressEvent(QMouseEvent *event)
 {
     m_colorShiftPending = false;
     if (dismissMenu()) return;
+    if (m_text) { finishText(true); return; }
     if (event->button() == Qt::RightButton) {
         emit cancelled();
         return;
     }
     if (event->button() != Qt::LeftButton) return;
+    if (m_state == Selected && editPress(event)) return;
     emit selectionStarted(this);
-    removeToolbar();
+    if (m_toolbar) m_toolbar->hide();
     m_state = Dragging;
     m_anchor = event->position();
     m_cursorPixel = (m_anchor * dpr()).toPoint();
@@ -198,6 +186,17 @@ void SnipOverlay::mousePressEvent(QMouseEvent *event)
 
 void SnipOverlay::mouseMoveEvent(QMouseEvent *event)
 {
+    if (m_state == Selected) {
+        const QPoint point = (event->position() * dpr()).toPoint();
+        if (m_editor.busy()) {
+            m_editor.drag(point, event->modifiers().testFlag(Qt::ShiftModifier));
+            if ((event->position() - m_anchor).manhattanLength() >= 2) m_toolbar->hide();
+            update();
+        } else {
+            setCursor(m_editor.cursor(point, m_toolbar->editBar()->tool()));
+        }
+        return;
+    }
     if (!m_cursorProvider) m_cursorPixel = (event->position() * dpr()).toPoint();
     if (m_state == Idle && isVisible() && keyboardGrabber() != this) grabKeyboard();
     syncCursorPosition();
@@ -221,18 +220,18 @@ void SnipOverlay::syncCursorPosition()
 
 void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton && m_editor.busy()) {
+        m_editor.release((event->position() * dpr()).toPoint(), event->modifiers().testFlag(Qt::ShiftModifier));
+        syncEditor();
+        return;
+    }
     if (event->button() != Qt::LeftButton || m_state != Dragging)
         return;
 
     QPoint pt = event->pos();
     if ((pt - m_anchor.toPoint()).manhattanLength() < MIN_DRAG) {
         // 单击：优先取悬停窗口，否则整屏
-        if (!m_hoverPixels.isEmpty()) {
-            const QRectF hover(QPointF(m_hoverPixels.topLeft()) / dpr(), QSizeF(m_hoverPixels.size()) / dpr());
-            enterSelected(hover.toAlignedRect().intersected(rect()));
-        } else {
-            enterSelected(rect());
-        }
+        restoreSelection(m_hoverPixels.isEmpty() ? m_shot.pixmap.rect() : m_hoverPixels);
     } else {
         // 快速拖拽时，松开前的最后一次 move 可能被系统合并。
         m_selection = Capture::dragBounds(m_anchor.toPoint(), pt).intersected(rect());
@@ -241,14 +240,23 @@ void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
             update();
             return;
         }
-        enterSelected(m_selection);
+        enterSelected(m_selection, m_shot.pixelRect(m_selection));
     }
 }
 
 void SnipOverlay::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton && m_state == Selected)
-        emit actionChosen(m_plan.confirm);
+    if (event->button() != Qt::LeftButton || m_state != Selected || m_text || m_editor.busy()) return;
+    const auto point = (event->position() * dpr()).toPoint();
+    if (!selectionPixels().contains(point)) return;
+    const auto* item = m_editor.selected();
+    if (item && item->tool == Capture::Tool::Text && item->hit(point, dpr())) {
+        beginText(item->start, true);
+    } else if (m_toolbar->editBar()->tool() == Capture::Tool::Select) {
+        confirm(m_plan.confirm);
+    } else {
+        editPress(event);
+    }
 }
 
 void SnipOverlay::wheelEvent(QWheelEvent *event)
@@ -323,7 +331,15 @@ bool SnipOverlay::moveCursorWithKey(QKeyEvent* event)
 
 void SnipOverlay::keyPressEvent(QKeyEvent *event)
 {
-    if (m_toolbar && m_toolbar->handleMenuKey(event)) return;
+    if (m_state == Idle && m_canRepeat && event->keyCombination() == QKeyCombination(Qt::ControlModifier, Qt::Key_R)) {
+        if (!event->isAutoRepeat()) emit repeatRequested();
+        return;
+    }
+    if (event->key() == Qt::Key_Escape) {
+        if (!event->isAutoRepeat() && !escapeEdit()) emit cancelled();
+        return;
+    }
+    if (m_state == Selected && (m_editor.busy() || m_text || m_toolbar->handleMenuKey(event) || editKey(event))) return;
     if (event->key() == Qt::Key_Shift && !event->isAutoRepeat()) {
         m_colorShiftPending = m_colorFormatKey == QStringLiteral("Shift")
             && m_state != Selected && m_colorLabelEnabled
@@ -331,9 +347,7 @@ void SnipOverlay::keyPressEvent(QKeyEvent *event)
     } else if (event->key() != Qt::Key_Shift) {
         m_colorShiftPending = false;
     }
-    if (event->key() == Qt::Key_Escape) {
-        emit cancelled();
-    } else if (moveCursorWithKey(event)) {
+    if (moveCursorWithKey(event)) {
         event->accept();
     } else if (m_state != Selected && m_colorLabelEnabled
                && m_colorFormatKey != QStringLiteral("Shift")
@@ -351,13 +365,13 @@ void SnipOverlay::keyPressEvent(QKeyEvent *event)
         emit copyColorRequested(formatColorCopy(c.red(), c.green(), c.blue()));
     } else if (m_state == Selected) {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-            emit actionChosen(m_plan.confirm);
+            confirm(m_plan.confirm);
         } else if (event->matches(QKeySequence::Copy)) {
-            emit actionChosen(Capture::Action::Copy);
+            confirm(Capture::Action::Copy);
         } else if (event->matches(QKeySequence::SaveAs)) {
-            emit actionChosen(Capture::Action::SaveAs);
+            confirm(Capture::Action::SaveAs);
         } else if (event->matches(QKeySequence::Save)) {
-            emit actionChosen(Capture::Action::Save);
+            confirm(Capture::Action::Save);
         }
     }
 }
@@ -384,11 +398,14 @@ void SnipOverlay::paintEvent(QPaintEvent * /*event*/)
     QPainter painter(this);
     const bool showGuides = m_state == Dragging || (m_state == Idle && underMouse());
     const QRect cross = showGuides ? Capture::crosshairCenter(m_cursorPixel, m_crosshair.thickness) : QRect();
-    const QRect crop = m_state == Idle ? m_hoverPixels : m_shot.pixelRect(m_selection);
+    const QRect crop = m_state == Idle ? m_hoverPixels :
+                       m_state == Selected ? selectionPixels() : m_shot.pixelRect(m_selection);
     const QRect frame = m_state == Dragging
         ? Capture::dragFrame(crop, (m_anchor * dpr()).toPoint(), cross) : crop;
 
     Capture::drawSelection(painter, m_shot, frame, cross, m_crosshair);
+    if (m_state == Selected)
+        Capture::drawEditor(painter, m_editor, m_shot, !m_editor.busy() && !m_text);
     if (m_state != Idle && !crop.isEmpty())
         drawSizeLabel(painter, crop.size(), cross);
     if (showGuides)
@@ -802,7 +819,8 @@ void SnipOverlay::drawHint(QPainter &painter)
     if (m_state != Idle)
         return;
 
-    const QString text = QStringLiteral("拖动框选 · 单击选窗 · 双击/回车%1 · Esc 取消").arg(m_plan.description());
+    QString text = QStringLiteral("拖动框选 · 单击选窗 · 双击/回车%1 · Esc 取消").arg(m_plan.description());
+    if (m_canRepeat) text += QStringLiteral(" · Ctrl+R 上次区域");
     QFontMetrics metrics = painter.fontMetrics();
     double w = metrics.horizontalAdvance(text) + 24;
     double h = metrics.height() + 12;
@@ -819,7 +837,8 @@ void SnipOverlay::drawHint(QPainter &painter)
 
 void SnipOverlay::drawSizeLabel(QPainter &painter, const QSize &pixels, const QRect &cross)
 {
-    const QRectF sel = m_selection;
+    const QRectF sel = m_state == Selected
+        ? QRectF(QPointF(selectionPixels().topLeft()) / dpr(), QSizeF(pixels) / dpr()) : QRectF(m_selection);
     const auto text = QStringLiteral("%1 × %2").arg(pixels.width()).arg(pixels.height());
     QFontMetrics metrics = painter.fontMetrics();
     double w = metrics.horizontalAdvance(text) + 12;

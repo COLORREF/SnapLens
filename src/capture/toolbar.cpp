@@ -1,4 +1,7 @@
 #include "toolbar.h"
+#include "edit_bar.h"
+#include <QLabel>
+#include <QMouseEvent>
 
 #include "ui/widgets/surfaces.h"
 #include "ui/theme/theme.h"
@@ -130,9 +133,24 @@ SnipToolbar::SnipToolbar(double opacity, QWidget* parent, Capture::Plan plan)
         setGraphicsEffect(effect);
     }
 
-    auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(6, 5, 6, 5);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(5, 5, 6, 5);
+    root->setSpacing(2);
+    auto* layout = new QHBoxLayout;
+    root->addLayout(layout);
     layout->setSpacing(2);
+    auto* grip = new QLabel(QChar(ushort(ElaIconType::GripDotsVertical)), this);
+    QFont icons("ElaAwesome");
+    icons.setPixelSize(15);
+    grip->setFont(icons);
+    grip->setAlignment(Qt::AlignCenter);
+    grip->setFixedWidth(15);
+    auto palette = grip->palette();
+    palette.setColor(QPalette::WindowText, QColor(177, 182, 191));
+    grip->setPalette(palette);
+    grip->setToolTip("拖动工具栏");
+    grip->setCursor(Qt::SizeAllCursor);
+    layout->addWidget(grip);
     auto* split = new QHBoxLayout;
     split->setSpacing(0);
     auto* confirm = new SplitButton(plan.description(" + "), false, this);
@@ -149,16 +167,43 @@ SnipToolbar::SnipToolbar(double opacity, QWidget* parent, Capture::Plan plan)
     split->addWidget(m_arrow);
     layout->addLayout(split);
     layout->addWidget(makeSeparator());
+    m_edit = new Capture::EditBar(this);
+    m_edit->addControls(layout);
+    root->addWidget(m_edit);
+    layout->addStretch();
+    layout->addWidget(makeSeparator());
 
     if (!plan.confirm.testFlag(Action::Copy))
         layout->addWidget(makeButton(ElaIconType::Copy, Action::Copy, "仅复制到剪贴板（Ctrl+C）"));
     if (!plan.confirm.testFlag(Action::Save))
         layout->addWidget(makeButton(ElaIconType::FloppyDisk, Action::Save, "仅保存到默认目录（Ctrl+S）"));
     layout->addWidget(makeButton(ElaIconType::Thumbtack, Action::Pin, "钉图置顶"));
-    layout->addWidget(makeButton(ElaIconType::Language, Action::Translate, "在独立窗口翻译截图"));
-    layout->addWidget(makeButton(ElaIconType::Text, Action::Ocr, "在独立窗口识别文字（OCR）"));
+    layout->addWidget(makeButton(ElaIconType::Language, Action::Translate, "在独立窗口翻译截图（仅保留遮挡）"));
+    layout->addWidget(makeButton(ElaIconType::Text, Action::Ocr, "在独立窗口识别文字（OCR，仅保留遮挡）"));
     layout->addWidget(makeSeparator());
     layout->addWidget(makeButton(ElaIconType::Xmark, Action::Cancel, "取消截图（Esc）"));
+}
+
+void SnipToolbar::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() != Qt::LeftButton || !parentWidget()) return;
+    dismissMenu();
+    m_moving = true;
+    m_offset = event->globalPosition().toPoint() - mapToGlobal(QPoint());
+}
+
+void SnipToolbar::mouseMoveEvent(QMouseEvent* event)
+{
+    if (!m_moving) return;
+    const QPoint pos = parentWidget()->mapFromGlobal(event->globalPosition().toPoint() - m_offset);
+    move(qBound(0, pos.x(), qMax(0, parentWidget()->width() - width())),
+         qBound(0, pos.y(), qMax(0, parentWidget()->height() - height())));
+    m_manuallyPlaced = true;
+}
+
+void SnipToolbar::mouseReleaseEvent(QMouseEvent*)
+{
+    m_moving = false;
 }
 
 void SnipToolbar::choose(Actions actions)
