@@ -4,6 +4,7 @@
 #include <QProxyStyle>
 #include <QStyleOptionSlider>
 #include <QPainter>
+#include <QWheelEvent>
 
 namespace SnapUi {
 
@@ -83,6 +84,28 @@ SettingsSlider::SettingsSlider(QWidget* parent, Appearance appearance) : QSlider
     setMinimumWidth(108);
     setFixedHeight(Dim::SliderHeight);
     bindTheme(this, [this] { update(); });
+}
+
+void SettingsSlider::wheelEvent(QWheelEvent* event)
+{
+    // 每格只走一个刻度，不受系统滚动行数影响。高精度滚轮可能分多次送达一格。
+    const auto angle = event->angleDelta();
+    const int delta = angle.y() ? angle.y() : angle.x();
+    if (event->phase() == Qt::ScrollBegin || (delta && (delta < 0) != (m_wheelRemainder < 0)))
+        m_wheelRemainder = 0;
+    m_wheelRemainder += delta;
+    const int steps = m_wheelRemainder / QWheelEvent::DefaultDeltasPerStep;
+    m_wheelRemainder %= QWheelEvent::DefaultDeltasPerStep;
+    if (event->phase() == Qt::ScrollEnd) m_wheelRemainder = 0;
+    if (steps) setValue(value() + (invertedControls() ? -steps : steps));
+    event->accept();
+}
+
+void SettingsSlider::hideEvent(QHideEvent* event)
+{
+    // 标注工具复用同一个滑杆，切换工具时不继承上一轮的零头。
+    m_wheelRemainder = 0;
+    QSlider::hideEvent(event);
 }
 
 } // namespace SnapUi
