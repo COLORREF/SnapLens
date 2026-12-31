@@ -505,6 +505,60 @@ ScreenShot sample()
     return shot;
 }
 
+void checkEscape(QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    const auto shot = sample();
+    const QRect crop(140, 86, 680, 250);
+    // 每个场景单独开始一次模拟截图，按键发给实际接收输入的控件。
+    enum Stage { Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color };
+    for (const auto stage : {Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color}) {
+        SnipOverlay overlay(shot, {}, nullptr, &settings);
+        SnipSession session(&settings);
+        QObject::connect(&overlay, &SnipOverlay::cancelled, &session, &SnipSession::close);
+        QObject::connect(&session, &SnipSession::finished, &overlay, &QWidget::hide);
+        QObject::connect(&overlay, &SnipOverlay::actionChosen, &overlay, [&] { failures << "Escape confirmed a capture"; });
+        QObject::connect(&overlay, &SnipOverlay::copyColorRequested, &overlay, [&] { failures << "Escape copied a color"; });
+        overlay.show();
+        QWidget* target = &overlay;
+        auto press = [](QWidget* widget, QPoint pos) {
+            QMouseEvent event(QEvent::MouseButtonPress, pos, widget->mapToGlobal(pos),
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(widget, &event);
+        };
+        if (stage == Selecting) press(&overlay, crop.topLeft());
+        if (stage >= Selected) overlay.restoreSelection(crop);
+        if (stage >= Expanded) {
+            auto* tools = overlay.findChild<SnipToolbar*>()->editBar();
+            if (stage == Expanded) tools->toggle();
+            else tools->select(stage == Text ? Tool::Text : Tool::Pen);
+            if (stage == Drawing || stage == Text) press(&overlay, crop.center());
+            if (stage == Text) {
+                auto* input = overlay.findChild<QPlainTextEdit*>("captureText");
+                if (input) input->setPlainText("未完成");
+                target = input;
+            }
+            if (stage >= Style) tools->styleButton()->click();
+            if (stage == Slider) {
+                auto* slider = overlay.findChild<QSlider*>("styleSize");
+                if (!slider) { failures << "Missing slider for Escape"; return; }
+                press(slider, slider->rect().center());
+            }
+            if (stage == Color) {
+                auto* custom = overlay.findChild<QToolButton*>("styleCustom");
+                if (!custom) { failures << "Missing color button for Escape"; return; }
+                custom->click();
+                target = overlay.findChild<QLineEdit*>("styleHex");
+            }
+        }
+        if (!target || !target->isVisible()) { failures << "Missing Escape target"; return; }
+        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QApplication::sendEvent(target, &escape);
+        if (overlay.isVisible()) failures << QString("Escape did not end capture at stage %1").arg(stage);
+    }
+}
+
 void checkStyleMenu(QStringList& failures)
 {
     Settings settings(Settings::defaultsDict());
@@ -1095,6 +1149,7 @@ int checkCaptureEditor()
     checkMosaicSizes(failures);
     checkRedaction(failures);
     checkSelectionRendering(failures);
+    checkEscape(failures);
     checkStyleMenu(failures);
     checkArrowMenu(failures);
     checkOverlay(failures);
