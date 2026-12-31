@@ -55,8 +55,10 @@ void drawSelection(QPainter& painter, const ScreenShot& shot, const Editor& edit
     drawAnnotationLayer(painter, editor, shot, frame);
     fillAround(painter, screen, frame, SnapUi::OverlayColor::mask);
     drawCrosshair(painter, screen, cross, style);
-    // 悬停窗口的边界可能穿过准星，最后绘制可保持蓝色。
-    drawBorder(painter, frame, selectionBorder(shot.dpr()));
+    // frame 就是输出的像素矩形。描边只画在它外面，贴屏部分由绘图设备裁掉。
+    const int line = selectionBorder(shot.dpr());
+    if (!frame.isEmpty())
+        fillAround(painter, frame.adjusted(-line, -line, line, line), frame, SnapUi::OverlayColor::selection);
     painter.restore();
 }
 

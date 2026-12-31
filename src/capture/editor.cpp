@@ -20,6 +20,16 @@ QPoint motion(QRect box, QPoint delta, QRect area)
             range(area.top() - box.top(), area.bottom() - box.bottom(), delta.y())};
 }
 
+QRect inkBounds(const Mark& mark, qreal scale)
+{
+    auto bounds = mark.bounds(scale);
+    if (mark.segment() || (mark.box() && !mark.privacy())) {
+        const int r = (mark.width(scale) + 1) / 2;
+        bounds = bounds.adjusted(-r, -r, r, r);
+    }
+    return bounds.intersected(mark.paintClip);
+}
+
 void fitLabel(Mark& mark, QRect crop, qreal scale)
 {
     if (mark.tool != Tool::Text && mark.tool != Tool::Number) return;
@@ -99,11 +109,28 @@ QRect Mark::bounds(qreal scale) const
         const int r = qMax(qRound(width(scale) * .78), QFontMetrics(font(scale)).horizontalAdvance(QString::number(number)) / 2 + qRound(5 * scale));
         return QRect(start - QPoint(r, r), start + QPoint(r, r));
     }
-    return points.isEmpty() ? dragBounds(start, end) : points.boundingRect();
+    if (points.isEmpty()) return dragBounds(start, end);
+    const int radius = (width(scale) + 1) / 2;
+    return points.boundingRect().adjusted(-radius, -radius, radius, radius).intersected(paintClip);
+}
+
+QPainterPath Mark::strokePath() const
+{
+    QPainterPath path(start);
+    for (int i = 1; i + 1 < points.size(); ++i) {
+        // 出界、重新入界时沿实际轨迹裁剪，避免把整段框外移动投影成贴边直线。
+        if (paintClip.contains(points[i]) && paintClip.contains(points[i + 1]))
+            path.quadTo(points[i], (QPointF(points[i]) + points[i + 1]) / 2.);
+        else
+            path.lineTo(points[i]);
+    }
+    if (points.size() > 1) path.lineTo(points.last());
+    return path;
 }
 
 bool Mark::hit(QPoint point, qreal scale) const
 {
+    if (!paintClip.contains(point)) return false;
     const QRect box = bounds(scale);
     if (privacy() || tool == Tool::Text || tool == Tool::Number) return box.contains(point);
     const int tolerance = qRound(5 * scale + width(scale) / 2.);
@@ -111,7 +138,7 @@ bool Mark::hit(QPoint point, qreal scale) const
     QPainterPath path;
     if (tool == Tool::Rectangle) path.addRect(box);
     else if (tool == Tool::Ellipse) path.addEllipse(box);
-    else if (points.size() > 1) path.addPolygon(QPolygonF(points));
+    else if (points.size() > 1) path = strokePath();
     else if (start == end) return true;
     else { path.moveTo(start); path.lineTo(end); }
     QPainterPathStroker stroker;
@@ -232,6 +259,7 @@ bool Editor::press(QPoint point, Tool tool, Style style)
     m_before = m_scene;
     if (m_gesture == Gesture::Draw) {
         Mark mark{tool, style, point, point};
+        mark.paintClip = crop();
         if (tool == Tool::Pen || tool == Tool::Marker) mark.points.append(point);
         if (tool == Tool::Number) {
             int last = 0;
@@ -247,7 +275,12 @@ bool Editor::press(QPoint point, Tool tool, Style style)
 void Editor::moveMark(QPoint delta)
 {
     auto& mark = m_scene.marks[m_selected];
-    mark.translate(motion(mark.bounds(m_scale), delta, crop()));
+    const auto bounds = inkBounds(mark, m_scale);
+    const auto actual = motion(bounds, delta, crop());
+    if (actual.isNull()) return;
+    mark.translate(actual);
+    // 允许保留之前移出选区的部分，移动和改粗细时不能新增框外笔迹。
+    mark.paintClip = mark.paintClip.translated(actual).intersected(crop().united(bounds));
 }
 
 void Editor::drag(QPoint point, bool constrain)
@@ -280,6 +313,8 @@ void Editor::drag(QPoint point, bool constrain)
             mark.start = rect.topLeft();
             mark.end = rect.bottomRight();
         }
+        mark.paintClip = mark.start == original.start && mark.end == original.end
+            ? original.paintClip : crop().united(inkBounds(original, m_scale));
     } else {
         auto& mark = m_scene.marks[m_selected];
         if (constrain && mark.box()) {
@@ -292,7 +327,7 @@ void Editor::drag(QPoint point, bool constrain)
             point = line.p2().toPoint();
         }
         mark.end = bounded(point, crop());
-        if (!mark.points.isEmpty() && mark.points.last() != mark.end) mark.points.append(mark.end);
+        if (!mark.points.isEmpty() && mark.points.last() != point) mark.points.append(point);
         if (mark.tool == Tool::Number) {
             mark.start = mark.end;
             fitLabel(mark, crop(), m_scale);
@@ -348,8 +383,15 @@ void Editor::setStyle(Style style)
     if (!selected()) return;
     if (selected()->style.size == style.size && selected()->style.color == style.color) return;
     remember(m_scene);
-    m_scene.marks[m_selected].style = style;
-    fitLabel(m_scene.marks[m_selected], crop(), m_scale);
+    auto& mark = m_scene.marks[m_selected];
+    const auto oldInk = inkBounds(mark, m_scale);
+    mark.style = style;
+    if (mark.tool == Tool::Text || mark.tool == Tool::Number) {
+        fitLabel(mark, crop(), m_scale);
+        mark.paintClip = crop();
+    } else {
+        mark.paintClip &= crop().united(oldInk);
+    }
 }
 
 void Editor::setText(QPoint point, const QString& text, Style style, bool replace)
@@ -367,6 +409,7 @@ void Editor::setText(QPoint point, const QString& text, Style style, bool replac
         m_scene.marks.append(item);
     }
     fitLabel(m_scene.marks[m_selected], crop(), m_scale);
+    m_scene.marks[m_selected].paintClip = crop();
 }
 
 void Editor::remove()

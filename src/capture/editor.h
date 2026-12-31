@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QFont>
 #include <QList>
+#include <QPainterPath>
 #include <QPolygon>
 #include <QString>
 
@@ -22,6 +23,7 @@ struct Mark {
     QPolygon points;
     QString text;
     int number = 0;
+    QRect paintClip; // 标注创建时的画布，重框不会让原本落在画布外的笔迹显现
 
     bool privacy() const { return tool == Tool::Mosaic || tool == Tool::Cover; }
     bool box() const { return tool == Tool::Rectangle || tool == Tool::Ellipse || privacy(); }
@@ -29,6 +31,7 @@ struct Mark {
     int width(qreal scale) const;
     QFont font(qreal scale) const;
     QRect bounds(qreal scale) const;
+    QPainterPath strokePath() const;
     bool hit(QPoint point, qreal scale) const;
     void translate(QPoint delta);
 };

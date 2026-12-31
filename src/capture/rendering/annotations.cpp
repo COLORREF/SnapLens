@@ -48,11 +48,7 @@ void drawMark(QPainter& p, const Mark& mark, qreal scale)
             p.drawPoint(mark.start);
             break;
         }
-        QPainterPath path(mark.points.first());
-        for (int i = 1; i + 1 < mark.points.size(); ++i)
-            path.quadTo(mark.points[i], (QPointF(mark.points[i]) + mark.points[i + 1]) / 2.);
-        path.lineTo(mark.points.last());
-        p.drawPath(path);
+        p.drawPath(mark.strokePath());
         break;
     }
     case Tool::Text:
@@ -98,8 +94,14 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const 
     p.save();
     if (use != LayerUse::Preview) p.setClipRect(frame, Qt::IntersectClip);
     if (use != LayerUse::Recognition) {
-        for (const auto& mark : editor.marks())
-            if (!mark.privacy()) drawMark(p, mark, shot.dpr());
+        for (const auto& mark : editor.marks()) {
+            if (mark.privacy()) continue;
+            // 先按落笔画布裁整条笔迹（含笔宽、圆头和抗锯齿），再由当前选区决定明暗和输出范围。
+            p.save();
+            p.setClipRect(mark.paintClip, Qt::IntersectClip);
+            drawMark(p, mark, shot.dpr());
+            p.restore();
+        }
     }
     p.setRenderHint(QPainter::Antialiasing, false);
     p.setRenderHint(QPainter::SmoothPixmapTransform, false);
@@ -147,16 +149,16 @@ void drawAnnotationLayer(QPainter& p, const Editor& editor, const ScreenShot& sh
     composite(p, editor, shot, frame, LayerUse::Preview);
 }
 
-void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot)
+void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, bool selecting)
 {
     p.save();
     p.scale(1. / shot.dpr(), 1. / shot.dpr());
     const auto box = editor.crop();
     p.setRenderHint(QPainter::Antialiasing);
-    drawFrameGrips(p, box, shot);
-    if (const auto* mark = editor.selected()) {
+    if (const auto* mark = editor.selected(); mark && (selecting || mark->points.isEmpty())) {
+        p.save();
         const auto bounds = mark->bounds(shot.dpr());
-        p.setClipRect(box);
+        p.setClipRect(box, Qt::IntersectClip);
         p.setPen(QPen(QColor(20, 20, 20, 190), shot.dpr()));
         p.setBrush(Qt::NoBrush);
         p.drawRect(bounds);
@@ -168,7 +170,9 @@ void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot)
             markGrip(p, mark->start, shot.dpr());
             markGrip(p, mark->end, shot.dpr());
         }
+        p.restore();
     }
+    drawFrameGrips(p, box, shot);
     p.restore();
 }
 

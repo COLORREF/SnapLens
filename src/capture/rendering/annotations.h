@@ -16,6 +16,6 @@ struct Images {
 
 // 标注在遮罩之前以本屏物理像素合成，手柄在遮罩和选区描边之后绘制。
 void drawAnnotationLayer(QPainter& painter, const Editor& editor, const ScreenShot& shot, const QRect& frame);
-void drawEditorGrips(QPainter& painter, const Editor& editor, const ScreenShot& shot);
+void drawEditorGrips(QPainter& painter, const Editor& editor, const ScreenShot& shot, bool selecting);
 Images renderImages(const Editor& editor, const ScreenShot& shot, Actions actions);
 } // namespace Capture

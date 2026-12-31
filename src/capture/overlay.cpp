@@ -118,7 +118,6 @@ void SnipOverlay::clearSelection()
     finishText(false);
     m_editor.clear();
     m_state = Idle;
-    m_selection = QRect();
     removeToolbar();
     setCursor(m_cursorEnabled ? Qt::CrossCursor : Qt::BlankCursor);
     update();
@@ -127,12 +126,11 @@ void SnipOverlay::clearSelection()
 void SnipOverlay::enterSelected(const QRect& logical, const QRect& pixels)
 {
     m_editor.setCrop(pixels);
-    m_selection = logical;
     m_state = Selected;
     if (m_toolbar) m_toolbar->editBar()->select(Capture::Tool::Select);
     else showToolbar();
     syncEditor();
-    emit regionSelected(this, m_selection);
+    emit regionSelected(this, logical);
     update();
 }
 
@@ -179,8 +177,12 @@ void SnipOverlay::mousePressEvent(QMouseEvent *event)
     m_anchor = event->position();
     m_cursorPixel = (m_anchor * dpr()).toPoint();
     updateHover();
-    m_selection = QRect();
     update();
+}
+
+QRect SnipOverlay::dragPixels() const
+{
+    return Capture::dragBounds((m_anchor * dpr()).toPoint(), m_cursorPixel).intersected(m_shot.pixmap.rect());
 }
 
 void SnipOverlay::mouseMoveEvent(QMouseEvent *event)
@@ -208,12 +210,7 @@ void SnipOverlay::syncCursorPosition()
         m_cursorProvider->getPos(x, y);
         m_cursorPixel = QPoint(x, y) - m_shot.physicalOrigin().toPoint();
     }
-    if (m_state == Dragging) {
-        const auto local = QPointF(m_cursorPixel) / dpr();
-        m_selection = Capture::dragBounds(m_anchor.toPoint(), local.toPoint()).intersected(rect());
-    } else if (m_state == Idle) {
-        updateHover();
-    }
+    if (m_state == Idle) updateHover();
     update();
 }
 
@@ -235,13 +232,13 @@ void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
         restoreSelection(m_hoverPixels.isEmpty() ? m_shot.pixmap.rect() : m_hoverPixels);
     } else {
         // 快速拖拽时，松开前的最后一次 move 可能被系统合并。
-        m_selection = Capture::dragBounds(m_anchor.toPoint(), pt).intersected(rect());
-        if (m_selection.isEmpty()) {
+        const auto pixels = dragPixels();
+        if (pixels.isEmpty()) {
             m_state = Idle;
             update();
             return;
         }
-        enterSelected(m_selection, m_shot.pixelRect(m_selection));
+        enterSelected(Capture::dragBounds(m_anchor.toPoint(), pt).intersected(rect()), pixels);
     }
 }
 
@@ -400,15 +397,13 @@ void SnipOverlay::paintEvent(QPaintEvent * /*event*/)
     const bool showGuides = m_state == Dragging || (m_state == Idle && underMouse());
     const QRect cross = showGuides ? Capture::crosshairCenter(m_cursorPixel, m_crosshair.thickness) : QRect();
     const QRect crop = m_state == Idle ? m_hoverPixels :
-                       m_state == Selected ? selectionPixels() : m_shot.pixelRect(m_selection);
-    const QRect frame = m_state == Dragging
-        ? Capture::dragFrame(crop, (m_anchor * dpr()).toPoint(), cross) : crop;
+                       m_state == Selected ? selectionPixels() : dragPixels();
 
-    Capture::drawSelection(painter, m_shot, m_editor, frame, cross, m_crosshair);
+    Capture::drawSelection(painter, m_shot, m_editor, crop, cross, m_crosshair);
     if (m_state == Selected && (!m_editor.busy() || m_editor.adjustingCrop()) && !m_text)
-        Capture::drawEditorGrips(painter, m_editor, m_shot);
+        Capture::drawEditorGrips(painter, m_editor, m_shot, m_toolbar->editBar()->tool() == Capture::Tool::Select);
     if (m_state != Idle && !crop.isEmpty())
-        drawSizeLabel(painter, crop.size(), cross);
+        drawSizeLabel(painter, crop, cross);
     if (showGuides)
         drawIdleOverlays(painter);
     drawHint(painter);
@@ -836,15 +831,14 @@ void SnipOverlay::drawHint(QPainter &painter)
 // 选区尺寸标签
 // ============================================================================
 
-void SnipOverlay::drawSizeLabel(QPainter &painter, const QSize &pixels, const QRect &cross)
+void SnipOverlay::drawSizeLabel(QPainter &painter, const QRect &crop, const QRect &cross)
 {
-    const QRectF sel = m_state == Selected
-        ? QRectF(QPointF(selectionPixels().topLeft()) / dpr(), QSizeF(pixels) / dpr()) : QRectF(m_selection);
-    const auto text = QStringLiteral("%1 × %2").arg(pixels.width()).arg(pixels.height());
+    const QRectF sel(QPointF(crop.topLeft()) / dpr(), QSizeF(crop.size()) / dpr());
+    const auto text = QStringLiteral("%1 × %2").arg(crop.width()).arg(crop.height());
     QFontMetrics metrics = painter.fontMetrics();
     double w = metrics.horizontalAdvance(text) + 12;
     double h = metrics.height() + 8;
-    const qreal gap = m_state == Selected ? 9 : 4;
+    const qreal gap = m_state == Selected ? 11 : 4;
     const qreal maxX = qMax(0.0, width() - w);
     qreal x = qMin(sel.left(), maxX);
     qreal y = sel.top() - h - gap;

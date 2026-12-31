@@ -78,6 +78,7 @@ private:
 
     // ---- 状态管理 ----
     void enterSelected(const QRect& logical, const QRect& pixels);
+    QRect dragPixels() const;
     void removeToolbar();
     void showToolbar();
     void positionToolbar();
@@ -94,7 +95,7 @@ private:
     // ---- 绘制层 ----
     void drawIdleOverlays(QPainter &painter);
     void drawHint(QPainter &painter);
-    void drawSizeLabel(QPainter &painter, const QSize &pixels, const QRect &cross);
+    void drawSizeLabel(QPainter &painter, const QRect &crop, const QRect &cross);
     bool moveCursorWithKey(QKeyEvent* event);
 
     // ---- 信息标签 ----
@@ -149,7 +150,6 @@ private:
     bool m_canRepeat = false;
     QPointF m_anchor;
     QPoint m_cursorPixel;  // 相对于本屏截图的物理像素，同一帧的所有图层共用
-    QRect  m_selection;
     QRect m_hoverPixels;
     Capture::Plan m_plan;
     Capture::Editor m_editor;
