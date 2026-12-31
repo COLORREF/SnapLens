@@ -506,6 +506,34 @@ void checkWatermarks(QStringList& failures)
             failures << "Clear left a watermark or annotation";
         editor.undo();
         if (!editor.watermark() || !editor.hasPrivacy()) failures << "Undo lost watermarked scene";
+
+        // 在填充之前和之后添加水印，只有后者能在黑色区块上显现。
+        editor.removeWatermark();
+        value.text = "X";
+        value.opacity = 50;
+        value.spacing = 2;
+        value.angle = 0;
+        editor.previewWatermark(value);
+        const auto above = output();
+        editor.setWatermark(value);
+        if (above.copy(mask) == covered || output() != above || preview(crop).copy(crop) != above)
+            failures << "New watermark did not appear above the fill";
+        editor.deselect();
+        editor.press({330, 88}, Tool::Rectangle, fill);
+        editor.release({485, 205}, false);
+        const auto later = QRect(340, 95, 143, 100).translated(-crop.topLeft());
+        value.opacity = 100;
+        editor.setWatermark(value);
+        if (output().copy(later) != covered) failures << "Editing moved the watermark above a later fill";
+        editor.deselect();
+        editor.press({210, 150}, Tool::Select, {});
+        editor.release({210, 150}, false);
+        editor.remove();
+        if (editor.layers().at(0).kind != Capture::LayerKind::Watermark || output().copy(later) != covered)
+            failures << "Removing an earlier mark moved the watermark";
+        editor.undo();
+        if (editor.layers().at(1).kind != Capture::LayerKind::Watermark || output().copy(mask) == covered)
+            failures << "Undo lost the watermark position";
     }
 }
 
@@ -607,12 +635,22 @@ void checkHighlights(QStringList& failures)
         fill.filled = true;
         editor.press({110, 96}, Tool::Rectangle, fill);
         editor.release({320, 132}, false);
-        editor.press({92, 80}, Tool::Mosaic, {});
+        editor.press({92, 80}, Tool::Mosaic, {Qt::black, 4});
         editor.release({340, 154}, false);
         const auto covered = output();
         if (!editor.hasPrivacy() || covered.pixelColor(rect.center() - crop.topLeft()) != Qt::red
             || covered.pixelColor(QPoint(300, 116) - crop.topLeft()) != Qt::red)
             failures << "Highlight interfered with redaction layers";
+        editor.press({390, 60}, Tool::Highlight, {});
+        editor.release({480, 145}, false);
+        if (output() != covered) failures << "Outside highlight changed the stacking order in the crop";
+        editor.press({40, 35}, Tool::Highlight, {});
+        editor.release({70, 53}, false);
+        const auto shaded = output();
+        if (shaded.pixelColor(rect.center() - crop.topLeft()) != Qt::red
+            || shaded.pixelColor(QPoint(300, 116) - crop.topLeft()).red() != shade.red()
+            || shaded != preview(crop).copy(crop))
+            failures << "The latest visible highlight should shade earlier marks only once";
     }
 }
 
@@ -653,6 +691,14 @@ void checkMosaicSizes(QStringList& failures)
             editor.setStyle({Qt::black, size});
             if (Capture::renderImage(editor, shot).toImage() != preview) failures << "Mosaic changed on release";
         }
+        if (scale == 1.) {
+            const auto coarse = Capture::renderImage(editor, shot).toImage();
+            editor.deselect();
+            editor.press(box.topLeft(), Tool::Mosaic, {Qt::black, 1});
+            editor.release(box.bottomRight(), false);
+            if (editor.marks().size() != 2 || Capture::renderImage(editor, shot).toImage() != coarse)
+                failures << "Second mosaic restored raw pixels through the first";
+        }
     }
 }
 
@@ -673,7 +719,7 @@ void checkRedaction(QStringList& failures)
         fill.filled = true;
         editor.press(mask.topLeft(), Tool::Rectangle, fill);
         editor.release(mask.bottomRight(), false);
-        editor.press({141, 132}, Tool::Mosaic, {});
+        editor.press({141, 132}, Tool::Mosaic, {Qt::black, 8});
         editor.release({302, 228}, false);
         editor.press({110, 90}, Tool::Line, {Qt::red, 8});
         editor.release({380, 90}, false);
@@ -681,8 +727,8 @@ void checkRedaction(QStringList& failures)
         editor.nudge({1, 0});
         const auto image = Capture::renderImage(editor, shot).toImage();
         if (!editor.hasPrivacy() || image.size() != crop.size() || image.devicePixelRatio() != scale
-            || image.pixelColor(mask.topLeft() - editor.crop().topLeft()) != Qt::black
-            || image.pixelColor(mask.bottomRight() - editor.crop().topLeft()) != Qt::black
+            || image.pixelColor(mask.center() - editor.crop().topLeft()) != Qt::black
+            || image.pixelColor(mask.topLeft() - editor.crop().topLeft()) == Qt::black
             || image.pixelColor(QPoint(240, 90) - editor.crop().topLeft()) != Qt::red)
             failures << "Incorrect mask or annotation layers";
         auto secret = shot.pixmap.toImage();
@@ -694,6 +740,35 @@ void checkRedaction(QStringList& failures)
         shot.pixmap.setDevicePixelRatio(scale);
         if (Capture::renderImage(editor, shot).toImage() != image)
             failures << "Covered pixels leaked through mosaic";
+
+        editor.clearMarks();
+        editor.press({141, 132}, Tool::Mosaic, {Qt::black, 8});
+        editor.release({302, 228}, false);
+        editor.press(mask.topLeft(), Tool::Rectangle, fill);
+        editor.release(mask.bottomRight(), false);
+        const auto topFill = Capture::renderImage(editor, shot).toImage();
+        if (topFill.pixelColor(mask.topLeft() - editor.crop().topLeft()) != Qt::black
+            || topFill.pixelColor(mask.bottomRight() - editor.crop().topLeft()) != Qt::black)
+            failures << "A later fill did not cover the mosaic up to its edges";
+        auto clean = shot;
+        clean.pixmap.fill(Qt::white);
+        if (Capture::renderImage(editor, clean).toImage() != topFill)
+            failures << "An earlier mosaic exposed pixels under a later fill";
+        const auto outside = mask.topLeft() - editor.crop().topLeft() - QPoint(1, 0);
+        if (topFill.pixelColor(outside) != Qt::white)
+            failures << QString("A later fill tinted earlier mosaic blocks at %1x").arg(scale);
+        auto red = fill;
+        red.color = Qt::red;
+        editor.setStyle(red);
+        const auto recolored = Capture::renderImage(editor, shot).toImage();
+        auto expected = topFill;
+        expected.setDevicePixelRatio(1);
+        QPainter change(&expected);
+        change.fillRect(mask.translated(-editor.crop().topLeft()), Qt::red);
+        change.end();
+        expected.setDevicePixelRatio(scale);
+        if (expected != recolored)
+            failures << "Changing the color of a later fill changed pixels outside its edges";
 
         editor.clearMarks();
         editor.press(mask.bottomRight(), Tool::Ellipse, fill);
@@ -721,9 +796,10 @@ void checkRedaction(QStringList& failures)
         shot.pixmap.setDevicePixelRatio(scale);
         if (Capture::renderImage(editor, shot).toImage() != covered)
             failures << "Ellipse pixels leaked through mosaic";
+        editor.deselect();
         editor.press(mask.center(), Tool::Select, {});
-        if (!editor.selected() || editor.selected()->tool != Tool::Ellipse)
-            failures << "Filled ellipse should be selected above mosaic";
+        if (!editor.selected() || editor.selected()->tool != Tool::Mosaic)
+            failures << "A later mosaic should be selected above a filled ellipse";
         editor.release(mask.center(), false);
         const CaptureArea area{shot.screen, shot.pixmap.size(), scale, editor.crop()};
         if (!area.matches(shot)) failures << "Same screen cannot repeat";
@@ -763,6 +839,91 @@ ScreenShot sample()
     label(643, 253, 34, "04", ink);
     label(175, 331, 16, "联系人      team@example.com", muted);
     return shot;
+}
+
+void checkLayerStack(QStringList& failures)
+{
+    using Capture::LayerKind;
+    Capture::LayerStack stack;
+    const QRect area(10, 10, 101, 101);
+    const auto center = area.center();
+    const int mosaic = stack.append({Tool::Mosaic, {}, area.topLeft(), area.bottomRight()});
+    stack.setWatermark({});
+    if (stack.count() != 2 || stack.at(1).kind != LayerKind::Watermark || stack.hit(center, 1.) != mosaic)
+        failures << "A watermark blocked selection of the mark below";
+
+    const int shape = stack.append({Tool::Ellipse, {}, area.topLeft(), area.bottomRight()});
+    const auto before = stack;
+    stack.edit(shape).style.filled = true;
+    const auto covered = stack.fillsAbove(0, area);
+    if (stack.at(2).markIndex != shape || stack.at(2).kind != LayerKind::Fill
+        || stack.hit(center, 1.) != shape || !covered.contains(center) || covered.contains(area.topLeft())
+        || before.at(2).kind != LayerKind::Annotation || before.hit(center, 1.) != mosaic)
+        failures << "Layer edit changed depth, fill geometry or a previous snapshot";
+
+    stack.remove(shape);
+    if (stack.count() != 2 || stack.at(1).kind != LayerKind::Watermark || !stack.fillsAbove(0, area).isEmpty())
+        failures << "Removing a layer above the watermark changed the remaining stack";
+    stack.remove(mosaic);
+    if (stack.count() != 1 || stack.at(0).kind != LayerKind::Watermark || stack.hit(center, 1.) != -1)
+        failures << "A watermark-only stack should have no editable marks";
+}
+
+void checkStackingOrder(QStringList& failures)
+{
+    auto shot = sample();
+    const QRect crop(108, 56, 744, 340);
+    const QRect rectangle(389, 173, 163, 107), mosaic(337, 161, 136, 132);
+    const QPoint crossing(rectangle.left(), 212);
+    const QColor red("#e63437");
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        shot.devicePixelRatio = scale;
+        shot.pixmap.setDevicePixelRatio(scale);
+        for (bool mosaicFirst : {true, false}) {
+            Editor editor(shot.pixmap.size(), scale);
+            editor.setCrop(crop);
+            auto draw = [&](Tool tool) {
+                const auto box = tool == Tool::Mosaic ? mosaic : rectangle;
+                editor.deselect();
+                editor.press(box.topLeft(), tool, {red, tool == Tool::Mosaic ? 18 : 6});
+                editor.release(box.bottomRight(), false);
+            };
+            auto select = [&](QPoint at) {
+                editor.deselect();
+                editor.press(at, Tool::Select, {});
+                editor.release(at, false);
+            };
+            auto output = [&] { return Capture::renderImage(editor, shot).toImage(); };
+            draw(mosaicFirst ? Tool::Mosaic : Tool::Rectangle);
+            const auto first = output();
+            draw(mosaicFirst ? Tool::Rectangle : Tool::Mosaic);
+            const auto both = output();
+            if (scale == 1.) both.save(mosaicFirst ? "regression/order-mosaic-first.png"
+                                                   : "regression/order-rectangle-first.png");
+            auto preview = shot.pixmap.toImage();
+            QPainter painter(&preview);
+            Capture::drawSelection(painter, shot, editor, crop, {}, {});
+            painter.end();
+            const auto pixel = both.pixelColor(crossing - crop.topLeft());
+            // 后画的红框保持纯色，先画的红框则参与色块平均，交点仍带红色。
+            if (preview.copy(crop) != both || (pixel == red) != mosaicFirst || pixel.red() <= pixel.green())
+                failures << QString("Incorrect rectangle and mosaic order at %1x, mosaic first %2")
+                                .arg(scale).arg(mosaicFirst);
+            select(crossing);
+            if (editor.selection() != 1) failures << "Selection did not pick the visible top layer";
+            editor.undo();
+            if (output() != first) failures << "Undo did not uncover the first layer";
+            editor.redo();
+            if (output() != both) failures << "Redo did not restore stacking order";
+            if (!mosaicFirst) {
+                select({rectangle.right(), crossing.y()});
+                editor.setStyle({Qt::green, 6});
+                const auto tinted = output().pixelColor(crossing - crop.topLeft());
+                if (editor.selection() != 0 || tinted == Qt::green || tinted.green() <= tinted.red())
+                    failures << "Recoloring a lower layer should update the mosaic without raising the layer";
+            }
+        }
+    }
 }
 
 void checkEscape(QStringList& failures)
@@ -1827,6 +1988,8 @@ int checkCaptureEditor()
     checkEditing(failures);
     checkDrawingLimits(failures);
     checkLayerPreview(failures);
+    checkLayerStack(failures);
+    checkStackingOrder(failures);
     checkWatermarks(failures);
     checkHighlights(failures);
     checkMosaicSizes(failures);
