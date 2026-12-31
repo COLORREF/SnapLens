@@ -25,7 +25,7 @@ Qt 也可通过环境变量 `QT_ROOT` 或配置参数 `-DQT_ROOT=...` 指定。�
 ## 模块边界
 
 - `SnapLens::Platform` 封装 Windows 热键、窗口枚举、光标读取与约束。`SnipSession` 管理每个屏幕的覆盖层，按设置抑制主窗口隐藏动画，等待桌面合成后抓屏。普通截图交给应用控制器处理，页面选区只返回对应的图片输入组件。
-- `SnapLens::Ocr` 提供语言包定位、校验和识别。`OcrPage` 和截图翻译共用该入口，快捷键弹窗也复用主页的工具页面。默认目录优先读取磁盘上已有的同名模型，其余由 Tesseract 的 FileReader 从资源读取。显式设置其他目录时以该目录为准。
+- `SnapLens::Ocr` 提供语言包定位、校验和识别。`OcrPage` 和截图翻译共用该入口，快捷键弹窗也复用主页的工具页面。默认先从 EXE 同级的 `tessdata` 读取模型，其余由 Tesseract 的 FileReader 从内置资源读取。运行时不再自动搜索开发 SDK 或用户数据目录。显式设置其他目录时以该目录为准。
 - `SnapLens::Ai` 负责接口、参数和模型能力解析。`TranslationService` 管理进度与取消，文本和截图任务分别组装消息。AI 设置和 OCR 语言包管理分别在 `src/ui/settings/ai_settings.cpp` 和 `src/ui/settings/ocr_lang_manager.cpp`。
 - `Ela::WidgetTools` 由 [SnapLensEla.cmake](../cmake/SnapLensEla.cmake) 静态编译。构建副本中会移除 DLL 导出标记、适配 QChar 构造方式，并由 [ElaNativePainting.cmake](../cmake/ElaNativePainting.cmake) 将透明背景、边框和文字内边距转为 Qt 局部属性。SDK 目录保持原样。详见[界面绘制说明](ui-painting.md)。
 

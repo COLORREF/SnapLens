@@ -48,7 +48,11 @@ SnapLens 是一款 Windows x64 截图工具。按 `Ctrl+Shift+Z` 框选屏幕，
 
 原文和译文各有独立的 Markdown 预览。勾选原文的「Markdown」可查看待译内容，本地 OCR 模式显示校订后的文字，发送原图模式按顺序显示文字和缩略图。取消勾选可继续编辑，预览不会改写源码。点击「复制译文」复制当前显示的纯文字，想保留 Markdown 标记时先关闭译文预览。
 
-图片支持 PNG、JPG、BMP。滚轮缩放预览，按住鼠标拖动可查看细节。可在「设置 → OCR 识别」中勾选多种语言或下载扩展语言包。语言包目录留空时使用内置模型和默认扩展目录，指定其他目录后只加载该目录的模型。
+图片支持 PNG、JPG、BMP。滚轮缩放预览，按住鼠标拖动可查看细节。可在「设置 → OCR 识别」中勾选多种语言或下载扩展语言包。
+
+简体中文、英文、日文和韩文已内置于 `SnapLens.exe`。语言包目录留空时，扩展语言包默认保存在 EXE 旁的 `tessdata` 文件夹中，首次下载时自动创建。移动程序时请一起移动这个文件夹。指定其他目录后只加载所选目录中的语言包。
+
+如果旧版下载过扩展语言包，可将 `%LOCALAPPDATA%\SnapLens\SnapLens\tessdata` 下的 `.traineddata` 文件移到新的 `tessdata` 目录。
 
 下载确认框可打开 [GitHub 语言包仓库](https://github.com/tesseract-ocr/tessdata_fast)。如需手动下载，在「下载地址」中拖选文字或按 `Ctrl+A` 全选，再按 `Ctrl+C` 复制。将下载的 `.traineddata` 文件放到「保存位置」所示路径。
 
