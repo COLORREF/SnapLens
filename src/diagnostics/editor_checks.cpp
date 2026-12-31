@@ -2,6 +2,7 @@
 #include "capture/editor.h"
 #include "capture/edit_bar.h"
 #include "capture/overlay.h"
+#include "capture/rotation_frame.h"
 #include "capture/snip_session.h"
 #include "capture/text_frame.h"
 #include "capture/toolbar.h"
@@ -129,6 +130,155 @@ void checkBoxMove(QStringList& failures)
     editor.release(label + QPoint(20, 5), false);
     if (!editor.selected() || editor.selected()->tool != Tool::Text || editor.marks().last().bounds(1.) != box)
         failures << "Hollow box intercepted a visible label";
+}
+
+void rotateBox(Editor& editor, qreal scale, int degrees, bool snap = false)
+{
+    const auto* mark = editor.selected();
+    if (!mark) return;
+    const auto tool = mark->tool;
+    const Capture::RotationFrame frame(*mark, scale);
+    const auto center = frame.rect().center();
+    const auto knob = frame.rotationHandle();
+    const auto target = (center + QTransform().rotate(degrees).map(knob - center)).toPoint();
+    editor.press(knob, tool, {});
+    editor.drag((knob + target) / 2, snap);
+    editor.release(target, snap);
+}
+
+void checkBoxRotation(QStringList& failures)
+{
+    const QRect crop(70, 45, 620, 430), box(248, 204, 184, 84);
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        ScreenShot shot;
+        shot.devicePixelRatio = scale;
+        shot.pixmap = QPixmap(760, 520);
+        shot.pixmap.fill(Qt::white);
+        QPainter stripes(&shot.pixmap);
+        for (int x = 0; x < shot.pixmap.width(); x += 2)
+            stripes.fillRect(x, 0, 1, shot.pixmap.height(), QColor(120, 120, 120));
+        stripes.end();
+        shot.pixmap.setDevicePixelRatio(scale);
+        const auto source = shot.pixmap.toImage();
+        for (const auto tool : {Tool::Rectangle, Tool::Ellipse, Tool::Mosaic, Tool::Highlight}) {
+            const auto context = QString(" (tool %1, %2x)").arg(int(tool)).arg(scale);
+            Editor editor(shot.pixmap.size(), scale);
+            editor.setCrop(crop);
+            Capture::Style style{Qt::red, tool == Tool::Highlight ? 50 : tool == Tool::Mosaic ? 12 : 5};
+            style.ellipse = tool == Tool::Highlight;
+            editor.press(box.topLeft(), tool, style);
+            editor.release(box.bottomRight(), false);
+            auto frame = [&] { return Capture::RotationFrame(editor.marks().first(), scale); };
+            auto output = [&] { return Capture::renderImage(editor, shot).toImage(); };
+            auto preview = [&] {
+                auto image = source;
+                QPainter painter(&image);
+                Capture::drawSelection(painter, shot, editor, editor.crop(), {}, {});
+                painter.end();
+                return image.copy(editor.crop());
+            };
+            const auto original = output();
+            if (editor.cursor(frame().rotationHandle(), tool) != Qt::OpenHandCursor)
+                failures << "Missing box rotation cursor" + context;
+            rotateBox(editor, scale, 43, true);
+            if (editor.marks().size() != 1 || editor.marks().first().style.angle != 45 || editor.crop() != crop) {
+                failures << "Rotation did not snap the current box" + context;
+                continue;
+            }
+            const auto rotated = output();
+            const auto mark = editor.marks().first();
+            const auto center = frame().rect().center();
+            const auto edge = frame().transform().map(center + QPointF(0, -42)).toPoint();
+            const auto inside = frame().transform().map(center + QPointF(72, 0)).toPoint();
+            const auto outside = box.topRight() + QPoint(-20, 16);
+            const auto hit = Capture::isAreaShape(tool) ? edge : inside;
+            if (rotated == original || preview() != rotated || !mark.hit(hit, scale) || mark.hit(outside, scale))
+                failures << "Rotated box geometry or export mismatch" + context;
+            if (tool == Tool::Mosaic && (rotated.pixel(inside - crop.topLeft()) == source.pixel(inside)
+                                        || rotated.pixel(outside - crop.topLeft()) != source.pixel(outside)))
+                failures << "Mosaic affected the wrong side of a rotated edge" + context;
+            if (tool == Tool::Highlight && (rotated.pixel(inside - crop.topLeft()) != source.pixel(inside)
+                                           || rotated.pixel(outside - crop.topLeft()) == source.pixel(outside)))
+                failures << "Rotated highlight did not follow the ellipse" + context;
+
+            const auto right = frame().transform().map(center + QPointF(92, 0)).toPoint();
+            const auto left = frame().transform().map(center - QPointF(92, 0));
+            const auto grow = QTransform().rotate(45).map(QPoint(32, 0));
+            editor.press(right, tool, style);
+            editor.release(right + grow, false);
+            const auto bigger = frame().rect();
+            const auto fixed = frame().transform().map(QPointF(bigger.left(), bigger.center().y()));
+            if (qAbs(bigger.width() - box.width() - 32) > 1 || bigger.height() != box.height()
+                || QLineF(fixed, left).length() > 1.5 || editor.marks().first().style.angle != 45)
+                failures << "Rotated grip did not resize along the local axis" + context;
+            const QPoint delta(22, -12);
+            editor.press(bigger.center().toPoint(), tool, style);
+            editor.release(bigger.center().toPoint() + delta, false);
+            if (editor.marks().size() != 1 || frame().rect() != bigger.translated(delta))
+                failures << "Moving rotated box changed size or added a mark" + context;
+            editor.undo();
+            editor.undo();
+            if (output() != rotated) failures << "Undoing rotated move and resize" + context;
+            editor.undo();
+            if (output() != original) failures << "Undoing box rotation" + context;
+            editor.redo();
+            if (output() != rotated) failures << "Redoing box rotation" + context;
+
+            editor.press(hit, Tool::Select, {});
+            editor.release(hit, false);
+            auto changedStyle = style;
+            changedStyle.size += 6;
+            if (Capture::isAreaShape(tool)) changedStyle.filled = true;
+            editor.setStyle(changedStyle);
+            if (!editor.selected() || editor.selected()->style.angle != 45 || output() == rotated)
+                failures << "Editing style reset the angle or did not apply" + context;
+            editor.undo();
+            if (output() != rotated) failures << "Undoing style lost rotation" + context;
+            editor.press({490, 120}, tool, mark.style);
+            editor.release({600, 170}, false);
+            if (editor.marks().size() != 2 || editor.marks().last().style.angle != 0)
+                failures << "New box inherited a previous rotation" + context;
+            editor.undo();
+
+            if (tool != Tool::Mosaic) continue;
+            editor.setCrop(QRect(outside, QSize(3, 3)));
+            if (editor.hasPrivacy()) failures << "An unmasked corner was marked as redacted" + context;
+            // 框外紧邻马赛克的原图改变时，框内采样和导出结果必须不变。
+            editor.setCrop(QRect(336, 45, 350, 430));
+            const auto clipped = output();
+            auto changed = source.copy();
+            changed.setDevicePixelRatio(1);
+            QPainter paint(&changed);
+            paint.fillRect(0, 0, editor.crop().left(), changed.height(), Qt::magenta);
+            paint.end();
+            auto alternate = shot;
+            alternate.pixmap = QPixmap::fromImage(changed);
+            alternate.pixmap.setDevicePixelRatio(scale);
+            if (preview() != clipped || Capture::renderImage(editor, alternate).toImage() != clipped)
+                failures << "Rotated mosaic sampled outside the crop" + context;
+
+            // 后加的实心椭圆只遮挡旋转后的轮廓，敏感像素不能泄露到相邻色块。
+            editor.setCrop(crop);
+            style.filled = true;
+            editor.press({284, 219}, Tool::Ellipse, style);
+            editor.release({395, 272}, false);
+            rotateBox(editor, scale, -31);
+            const auto region = editor.marks().last().fillRegion();
+            const auto concealed = output();
+            changed = source.copy();
+            changed.setDevicePixelRatio(1);
+            paint.begin(&changed);
+            paint.setClipRegion(region);
+            paint.fillRect(changed.rect(), Qt::cyan);
+            paint.end();
+            alternate.pixmap = QPixmap::fromImage(changed);
+            alternate.pixmap.setDevicePixelRatio(scale);
+            if (!region.contains({376, 224}) || region.contains({376, 267})
+                || concealed.pixelColor(QPoint(376, 224) - crop.topLeft()) != Qt::red
+                || Capture::renderImage(editor, alternate).toImage() != concealed)
+                failures << "Rotated solid fill leaked through mosaic" + context;
+        }
+    }
 }
 
 void checkSegments(QStringList& failures)
@@ -941,6 +1091,29 @@ ScreenShot sample()
     label(643, 253, 34, "04", ink);
     label(175, 331, 16, "联系人      team@example.com", muted);
     return shot;
+}
+
+void saveRotatedBoxes()
+{
+    const auto shot = sample();
+    const QRect crop(108, 56, 744, 340);
+    Editor editor(shot.pixmap.size(), 1.);
+    editor.setCrop(crop);
+    auto add = [&](Tool tool, QRect box, QColor ink, int angle) {
+        editor.deselect();
+        editor.press(box.topLeft(), tool, {ink, tool == Tool::Mosaic ? 10 : 3});
+        editor.release(box.bottomRight(), false);
+        rotateBox(editor, 1., angle);
+    };
+    add(Tool::Mosaic, {233, 305, 174, 40}, Qt::black, -5);
+    add(Tool::Rectangle, {164, 213, 150, 53}, QColor("#ef4444"), -7);
+    add(Tool::Ellipse, {389, 209, 146, 62}, QColor("#1d78e1"), 12);
+    auto preview = shot.pixmap.toImage();
+    QPainter p(&preview);
+    Capture::drawSelection(p, shot, editor, crop, {}, {});
+    Capture::drawEditorGrips(p, editor, shot, true);
+    p.end();
+    preview.copy(80, 28, 800, 396).save("regression/box-rotated.png");
 }
 
 void checkLayerStack(QStringList& failures)
@@ -2192,6 +2365,8 @@ int checkCaptureEditor()
     QStringList failures;
     checkFrame(failures);
     checkBoxMove(failures);
+    checkBoxRotation(failures);
+    saveRotatedBoxes();
     checkSegments(failures);
     checkTaperedArrow(failures);
     checkEditing(failures);
