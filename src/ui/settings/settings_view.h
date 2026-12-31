@@ -143,6 +143,10 @@ private:
     // ---- 截图页 ----
     QKeySequenceEdit*  m_hotkeyEdit        = nullptr;
     QSlider*           m_toolbarOpacity    = nullptr;
+    QComboBox*         m_captureOutput     = nullptr;
+    QComboBox*         m_ocrCaptureOutput  = nullptr;
+    QComboBox*         m_translationCaptureOutput = nullptr;
+    void loadCaptureOutputs(const Settings& settings);
     ColorPickerButton* m_crosshairColor    = nullptr;
     QSlider*           m_crosshairAlpha    = nullptr;
     QSlider*           m_crosshairThickness = nullptr;

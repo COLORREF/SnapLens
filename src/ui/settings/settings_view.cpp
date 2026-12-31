@@ -295,9 +295,16 @@ SettingsCard* SettingsView::colorRow(SettingsPage* page, const QString& title,
 // 页面：截图
 // ============================================================================
 
+void SettingsView::loadCaptureOutputs(const Settings& s)
+{
+    m_captureOutput->setCurrentIndex(m_captureOutput->findData(s.capture_output));
+    m_ocrCaptureOutput->setCurrentIndex(m_ocrCaptureOutput->findData(s.ocr_capture_output));
+    m_translationCaptureOutput->setCurrentIndex(m_translationCaptureOutput->findData(s.translation_capture_output));
+}
+
 QWidget* SettingsView::buildScreenshotTab()
 {
-    auto* page = new SettingsPage("截图", "全局热键、十字准星与截图工具条的外观。");
+    auto* page = new SettingsPage("截图", "设置截图快捷键、确认操作和辅助线。");
 
     page->addSection("快捷键与工具条");
     m_hotkeyEdit = new ShortcutEdit(m_settings->hotkey, page);
@@ -305,6 +312,23 @@ QWidget* SettingsView::buildScreenshotTab()
     page->addBlock(sliderRow("工具条不透明度", "浮动工具条的不透明度",
                              m_settings->toolbar_opacity, 1, 100, "%",
                              &m_toolbarOpacity, page));
+
+    page->addSection("确认截图后", "点击主按钮、按回车或双击选区时生效。下拉菜单可临时改选，文件位置和格式在「存储」中设置。");
+    page->addBlock(comboRowData("普通截图", "从桌面、其他应用或托盘截图时执行",
+        {{"复制到剪贴板", "copy"}, {"保存到文件", "save"}, {"复制并保存", "both"}},
+        0, &m_captureOutput, page, ElaIconType::CameraViewfinder));
+    auto pageOutputs = [](const QString& only) -> QList<QPair<QString, QVariant>> {
+        return {{only, "none"}, {"跟随普通截图", "inherit"}, {"同时复制", "copy"},
+                {"同时保存", "save"}, {"同时复制并保存", "both"}};
+    };
+    page->addBlock(comboRowData("OCR 识别页", "在本页识别，可额外复制或保存截图",
+        pageOutputs("仅在本页识别"), 0, &m_ocrCaptureOutput, page, ElaIconType::Text));
+    page->addBlock(comboRowData("AI 翻译页", "插入当前草稿，可额外复制或保存截图",
+        pageOutputs("仅插入草稿"), 0, &m_translationCaptureOutput, page, ElaIconType::Language));
+    m_captureOutput->setObjectName("captureOutput");
+    m_ocrCaptureOutput->setObjectName("ocrCaptureOutput");
+    m_translationCaptureOutput->setObjectName("translationCaptureOutput");
+    loadCaptureOutputs(*m_settings);
 
     page->addSection("全屏十字准星", "拖动截图时贯穿整屏的辅助线，用于对齐。");
     auto* crosshairSwitch = toggleRow("显示全屏十字线", "关闭后只显示鼠标",
@@ -576,7 +600,7 @@ QWidget* SettingsView::buildStorageTab()
     auto* page = new SettingsPage("存储", "截图文件与配置文件的落盘位置、格式。");
 
     page->addSection("截图文件");
-    auto* dirCard = pathRow("图片保存位置", "点击「保存」按钮时的默认目录",
+    auto* dirCard = pathRow("图片保存位置", "确认时自动保存和手动保存截图共用此目录",
                             m_settings->save_dir, {}, {"浏览…"}, page);
     page->addBlock(dirCard);
     m_dirEdit = pathRowEdit(dirCard);
@@ -899,6 +923,9 @@ bool SettingsView::saveToSettings()
 
     m_settings->hotkey = m_hotkeyEdit->keySequence().toString(QKeySequence::PortableText);
     m_settings->toolbar_opacity = m_toolbarOpacity->value();
+    m_settings->capture_output = m_captureOutput->currentData().toString();
+    m_settings->ocr_capture_output = m_ocrCaptureOutput->currentData().toString();
+    m_settings->translation_capture_output = m_translationCaptureOutput->currentData().toString();
     m_settings->crosshair_color = m_crosshairColor->color();
     m_settings->crosshair_alpha = m_crosshairAlpha->value();
     m_settings->crosshair_thickness = m_crosshairThickness->value();
@@ -995,6 +1022,7 @@ void SettingsView::loadFromSettings()
     // 截图
     m_hotkeyEdit->setKeySequence(QKeySequence(s.hotkey));
     m_toolbarOpacity->setValue(s.toolbar_opacity);
+    loadCaptureOutputs(s);
     m_crosshairColor->setColor(s.crosshair_color);
     m_crosshairAlpha->setValue(s.crosshair_alpha);
     m_crosshairThickness->setValue(s.crosshair_thickness);
@@ -1158,6 +1186,7 @@ void SettingsView::buildResetTable() {
         // ---- 截图 ----
         {"screenshot", [this](const Settings& d){ m_hotkeyEdit->setKeySequence(QKeySequence(d.hotkey)); }},
         {"screenshot", [this](const Settings& d){ m_toolbarOpacity->setValue(d.toolbar_opacity); }},
+        {"screenshot", [this](const Settings& d){ loadCaptureOutputs(d); }},
         {"screenshot", [this](const Settings& d){ m_crosshairColor->setColor(d.crosshair_color); }},
         {"screenshot", [this](const Settings& d){ m_crosshairAlpha->setValue(d.crosshair_alpha); }},
         {"screenshot", [this](const Settings& d){ m_crosshairThickness->setValue(d.crosshair_thickness); }},
