@@ -61,6 +61,74 @@ void checkFrame(QStringList& failures)
     }
 }
 
+void checkBoxMove(QStringList& failures)
+{
+    const QRect crop(180, 80, 401, 301), box(100, 150, 241, 181);
+    const QPoint offset(-70, 15), edge(100, 180);
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        for (const auto tool : {Tool::Rectangle, Tool::Ellipse, Tool::Mosaic, Tool::Highlight}) {
+            for (bool alternate : {false, true}) {
+                if (alternate && tool == Tool::Mosaic) continue;
+                Capture::Style style;
+                style.filled = alternate && Capture::isAreaShape(tool);
+                style.ellipse = alternate && tool == Tool::Highlight;
+                style.size = Capture::sizeRange(tool).initial;
+                Editor editor({640, 480}, scale);
+                editor.setCrop(crop);
+                auto drag = [&](QPoint a, QPoint b) {
+                    editor.press(a, tool, style);
+                    editor.drag((a + b) / 2, false);
+                    editor.release(b, false);
+                };
+                auto matches = [&](QRect bounds) {
+                    return editor.crop() == crop && editor.marks().size() == 1
+                        && editor.marks().first().bounds(scale) == bounds;
+                };
+                drag(box.topLeft(), box.bottomRight());
+                const auto grip = Capture::frameGrips(crop, {0, 0, 640, 480}, scale)[7].vertical.center();
+                if (editor.cursor(grip, tool) != Qt::SizeHorCursor)
+                    failures << "Selected box blocked a selection grip";
+                if (editor.cursor(box.center(), tool) != Qt::SizeAllCursor
+                    || editor.cursor(edge, tool) != Qt::SizeAllCursor
+                    || editor.cursor(box.bottomRight(), tool) != Qt::SizeFDiagCursor)
+                    failures << "Box hover did not distinguish movement and resize";
+                // 从内部跨过截图边框，再直接从框外的虚线边缘拖回来。
+                drag(box.center(), box.center() + offset);
+                if (!matches(box.translated(offset))) failures << "Dragging inside added or resized a box";
+                drag(edge + offset, edge);
+                if (!matches(box)) failures << "Dragging a box edge changed its size";
+                if ((tool == Tool::Ellipse || style.ellipse)
+                    && editor.cursor(box.topLeft() + QPoint(16, 16), tool) != Qt::CrossCursor)
+                    failures << "Ellipse caught an empty corner";
+                drag({420, 150}, {520, 250});
+                if (editor.marks().size() != 2) failures << "New box blocked after direct move";
+                editor.undo();
+                editor.undo();
+                if (!matches(box.translated(offset))) failures << "Direct box move undo";
+                editor.redo();
+                if (!matches(box)) failures << "Direct box move redo";
+                editor.press(box.center(), Tool::Select, {});
+                editor.release(box.center(), false);
+                if (!editor.selected()) failures << "Selection tool no longer picked the moved box";
+                const QPoint border(crop.left() - 1, 182);
+                drag(border, border + QPoint(15, 10));
+                if (editor.crop() != crop.translated(15, 10)) failures << "Selected box blocked a blue edge";
+            }
+        }
+    }
+    // 即使外框在最后绘制，选择工具仍优先命中框内可见的文字。
+    Editor editor({640, 480}, 1.);
+    editor.setCrop(crop);
+    editor.setText({225, 210}, "备注", {}, false);
+    editor.press(box.topLeft(), Tool::Rectangle, {});
+    editor.release(box.bottomRight(), false);
+    const auto label = editor.marks().first().bounds(1.).center();
+    editor.press(label, Tool::Select, {});
+    editor.release(label + QPoint(20, 5), false);
+    if (!editor.selected() || editor.selected()->tool != Tool::Text || editor.marks().last().bounds(1.) != box)
+        failures << "Hollow box intercepted a visible label";
+}
+
 void checkSegments(QStringList& failures)
 {
     for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
@@ -1437,6 +1505,26 @@ void checkOverlay(QStringList& failures)
     };
     key(Qt::Key_M);
     checkTools(true);
+    // 同一次框选中，空格按下时平移，松开后从新位置继续拉伸。
+    QRect draft(QPoint(140, 170), QPoint(275, 242));
+    mouse(QEvent::MouseButtonPress, draft.topLeft());
+    mouse(QEvent::MouseMove, draft.bottomRight());
+    key(Qt::Key_Space);
+    if (overlay.cursor().shape() != Qt::SizeAllCursor) failures << "Missing temporary move cursor";
+    draft.translate(21, 13);
+    mouse(QEvent::MouseMove, draft.bottomRight());
+    checkMosaicFrame(draft);
+    QKeyEvent spaceUp(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
+    QApplication::sendEvent(&overlay, &spaceUp);
+    if (overlay.cursor().shape() != Qt::CrossCursor) failures << "Drawing cursor did not return";
+    draft.setBottomRight({322, 271});
+    mouse(QEvent::MouseMove, draft.bottomRight());
+    checkMosaicFrame(draft);
+    mouse(QEvent::MouseButtonRelease, draft.bottomRight());
+    if (!overlay.hasPrivacy()) failures << "Lost mosaic after space release";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (overlay.hasPrivacy() || overlay.selectionPixels() != crop) failures << "Space drag created extra history";
+
     QRect mosaic(QPoint(164, 182), QPoint(298, 267));
     mouse(QEvent::MouseButtonPress, mosaic.topLeft());
     mouse(QEvent::MouseMove, mosaic.bottomRight());
@@ -1448,6 +1536,10 @@ void checkOverlay(QStringList& failures)
     mouse(QEvent::MouseMove, mosaic.bottomRight());
     checkMosaicFrame(mosaic);
     mouse(QEvent::MouseButtonRelease, mosaic.bottomRight());
+    hover(mosaic.center(), Qt::SizeAllCursor);
+    drag(mosaic.center(), mosaic.center() + QPoint(15, 8));
+    mosaic.translate(15, 8);
+    checkMosaicFrame(mosaic);
     key(Qt::Key_V);
     mouse(QEvent::MouseButtonPress, mosaic.center());
     mosaic.translate(235, 0);
@@ -1729,6 +1821,7 @@ int checkCaptureEditor()
     QDir().mkpath("regression");
     QStringList failures;
     checkFrame(failures);
+    checkBoxMove(failures);
     checkSegments(failures);
     checkTaperedArrow(failures);
     checkEditing(failures);
