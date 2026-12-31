@@ -355,6 +355,35 @@ void checkLayerPreview(QStringList& failures)
     }
 }
 
+void checkLightMosaic(QStringList& failures)
+{
+    ScreenShot shot;
+    shot.pixmap = QPixmap(120, 96);
+    shot.pixmap.fill(Qt::white);
+    {
+        QPainter p(&shot.pixmap);
+        for (int x = 0; x < shot.pixmap.width(); x += 2)
+            p.fillRect(x, 0, 1, shot.pixmap.height(), Qt::black);
+    }
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        shot.devicePixelRatio = scale;
+        shot.pixmap.setDevicePixelRatio(scale);
+        Editor editor(shot.pixmap.size(), scale);
+        editor.setCrop(shot.pixmap.rect());
+        editor.press({12, 12}, Tool::Mosaic, {Qt::black, 2});
+        editor.release({107, 83}, false);
+        const auto normal = Capture::renderImage(editor, shot).toImage();
+        editor.previewSize(1);
+        const auto light = Capture::renderImage(editor, shot).toImage();
+        const int originalBlack = qRed(light.pixel(12, 20));
+        if (originalBlack <= 0 || originalBlack >= qRed(normal.pixel(12, 20))
+            || qRed(light.pixel(13, 20)) <= originalBlack || light.pixel(10, 20) != qRgb(0, 0, 0))
+            failures << "Minimum mosaic should be visible and lighter than the next step";
+        editor.setStyle({Qt::black, 1});
+        if (Capture::renderImage(editor, shot).toImage() != light) failures << "Light mosaic preview changed on release";
+    }
+}
+
 void checkRedaction(QStringList& failures)
 {
     for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
@@ -583,7 +612,10 @@ void checkStyleMenu(QStringList& failures)
     if (image() != thick) failures << "Redo did not restore the released thickness";
     edit->select(Tool::Mosaic);
     entry->click();
-    if (custom->isVisible() || !slider->isVisible() || slider->value() != 14) failures << "Mosaic options";
+    if (custom->isVisible() || !slider->isVisible() || slider->minimum() != 1 || slider->value() != 14
+        || slider->maximum() != 48) failures << "Mosaic options";
+    slider->setValue(1);
+    if (edit->style().size != 1) failures << "Minimum mosaic size not selectable";
     for (const auto tool : {Tool::Rectangle, Tool::Ellipse}) {
         edit->select(tool);
         entry->click();
@@ -790,6 +822,41 @@ void checkOverlay(QStringList& failures)
     auto* rectangle = overlay.findChild<QToolButton*>("mark_rectangle");
     if (!toggle || !rectangle) { failures << "Missing toolbar"; return; }
     toggle->click();
+    auto checkMosaicFrame = [&](const QRect& area) {
+        const auto preview = overlay.grab().toImage();
+        const auto output = overlay.image().toImage();
+        const auto differs = [&](QRect strip) {
+            for (int y = strip.top(); y <= strip.bottom(); ++y)
+                for (int x = strip.left(); x <= strip.right(); ++x)
+                    if (preview.pixel(x, y) != output.pixel(x - crop.left(), y - crop.top())) return true;
+            return false;
+        };
+        if (!differs({area.x() + 8, area.y() - 1, 24, 3})
+            || !differs({area.x() + 8, area.bottom() - 1, 24, 3})
+            || !differs({area.x() - 1, area.y() + 8, 3, 24})
+            || !differs({area.right() - 1, area.y() + 8, 3, 24})
+            || differs(area.adjusted(6, 6, -6, -6)))
+            failures << "Mosaic guide must follow the four edges during editing and stay out of the export";
+    };
+    key(Qt::Key_M);
+    QRect mosaic(QPoint(164, 182), QPoint(298, 267));
+    mouse(QEvent::MouseButtonPress, mosaic.topLeft());
+    mouse(QEvent::MouseMove, mosaic.bottomRight());
+    checkMosaicFrame(mosaic);
+    overlay.grab().save("regression/mosaic-drag.png");
+    mouse(QEvent::MouseButtonRelease, mosaic.bottomRight());
+    mouse(QEvent::MouseButtonPress, mosaic.bottomRight());
+    mosaic.setBottomRight({354, 285});
+    mouse(QEvent::MouseMove, mosaic.bottomRight());
+    checkMosaicFrame(mosaic);
+    mouse(QEvent::MouseButtonRelease, mosaic.bottomRight());
+    key(Qt::Key_V);
+    mouse(QEvent::MouseButtonPress, mosaic.center());
+    mosaic.translate(235, 0);
+    mouse(QEvent::MouseMove, mosaic.center());
+    checkMosaicFrame(mosaic);
+    mouse(QEvent::MouseButtonRelease, mosaic.center());
+    key(Qt::Key_Delete);
     rectangle->click();
     drag({392, 175}, {541, 269});
     const auto original = shot.pixmap.copy(crop).toImage();
@@ -804,6 +871,29 @@ void checkOverlay(QStringList& failures)
     key(Qt::Key_N);
     drag({151, 229}, {151, 229});
     drag({385, 175}, {385, 175});
+    const auto hollow = output().toImage();
+    const QPoint interior = QPoint(375, 175) - crop.topLeft();
+    auto* number = overlay.findChild<QToolButton*>("mark_number");
+    if (!number) { failures << "Missing number tool"; return; }
+    number->click();
+    auto* numberFill = overlay.findChild<QToolButton*>("styleFill");
+    auto* numberSize = overlay.findChild<QSlider*>("styleSize");
+    if (!numberFill || !numberSize || !numberFill->isVisible() || numberFill->isChecked()
+        || hollow.pixel(interior) != original.pixel(interior)) {
+        failures << "Numbers must start with transparent backgrounds";
+        return;
+    }
+    numberFill->click();
+    const auto numbered = output().toImage();
+    if (!numberSize->isVisible() || !numberFill->isChecked() || overlay.hasPrivacy()
+        || numbered.pixelColor(interior) != QColor("#ef4444")
+        || numbered.pixel(QPoint(161, 229) - crop.topLeft()) != original.pixel(QPoint(161, 229) - crop.topLeft()))
+        failures << "Number fill changed another badge, hid the font size or became a redaction";
+    overlay.grab().save("regression/number-fill.png");
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (output().toImage() != hollow) failures << "Number fill undo";
+    key(Qt::Key_Y, Qt::ControlModifier);
+    if (output().toImage() != numbered) failures << "Number fill redo";
     key(Qt::Key_A);
     const QPoint tail(628, 308), tip(538, 254), moved(728, 348);
     drag(tail, tip);
@@ -967,6 +1057,7 @@ int checkCaptureEditor()
     checkEditing(failures);
     checkDrawingLimits(failures);
     checkLayerPreview(failures);
+    checkLightMosaic(failures);
     checkRedaction(failures);
     checkSelectionRendering(failures);
     checkStyleMenu(failures);
