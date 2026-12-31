@@ -356,6 +356,78 @@ void checkLayerPreview(QStringList& failures)
     }
 }
 
+void checkWatermarks(QStringList& failures)
+{
+    const QRect crop(31, 23, 527, 261), moved = crop.translated(91, 13);
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        ScreenShot shot;
+        shot.devicePixelRatio = scale;
+        shot.pixmap = QPixmap(701, 330);
+        shot.pixmap.setDevicePixelRatio(scale);
+        shot.pixmap.fill(Qt::white);
+        Editor editor(shot.pixmap.size(), scale);
+        editor.setCrop(crop);
+        auto output = [&] { return Capture::renderImage(editor, shot).toImage(); };
+        auto preview = [&](QRect frame) {
+            auto view = shot.pixmap.toImage();
+            QPainter painter(&view);
+            Capture::drawSelection(painter, shot, editor, frame, {}, {});
+            painter.end();
+            return view;
+        };
+        const auto original = output();
+        const auto unmarked = preview(crop);
+        Capture::Watermark value;
+        value.text = "内测 A";
+        value.color = QColor("#1758a2");
+        value.spacing = 35;
+        editor.previewWatermark(value);
+        const auto marked = output();
+        const auto view = preview(crop);
+        if (marked == original || view.copy(crop) != marked || editor.canUndo()
+            || editor.hasPrivacy() || !editor.marks().isEmpty())
+            failures << QString("Watermark preview or export at %1").arg(scale);
+        auto outside = view;
+        {
+            QPainter p(&outside);
+            p.scale(1. / scale, 1. / scale);
+            p.fillRect(crop, Qt::white);
+        }
+        if (outside != unmarked) failures << "Watermark crossed the selection border";
+        editor.setWatermark(value);
+        value.opacity = 0;
+        editor.previewWatermark(value);
+        if (output() != original) failures << "Transparent watermark changed pixels";
+        value.text = "  ";
+        editor.setWatermark(value);
+        if (output() != marked) failures << "Blank watermark deleted the original";
+        if (editor.watermark()) editor.setWatermark(*editor.watermark());
+        editor.undo();
+        if (editor.watermark() || editor.canUndo()) failures << "Watermark preview added undo steps";
+        editor.redo();
+        const auto dragging = preview(moved).copy(moved);
+        editor.setCrop(moved);
+        if (output() != dragging || output() != marked) failures << "Watermark did not follow the selection";
+        editor.undo();
+        Capture::Style fill;
+        fill.color = Qt::black;
+        fill.filled = true;
+        editor.press({143, 88}, Tool::Rectangle, fill);
+        editor.release({301, 205}, false);
+        const auto mask = QRect(150, 95, 143, 100).translated(-crop.topLeft());
+        const auto covered = output().copy(mask);
+        editor.removeWatermark();
+        if (!editor.hasPrivacy() || !editor.selected() || output().copy(mask) != covered)
+            failures << "Watermark interfered with redaction";
+        editor.undo();
+        editor.clearMarks();
+        if (editor.watermark() || !editor.marks().isEmpty() || output() != original)
+            failures << "Clear left a watermark or annotation";
+        editor.undo();
+        if (!editor.watermark() || !editor.hasPrivacy()) failures << "Undo lost watermarked scene";
+    }
+}
+
 void checkHighlights(QStringList& failures)
 {
     const QRect crop(20, 20, 340, 200), rect(60, 60, 121, 111), ellipse(140, 60, 121, 111);
@@ -619,8 +691,8 @@ void checkEscape(QStringList& failures)
     const auto shot = sample();
     const QRect crop(140, 86, 680, 250);
     // 每个场景单独开始一次模拟截图，按键发给实际接收输入的控件。
-    enum Stage { Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color };
-    for (const auto stage : {Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color}) {
+    enum Stage { Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color, Watermark, WatermarkColor };
+    for (const auto stage : {Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color, Watermark, WatermarkColor}) {
         SnipOverlay overlay(shot, {}, nullptr, &settings);
         SnipSession session(&settings);
         QObject::connect(&overlay, &SnipOverlay::cancelled, &session, &SnipSession::close);
@@ -646,7 +718,16 @@ void checkEscape(QStringList& failures)
                 if (input) input->setPlainText("未完成");
                 target = input;
             }
-            if (stage >= Style) {
+            if (stage >= Watermark) {
+                tools->select(Tool::Watermark);
+                target = overlay.findChild<QLineEdit*>("watermarkText");
+                if (stage == WatermarkColor) {
+                    auto* custom = overlay.findChild<QToolButton*>("watermarkCustom");
+                    if (!custom) { failures << "Missing watermark color button"; return; }
+                    custom->click();
+                    target = overlay.findChild<QLineEdit*>("styleHex");
+                }
+            } else if (stage >= Style) {
                 auto* pen = tools->findChild<QToolButton*>("mark_pen");
                 if (!pen) { failures << "Missing pen for Escape"; return; }
                 pen->click();
@@ -1119,6 +1200,118 @@ void checkDestinations(SnipOverlay& overlay, Settings& settings, QStringList& fa
     }
 }
 
+void checkWatermarkMenu(QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    const auto shot = sample();
+    SnipOverlay overlay(shot, {}, nullptr, &settings);
+    QObject::connect(&overlay, &SnipOverlay::actionChosen, &overlay, [&] { failures << "Watermark input confirmed capture"; });
+    overlay.show();
+    overlay.restoreSelection({113, 64, 734, 325});
+    auto image = [&] { return overlay.image().toImage(); };
+    auto key = [&](Qt::Key code, Qt::KeyboardModifiers modifiers = {}) {
+        QKeyEvent event(QEvent::KeyPress, code, modifiers);
+        QApplication::sendEvent(&overlay, &event);
+    };
+    auto* bar = overlay.findChild<SnipToolbar*>();
+    auto* arrow = overlay.findChild<QToolButton*>("captureEffectArrow");
+    if (!bar || !arrow) { failures << "Missing watermark menu trigger"; return; }
+    auto* tools = bar->editBar();
+    const auto original = image();
+    key(Qt::Key_G);
+    arrow->click();
+    auto* item = overlay.findChild<QPushButton*>("effectWatermark");
+    if (!item || !item->isVisible()) { failures << "Missing watermark menu item"; return; }
+    key(Qt::Key_Down);
+    overlay.grab().save("regression/watermark-menu.png");
+    key(Qt::Key_Return);
+    auto* panel = overlay.findChild<QWidget*>("captureWatermarkPopup");
+    auto* main = bar->findChild<QToolButton*>("mark_watermark");
+    if (!panel || !panel->isVisible() || !main || !main->isChecked() || item->isVisible()
+        || panel->geometry().intersects(bar->geometry()) || !overlay.rect().contains(panel->geometry())) {
+        failures << "Watermark menu activation or placement";
+        return;
+    }
+    auto* text = panel->findChild<QLineEdit*>("watermarkText");
+    auto* accept = panel->findChild<QToolButton*>("watermarkAccept");
+    auto* cancel = panel->findChild<QToolButton*>("watermarkCancel");
+    auto* remove = panel->findChild<QToolButton*>("watermarkRemove");
+    auto* custom = panel->findChild<QToolButton*>("watermarkCustom");
+    auto* red = panel->findChild<QToolButton*>("watermark_ef4444");
+    auto* hex = panel->findChild<QLineEdit*>("styleHex");
+    if (!text || !accept || !cancel || !remove || !custom || !red || !hex
+        || remove->isVisible() || image() == original || !text->hasSelectedText()) {
+        failures << "Watermark controls or initial preview";
+        return;
+    }
+    QKeyEvent letter(QEvent::KeyPress, Qt::Key_M, Qt::NoModifier, "m");
+    QApplication::sendEvent(text, &letter);
+    if (text->text() != "m" || tools->tool() != Tool::Watermark) failures << "Watermark triggered a tool shortcut";
+    text->clear();
+    if (accept->isEnabled() || image() != original) failures << "Empty watermark input";
+    text->setText("仅供内部使用");
+    red->click();
+    const auto preset = image();
+    custom->click();
+    if (!hex->isVisible() || image() != preset) failures << "Watermark color picker lost preview";
+    hex->selectAll();
+    QKeyEvent rgb(QEvent::KeyPress, 0, Qt::NoModifier, "#2862A2");
+    QApplication::sendEvent(hex, &rgb);
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(hex, &enter);
+    if (!text->isVisible() || image() == preset) failures << "Custom watermark color did not apply";
+    static constexpr struct { const char* name; int value; } sliders[] = {
+        {"watermarkFontSize", 21}, {"watermarkOpacity", 32}, {"watermarkAngle", -25}, {"watermarkSpacing", 60}
+    };
+    for (const auto& [name, value] : sliders) {
+        auto* slider = panel->findChild<QSlider*>(name);
+        if (!slider || !slider->isVisible()) { failures << "Missing watermark slider"; return; }
+        const auto before = image();
+        slider->setValue(value - 1);
+        if (before == image()) failures << QString("Watermark preview lag: %1").arg(name);
+        const auto pos = slider->rect().center();
+        QWheelEvent event(pos, slider->mapToGlobal(pos), {}, {0, 120}, Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QApplication::sendEvent(slider, &event);
+        if (slider->value() != value) failures << "Watermark wheel step";
+    }
+    const auto applied = image();
+    QApplication::sendEvent(text, &enter);
+    if (panel->isVisible() || tools->tool() != Tool::Select || image() != applied)
+        failures << "Enter did not commit the preview";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (image() != original) failures << "Watermark changes not grouped into one undo";
+    key(Qt::Key_Y, Qt::ControlModifier);
+    if (image() != applied) failures << "Watermark redo";
+    main->click();
+    if (!remove->isVisible() || text->text() != "仅供内部使用" || image() != applied)
+        failures << "Reopening lost watermark";
+    QApplication::processEvents();
+    overlay.grab().save("regression/watermark-style.png");
+    applied.save("regression/watermark-output.png");
+    text->setText("未提交的修改");
+    cancel->click();
+    if (image() != applied) failures << "Watermark cancellation";
+    key(Qt::Key_W);
+    remove->click();
+    if (image() != original || panel->isVisible()) failures << "Watermark removal";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (image() != applied) failures << "Watermark removal undo";
+    checkDestinations(overlay, settings, failures);
+    tools->toggle();
+    key(Qt::Key_W);
+    text->setText("内部资料");
+    const auto edited = image();
+    arrow->click();
+    if (panel->isVisible() || !item->isChecked() || !item->isVisible() || edited == applied || image() != edited)
+        failures << "Changing menu did not preserve the watermark";
+    overlay.dismissMenu();
+    overlay.clearSelection();
+    overlay.restoreSelection({113, 64, 734, 325});
+    if (image() != original) failures << "Watermark carried over to a new capture";
+}
+
 void checkOverlay(QStringList& failures)
 {
     Settings settings(Settings::defaultsDict());
@@ -1401,6 +1594,7 @@ int checkCaptureEditor()
     checkEditing(failures);
     checkDrawingLimits(failures);
     checkLayerPreview(failures);
+    checkWatermarks(failures);
     checkHighlights(failures);
     checkMosaicSizes(failures);
     checkRedaction(failures);
@@ -1408,6 +1602,7 @@ int checkCaptureEditor()
     checkEscape(failures);
     checkStyleMenu(failures);
     checkEffectMenu(failures);
+    checkWatermarkMenu(failures);
     checkArrowMenu(failures);
     checkOverlay(failures);
     QFile file("regression/editor-report.txt");
