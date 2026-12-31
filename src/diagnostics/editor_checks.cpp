@@ -5,6 +5,7 @@
 #include "capture/snip_session.h"
 #include "capture/toolbar.h"
 #include "capture/rendering/annotations.h"
+#include "capture/rendering/selection_geometry.h"
 #include "settings.h"
 #include "ui/theme/theme.h"
 
@@ -65,7 +66,8 @@ void checkSegments(QStringList& failures)
     for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
         for (auto tool : {Tool::Arrow, Tool::Line}) {
             Editor editor({640, 480}, scale);
-            editor.setCrop({40, 40, 560, 400});
+            // 线尾在选区外，线头在选区内，两端都应能直接调整。
+            editor.setCrop({180, 40, 420, 400});
             const QPoint tail(130, 140), tip(330, 140), reversed(100, 220);
             auto expect = [&](QPoint start, QPoint end) {
                 if (editor.marks().size() != 1 || editor.marks().first().start != start || editor.marks().first().end != end)
@@ -158,7 +160,8 @@ void checkTaperedArrow(QStringList& failures)
 void checkEditing(QStringList& failures)
 {
     const QRect crop(40, 50, 301, 201);
-    Editor editor({500, 400}, 1.5);
+    const QRect screen(0, 0, 500, 400);
+    Editor editor(screen.size(), 1.5);
     editor.setCrop(crop);
     const auto frame = crop.adjusted(-1, -1, 1, 1);
     for (const auto& grip : Capture::handles(frame)) {
@@ -205,8 +208,9 @@ void checkEditing(QStringList& failures)
         if (!editor.marks().isEmpty()) failures << "Object removal";
         editor.clearMarks();
     }
-    editor.setText(crop.bottomRight(), "abc", {Qt::red, 22}, false);
-    if (!editor.selected() || !crop.contains(editor.selected()->bounds(1.5))) failures << "Text overflow";
+    editor.setText(screen.bottomRight(), "abc", {Qt::red, 22}, false);
+    if (!editor.selected() || !screen.contains(editor.selected()->bounds(1.5))
+        || crop.intersects(editor.selected()->bounds(1.5))) failures << "Text did not fit the screen";
     const auto textAnchor = editor.marks().first().start;
     editor.previewSize(60);
     editor.previewSize(15);
@@ -217,10 +221,11 @@ void checkEditing(QStringList& failures)
     editor.setText({}, "line 1\nline 2", {}, true);
     if (editor.marks().size() != 1 || !editor.marks().first().text.contains('\n')) failures << "Text replacement";
     for (int n = 1; n <= 3; ++n) {
-        const QPoint point(80 + n * 50, 125);
+        const QPoint point(80 + n * 50, 310);
         editor.press(point, Tool::Number, {});
         editor.release(point, false);
-        if (!editor.selected() || editor.selected()->number != n) failures << "Number sequence";
+        if (!editor.selected() || editor.selected()->number != n || editor.selected()->start != point)
+            failures << "Number sequence or placement outside the crop";
     }
     editor.clearMarks();
     editor.undo();
@@ -261,38 +266,43 @@ void checkDrawingLimits(QStringList& failures)
             || output.pixel(170, 0) != qRgb(255, 0, 0)
             || output.pixel(crop.width() - 1, crop.height() - 1) != qRgb(0, 255, 255))
             failures << "Cannot paint the first or last pixel";
-        for (int y = 0; y < after.height(); ++y) {
-            for (int x = 0; x < after.width(); ++x) {
-                const QRgb expected = crop.contains(x, y) ? output.pixel(x - crop.x(), y - crop.y()) : before.pixel(x, y);
-                if (after.pixel(x, y) != expected) {
-                    failures << QString("Stroke crossed the canvas or preview differs at %1,%2 scale %3").arg(x).arg(y).arg(scale);
-                    return;
-                }
-            }
-        }
+        if (after.copy(crop) != output || after.pixel(212, crop.top() - 1) != SnapUi::OverlayColor::selection.rgb()
+            || after.pixel(crop.left() - 8, 180) == before.pixel(crop.left() - 8, 180))
+            failures << QString("Crossing stroke preview or selection border at %1x").arg(scale);
         editor.setCrop(shot.pixmap.rect());
         const auto expanded = preview();
-        if (expanded.pixel(212, crop.top() - 1) != qRgb(48, 48, 48)
-            || expanded.pixel(crop.left() - 1, 180) != qRgb(48, 48, 48)
-            || expanded.pixel(crop.right() + 1, 260) != qRgb(48, 48, 48))
-            failures << "Expanding the crop revealed previously clipped paint";
+        if (expanded.pixelColor(212, crop.top() - 1) != Qt::red
+            || expanded.pixel(crop.left() - 1, 180) == qRgb(48, 48, 48)
+            || expanded.pixelColor(crop.right() + 1, 260) != Qt::cyan
+            || expanded.copy(crop) != output)
+            failures << "Expanding the crop lost or shifted a stroke";
         editor.clearMarks();
         editor.setCrop(crop);
+        const QPoint nearEdge(crop.left() - Capture::selectionBorder(scale) - 1, 140);
+        editor.press(nearEdge, Tool::Pen, {Qt::red, 3});
+        editor.release({200, 140}, false);
+        if (editor.crop() != crop || !editor.selected() || editor.selected()->start != nearEdge)
+            failures << "Drawing just outside the border moved the frame";
+        editor.clearMarks();
         editor.press({210, 120}, Tool::Pen, {Qt::red, 8});
+        editor.drag({40, 120}, false);
         editor.drag({5, 120}, false);
         editor.drag({5, 300}, false);
+        editor.drag({40, 300}, false);
         editor.release({210, 300}, false);
         const auto stroke = preview();
         if (stroke.pixel(crop.left(), 210) != before.pixel(crop.left(), 210)
+            || stroke.pixel(5, 210) == before.pixel(5, 210)
             || stroke.pixel(crop.left(), 120) != qRgb(255, 0, 0))
             failures << "Outside mouse movement left a line on the edge";
         editor.clearMarks();
         editor.press({240, 125}, Tool::Marker, {Qt::yellow, 8});
         editor.release({240, 250}, false);
-        editor.nudge({-230, 0});
+        editor.nudge({-190, 0});
         editor.setStyle({Qt::yellow, 32});
-        if (preview().pixel(crop.left() - 12, 185) != before.pixel(crop.left() - 12, 185))
-            failures << "Widening a moved stroke leaked outside the crop";
+        if (preview().pixel(38, 185) == before.pixel(38, 185)
+            || editor.cursor({50, 185}, Tool::Select) != Qt::SizeAllCursor)
+            failures << "Widening a moved stroke lost its outside ink or hit area";
     }
 }
 
@@ -311,7 +321,7 @@ void checkLayerPreview(QStringList& failures)
         source.end();
         shot.pixmap.setDevicePixelRatio(scale);
         Editor editor(shot.pixmap.size(), scale);
-        editor.setCrop({50, 40, 412, 258});
+        editor.setCrop(partial);
         auto add = [&](Tool tool, QPoint start, QPoint end) {
             editor.press(start, tool, {QColor("#ed3f50"), tool == Tool::Marker || tool == Tool::Mosaic ? 22 : 5});
             editor.release(end, false);
@@ -323,6 +333,8 @@ void checkLayerPreview(QStringList& failures)
         fill.filled = true;
         editor.press({120, 232}, Tool::Rectangle, fill);
         editor.release({390, 267}, false);
+        if (!editor.hasPrivacy() || editor.crop() != partial) failures << "Crossing marks changed the crop";
+        editor.setCrop({50, 40, 412, 258});
         auto preview = [&] {
             QImage image(shot.pixmap.size(), QImage::Format_RGB32);
             image.setDevicePixelRatio(scale);
@@ -348,7 +360,7 @@ void checkLayerPreview(QStringList& failures)
         if (image.size() != partial.size() || image.pixel(0, 189 - partial.top()) != qRgb(255, 255, 255))
             failures << "Mosaic sampled the area outside the crop";
         editor.setCrop({470, 40, 125, 258});
-        if (preview().pixel(340, 92) != dimmed.pixel(340, 92)
+        if (editor.hasPrivacy() || preview().pixel(340, 92) != dimmed.pixel(340, 92)
             || Capture::renderImage(editor, shot).toImage() != shot.pixmap.copy(editor.crop()).toImage())
             failures << "Fully excluded annotations disappeared or were exported";
         editor.undo();
@@ -1635,6 +1647,79 @@ void checkOverlay(QStringList& failures)
         || boundary.pixel(300, crop.top()) != edgeOutput.pixel(300 - crop.left(), 0)
         || boundary.pixel(crop.left(), 149) != edgeOutput.pixel(0, 149 - crop.top()))
         failures << "Editor decorations obscured ink or the outside blue border";
+
+    // 换一块选区，在框外落笔，再把选区拖到这些标注上。
+    overlay.clearSelection();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const QRect initial(355, 58, 480, 340), movedFrame = initial.translated(-233, 0);
+    overlay.restoreSelection(initial);
+    const auto unmarked = output().toImage();
+    key(Qt::Key_G);
+    drag({160, 169}, {311, 277});
+    const auto light = overlay.grab().toImage();
+    if (light.pixelColor(190, 217).red() <= light.pixelColor(323, 217).red()
+        || output().toImage() != unmarked) failures << "Drawing an outside highlight affected the crop";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    key(Qt::Key_R);
+    drag({154, 169}, {285, 265});
+    hover({285, 265}, Qt::SizeFDiagCursor);
+    drag({285, 265}, {305, 277});
+    key(Qt::Key_V);
+    hover({220, 169}, Qt::SizeAllCursor);
+    drag({220, 169}, {226, 169});
+    key(Qt::Key_P);
+    drag({176, 263}, {279, 263});
+    key(Qt::Key_T);
+    const QPoint label(279, 111);
+    hover(label, Qt::IBeamCursor);
+    drag(label, label);
+    auto* note = overlay.findChild<QPlainTextEdit*>("captureText");
+    if (!note || !note->isVisible()) { failures << "Outside text input"; return; }
+    note->setPlainText("已复核");
+    QApplication::sendEvent(note, &enter);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    key(Qt::Key_V);
+    const auto onLabel = label + QPoint(6, 10);
+    drag(onLabel, onLabel);
+    mouse(QEvent::MouseButtonDblClick, onLabel);
+    note = overlay.findChild<QPlainTextEdit*>("captureText");
+    if (!note || note->toPlainText() != "已复核" || confirmed != 1) {
+        failures << "Double click on outside text did not reopen the label";
+        return;
+    }
+    QApplication::sendEvent(note, &enter);
+    if (overlay.selectionPixels() != initial || output().toImage() != unmarked)
+        failures << "Drawing or editing outside marks changed the selected area";
+    key(Qt::Key_A);
+    drag({420, 285}, {313, 249});
+    if (overlay.grab().toImage().pixelColor(313, 249) != Qt::white)
+        failures << "Missing outside arrow endpoint";
+    key(Qt::Key_M);
+    drag({244, 312}, {401, 338});
+    const auto guides = overlay.grab().toImage();
+    if (guides.pixelColor(244, 312) != Qt::white
+        || guides.pixel(initial.left() - 1, 312) != SnapUi::OverlayColor::selection.rgb())
+        failures << "Missing outside mosaic grip or covered selection border";
+    key(Qt::Key_V);
+    const auto partial = overlay.grab().toImage();
+    partial.save("regression/canvas-outside.png");
+    const auto partialImage = output().toImage();
+    if (!overlay.hasPrivacy() || partial.copy(initial).convertToFormat(partialImage.format()) != partialImage
+        || partialImage == unmarked)
+        failures << "Crossing arrow or mosaic preview differs from export";
+    const QPoint edge(initial.left() - 1, 147);
+    drag(edge, edge + movedFrame.topLeft() - initial.topLeft());
+    const auto full = overlay.grab().toImage();
+    full.save("regression/canvas-inside.png");
+    const auto result = output().toImage();
+    result.save("regression/canvas-output.png");
+    if (overlay.selectionPixels() != movedFrame || full.copy(movedFrame).convertToFormat(result.format()) != result
+        || full.pixelColor(160, 218) != QColor("#ef4444") || full.pixelColor(210, 263) != QColor("#ef4444")
+        || partial.pixelColor(160, 218).red() >= full.pixelColor(160, 218).red())
+        failures << "Moving the selection did not reveal outside marks at their original positions";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (overlay.selectionPixels() != initial || output().toImage() != partialImage)
+        failures << "Undoing the selection move changed crossing marks";
     overlay.hide();
 }
 } // namespace
