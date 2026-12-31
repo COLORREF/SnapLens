@@ -343,7 +343,12 @@ void SnipOverlay::keyPressEvent(QKeyEvent *event)
         if (!event->isAutoRepeat()) emit cancelled();
         return;
     }
-    if (m_state == Selected && (m_editor.busy() || m_text || m_toolbar->handleMenuKey(event) || editKey(event))) return;
+    if (m_state == Selected && m_editor.busy()) {
+        if (event->key() == Qt::Key_Space && !event->isAutoRepeat() && m_editor.setDrawingMove(true, m_cursorPixel))
+            updateEditCursor();
+        return;
+    }
+    if (m_state == Selected && (m_text || m_toolbar->handleMenuKey(event) || editKey(event))) return;
     if (event->key() == Qt::Key_Shift && !event->isAutoRepeat()) {
         m_colorShiftPending = m_colorFormatKey == QStringLiteral("Shift")
             && m_state != Selected && m_colorLabelEnabled
@@ -382,6 +387,10 @@ void SnipOverlay::keyPressEvent(QKeyEvent *event)
 
 void SnipOverlay::keyReleaseEvent(QKeyEvent *event)
 {
+    if (event->key() == Qt::Key_Space && !event->isAutoRepeat() && m_editor.setDrawingMove(false, m_cursorPixel)) {
+        updateEditCursor();
+        return;
+    }
     if (event->key() == Qt::Key_Shift && !event->isAutoRepeat()) {
         if (m_colorShiftPending && m_state != Selected && m_colorLabelEnabled) {
             m_colorFormat = m_colorFormat == QStringLiteral("rgb")

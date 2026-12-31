@@ -69,18 +69,20 @@ public:
     {
         if (m_tool == tool) return;
         m_tool = tool;
-        if (!isEffect(tool)) return;
+        if (!isEffect(tool) && !isBoxTool(tool)) return;
         if (tool == Tool::Watermark) {
             setObjectName("mark_watermark");
             setToolTip("水印（W） · 在选区内平铺文字");
         } else if (tool == Tool::Highlight) {
             setObjectName("mark_highlight");
             setToolTip("高亮（G） · 形状和遮罩不透明度");
-        } else {
+        } else if (tool == Tool::Mosaic) {
             setObjectName("mark_mosaic");
             setToolTip("马赛克（M） · 色块大小");
         }
         setAccessibleName(toolTip());
+        if (isBoxTool(tool))
+            setToolTip(toolTip() + "\n拖动框内或虚线边缘可移动，绘制时按住空格可平移");
         update();
     }
     void showStyle(bool target, const Style& style)

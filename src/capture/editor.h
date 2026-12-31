@@ -17,6 +17,7 @@ enum class ArrowStyle { Standard, Tapered };
 enum class Layer { Highlight, Annotation, Mosaic, Fill };
 
 constexpr bool isAreaShape(Tool tool) { return tool == Tool::Rectangle || tool == Tool::Ellipse; }
+constexpr bool isBoxTool(Tool tool) { return isAreaShape(tool) || tool == Tool::Mosaic || tool == Tool::Highlight; }
 constexpr bool canFill(Tool tool) { return isAreaShape(tool) || tool == Tool::Number; }
 
 struct Style {
@@ -64,7 +65,7 @@ struct Mark {
         if (tool == Tool::Mosaic) return Layer::Mosaic;
         return isAreaShape(tool) && style.filled ? Layer::Fill : Layer::Annotation;
     }
-    bool box() const { return isAreaShape(tool) || tool == Tool::Mosaic || tool == Tool::Highlight; }
+    bool box() const { return isBoxTool(tool); }
     QRegion fillRegion() const;
     QPainterPath highlightPath() const;
     bool segment() const { return tool == Tool::Line || tool == Tool::Arrow; }
@@ -103,6 +104,7 @@ public:
     void deselect() { m_previewMarks.clear(); m_selected = -1; }
     Qt::CursorShape cursor(QPoint point, Tool tool) const;
     bool press(QPoint point, Tool tool, Style style);
+    bool setDrawingMove(bool enabled, QPoint pointer);
     void drag(QPoint point, bool constrain);
     void release(QPoint point, bool constrain);
     void cancel();
@@ -126,7 +128,7 @@ private:
     int hit(QPoint point) const;
     Gesture endpointAt(QPoint point) const;
     bool movingEndpoint() const { return m_gesture == Gesture::MoveStart || m_gesture == Gesture::MoveEnd; }
-    bool onSelectedSegment(QPoint point, Tool tool) const;
+    int moveTarget(QPoint point, Tool tool) const;
     Qt::Edges markEdges(QPoint point) const;
     void moveMark(QPoint delta);
     void applyStyle(Mark& mark, Style style) const;
@@ -141,6 +143,8 @@ private:
     int m_selected = -1;
     Gesture m_gesture = Gesture::None;
     QPoint m_origin;
+    bool m_movingDraft = false;
+    QPoint m_drawOffset;
     QPoint m_directionOrigin;
     Qt::CursorShape m_endpointCursor = Qt::SizeHorCursor;
     Qt::Edges m_edges;

@@ -89,6 +89,13 @@ Qt::Edges edges(QRect box, QPoint point, int radius)
     return result;
 }
 
+bool insideOutline(const Mark& mark, QPoint point)
+{
+    if (!isAreaShape(mark.tool) || mark.style.filled || !dragBounds(mark.start, mark.end).contains(point))
+        return false;
+    return mark.tool == Tool::Rectangle || mark.fillRegion().contains(point);
+}
+
 QRect resize(QRect box, Qt::Edges grip, QPoint delta, QRect area)
 {
     const QPoint a = bounded(box.topLeft() + delta, area);
@@ -343,10 +350,28 @@ Editor::Gesture Editor::endpointAt(QPoint point) const
     return start < end ? Gesture::MoveStart : Gesture::MoveEnd;
 }
 
-bool Editor::onSelectedSegment(QPoint point, Tool tool) const
+int Editor::moveTarget(QPoint point, Tool tool) const
 {
     const auto* mark = selected();
-    return mark && mark->segment() && mark->tool == tool && hit(point) == m_selected;
+    if (tool == Tool::Select) {
+        // 选择工具先找实际可见的标注，空心框不能挡住框内的文字、线段等内容。
+        if (const int top = hit(point); top >= 0) return top;
+    } else {
+        // 绘图工具只直接操作当前选中的同类标注，其他位置可以继续绘制。
+        if (!mark || mark->tool != tool) return -1;
+        if (mark->segment()) return hit(point) == m_selected ? m_selected : -1;
+        if (!mark->box()) return -1;
+        if (mark->hit(point, m_scale)) return m_selected;
+    }
+    // 八个缩放手柄已单独命中。虚线框其余边缘和图形内部都可拖动。
+    if (mark && mark->box() && (edges(mark->bounds(m_scale), point, qRound(3 * m_scale))
+                               || insideOutline(*mark, point)))
+        return m_selected;
+    if (tool == Tool::Select) {
+        for (int i = int(marks().size()) - 1; i >= 0; --i)
+            if (insideOutline(marks()[i], point)) return i;
+    }
+    return -1;
 }
 
 Qt::Edges Editor::markEdges(QPoint point) const
@@ -364,6 +389,7 @@ Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
 {
     if (movingEndpoint()) return m_endpointCursor;
     if (m_gesture == Gesture::MoveMark) return Qt::SizeAllCursor;
+    if (m_gesture == Gesture::Draw) return m_movingDraft ? Qt::SizeAllCursor : Qt::CrossCursor;
     if (tool == Tool::Watermark) tool = Tool::Select;
     const auto frame = frameHit(crop(), m_screen, m_scale, point, tool == Tool::Select);
     if (frame.resize) return resizeCursor(frame.resize);
@@ -371,12 +397,8 @@ Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
     if (endpointAt(point) != Gesture::None) return segmentCursor(*selected());
     if (auto edge = markEdges(point)) return resizeCursor(edge);
     if (tool == Tool::Text) return Qt::IBeamCursor;
-    if (tool == Tool::Select) {
-        if (hit(point) >= 0) return Qt::SizeAllCursor;
-        return crop().contains(point) ? Qt::ArrowCursor : Qt::CrossCursor;
-    }
-    if (onSelectedSegment(point, tool)) return Qt::SizeAllCursor;
-    return Qt::CrossCursor;
+    if (moveTarget(point, tool) >= 0) return Qt::SizeAllCursor;
+    return tool == Tool::Select && crop().contains(point) ? Qt::ArrowCursor : Qt::CrossCursor;
 }
 
 bool Editor::press(QPoint point, Tool tool, Style style)
@@ -396,17 +418,21 @@ bool Editor::press(QPoint point, Tool tool, Style style)
         m_endpointCursor = segmentCursor(*selected());
     } else if ((m_edges = markEdges(point))) {
         m_gesture = Gesture::ResizeMark;
-    } else if (tool == Tool::Select || onSelectedSegment(point, tool)) {
-        if (tool == Tool::Select) m_selected = hit(point);
-        // 选择模式下优先编辑已有标注。框外空白交给覆盖层重新框选，框内空白只取消选择。
-        if (!selected()) return crop().contains(point);
+    } else if (const int target = moveTarget(point, tool); target >= 0) {
+        m_selected = target;
         m_gesture = Gesture::MoveMark;
+    } else if (tool == Tool::Select) {
+        // 选择模式下优先编辑已有标注。框外空白交给覆盖层重新框选，框内空白只取消选择。
+        deselect();
+        return crop().contains(point);
     } else {
         if (tool == Tool::Text) return false;
         m_gesture = Gesture::Draw;
     }
     m_before = m_scene;
     if (m_gesture == Gesture::Draw) {
+        m_movingDraft = false;
+        m_drawOffset = {};
         Mark mark{tool, style, point, point};
         if (tool == Tool::Highlight) {
             const int opacity = highlightOpacity();
@@ -429,6 +455,15 @@ void Editor::moveMark(QPoint delta)
     auto& mark = m_scene.marks[m_selected];
     const auto actual = motion(inkBounds(mark, m_scale), delta, m_screen);
     if (!actual.isNull()) mark.translate(actual);
+}
+
+bool Editor::setDrawingMove(bool enabled, QPoint pointer)
+{
+    if (m_gesture != Gesture::Draw || !selected()->box() || m_movingDraft == enabled) return false;
+    // Shift 约束或屏幕边缘可能让端点偏离鼠标，切换模式时保留偏移，避免框跳动。
+    m_drawOffset = selected()->end - pointer;
+    m_movingDraft = enabled;
+    return true;
 }
 
 void Editor::drag(QPoint point, bool constrain)
@@ -472,9 +507,12 @@ void Editor::drag(QPoint point, bool constrain)
             mark.start = rect.topLeft();
             mark.end = rect.bottomRight();
         }
+    } else if (m_movingDraft) {
+        moveMark(point + m_drawOffset - selected()->end);
+        m_origin = selected()->start;
     } else {
         auto& mark = m_scene.marks[m_selected];
-        point = bounded(point, m_screen);
+        point = bounded(point + m_drawOffset, m_screen);
         if (constrain && mark.box()) {
             const auto d = point - m_origin;
             const int side = qMin(qAbs(d.x()), qAbs(d.y()));
