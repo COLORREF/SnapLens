@@ -60,7 +60,7 @@ private:
     QPointer<WatermarkPopup> m_watermarkPopup;
     std::optional<Watermark> m_watermark;
     QRect m_selection;
-    QToolButton* m_toggle;
+    Button* m_toggle;
     QToolButton* m_undo;
     QToolButton* m_redo;
     QToolButton* m_delete;

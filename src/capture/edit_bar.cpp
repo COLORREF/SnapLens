@@ -48,16 +48,21 @@ bool isEffect(Tool tool)
 
 class EditBar::Button final : public QToolButton {
 public:
-    Button(Icon icon, const QString& hint, QWidget* parent, const QString& label = {})
-        : QToolButton(parent), m_icon(icon)
+    Button(Icon icon, const QString& hint, QWidget* parent)
+        : QToolButton(parent)
     {
-        setToolTip(hint);
-        setAccessibleName(hint);
+        setGlyph(icon, hint);
         setFocusPolicy(Qt::NoFocus);
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover);
-        setText(label);
-        setFixedSize(label.isEmpty() ? 32 : 40 + fontMetrics().horizontalAdvance(label), 32);
+        setFixedSize(32, 32);
+    }
+    void setGlyph(Icon icon, const QString& hint)
+    {
+        m_icon = icon;
+        setToolTip(hint);
+        setAccessibleName(hint);
+        update();
     }
     Tool tool() const { return m_tool; }
     void setTool(Tool tool)
@@ -109,11 +114,7 @@ protected:
             QFont icons("ElaAwesome");
             icons.setPixelSize(16);
             p.setFont(icons);
-            p.drawText(QRect(0, 0, 32, height()), Qt::AlignCenter, QChar(ushort(m_icon)));
-            if (!text().isEmpty()) {
-                p.setFont(font());
-                p.drawText(rect().adjusted(30, 0, -7, 0), Qt::AlignCenter, text());
-            }
+            p.drawText(rect(), Qt::AlignCenter, QChar(ushort(m_icon)));
         } else {
             p.translate(width() / 2., height() / 2.);
             if (isChecked()) p.rotate(180);
@@ -184,15 +185,19 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
     tools->addWidget(m_clear);
     tools->addStretch();
     rows->addLayout(tools);
-
-    hide();
 }
 
 void EditBar::addControls(QHBoxLayout* row)
 {
-    m_toggle = new Button(ElaIconType::PenToSquare, "展开或收起标注工具（E）", parentWidget(), "标注");
+    m_toggle = new Button(ElaIconType::Plus, {}, parentWidget());
     m_toggle->setObjectName("editCapture");
     m_toggle->setCheckable(true);
+    connect(m_toggle, &QToolButton::toggled, this, [this](bool expanded) {
+        m_toggle->setGlyph(expanded ? ElaIconType::Minus : ElaIconType::Plus,
+                           expanded ? "收起标注工具（E）" : "展开标注工具（E）");
+        setVisible(expanded);
+    });
+    m_toggle->setChecked(true);
     m_undo = new Button(ElaIconType::ArrowRotateLeft, "撤销（Ctrl+Z）", parentWidget());
     m_redo = new Button(ElaIconType::ArrowRotateRight, "重做（Ctrl+Y）", parentWidget());
     m_undo->setEnabled(false);
@@ -311,7 +316,6 @@ void EditBar::sync(const Editor& editor)
         button->setChecked(button->tool() == m_tool);
         button->showStyle(m_properties != Tool::Select && button->tool() == m_properties, m_current);
     }
-    setVisible(expanded());
     emit layoutChanged();
 }
 
