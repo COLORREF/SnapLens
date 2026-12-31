@@ -89,6 +89,8 @@ private:
     int m_selected = -1;
     Gesture m_gesture = Gesture::None;
     QPoint m_origin;
+    QPoint m_directionOrigin;
+    Qt::CursorShape m_endpointCursor = Qt::SizeHorCursor;
     Qt::Edges m_edges;
 };
 

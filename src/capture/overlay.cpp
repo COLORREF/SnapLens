@@ -197,6 +197,7 @@ void SnipOverlay::mouseMoveEvent(QMouseEvent *event)
         m_cursorPixel = (event->position() * dpr()).toPoint();
         if (m_editor.busy()) {
             m_editor.drag(m_cursorPixel, event->modifiers().testFlag(Qt::ShiftModifier));
+            if (m_editor.adjustingSegment()) updateEditCursor();
             if ((event->position() - m_anchor).manhattanLength() >= 2) m_toolbar->hide();
             update();
         } else {

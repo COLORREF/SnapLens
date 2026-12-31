@@ -78,6 +78,12 @@ QRect resize(QRect box, Qt::Edges grip, QPoint delta, QRect area)
     return box;
 }
 
+Qt::CursorShape segmentCursor(const Mark& mark)
+{
+    const auto span = mark.end - mark.start;
+    return qAbs(span.x()) >= qAbs(span.y()) ? Qt::SizeHorCursor : Qt::SizeVerCursor;
+}
+
 Qt::CursorShape resizeCursor(Qt::Edges e)
 {
     if (e == Qt::LeftEdge || e == Qt::RightEdge) return Qt::SizeHorCursor;
@@ -277,11 +283,12 @@ Qt::Edges Editor::markEdges(QPoint point) const
 
 Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
 {
-    if (movingEndpoint()) return Qt::ClosedHandCursor;
+    if (movingEndpoint()) return m_endpointCursor;
+    if (m_gesture == Gesture::MoveMark) return Qt::SizeAllCursor;
     const auto frame = frameHit(crop(), m_screen, m_scale, point);
     if (frame.resize) return resizeCursor(frame.resize);
     if (frame.move) return Qt::SizeAllCursor;
-    if (endpointAt(point) != Gesture::None) return Qt::OpenHandCursor;
+    if (endpointAt(point) != Gesture::None) return segmentCursor(*selected());
     if (auto edge = markEdges(point)) return resizeCursor(edge);
     if (!crop().contains(point)) return Qt::CrossCursor;
     if (tool == Tool::Text) return Qt::IBeamCursor;
@@ -301,6 +308,8 @@ bool Editor::press(QPoint point, Tool tool, Style style)
         m_gesture = frame.resize ? Gesture::ResizeCrop : Gesture::MoveCrop;
     } else if (const auto endpoint = endpointAt(point); endpoint != Gesture::None) {
         m_gesture = endpoint;
+        m_directionOrigin = point;
+        m_endpointCursor = segmentCursor(*selected());
     } else if ((m_edges = markEdges(point))) {
         m_gesture = Gesture::ResizeMark;
     } else if (!crop().contains(point)) {
@@ -364,6 +373,14 @@ void Editor::drag(QPoint point, bool constrain)
         const auto& original = m_before.marks.at(m_selected);
         auto& mark = m_scene.marks[m_selected];
         if (movingEndpoint()) {
+            // 按最近一段位移判断方向，转向不必越过按下位置。轻微抖动或斜向移动时保留原光标。
+            const auto motion = point - m_directionOrigin;
+            const int dx = qAbs(motion.x()), dy = qAbs(motion.y());
+            if (qMax(dx, dy) >= qRound(3 * m_scale)) {
+                if (qAbs(dx - dy) >= qRound(2 * m_scale))
+                    m_endpointCursor = dx > dy ? Qt::SizeHorCursor : Qt::SizeVerCursor;
+                m_directionOrigin = point;
+            }
             const bool start = m_gesture == Gesture::MoveStart;
             const QPoint anchor = start ? original.end : original.start;
             const QPoint target = (start ? original.start : original.end) + delta;
