@@ -4,6 +4,7 @@
 #include "capture/toolbar.h"
 #include "capture/rendering/annotations.h"
 #include "settings.h"
+#include "ui/theme/theme.h"
 
 #include <QApplication>
 #include <QDir>
@@ -113,6 +114,66 @@ void checkEditing(QStringList& failures)
     if (editor.marks().size() != 4) failures << "Clear undo";
     editor.redo();
     if (!editor.marks().isEmpty()) failures << "Clear redo";
+}
+
+void checkLayerPreview(QStringList& failures)
+{
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        ScreenShot shot;
+        shot.devicePixelRatio = scale;
+        shot.pixmap = QPixmap(640, 360);
+        shot.pixmap.fill(Qt::white);
+        const QRect partial(251, 40, 300, 258);
+        // 框外蓝色区域紧贴马赛克的裁剪边界，框内白色应保持不变。
+        QPainter source(&shot.pixmap);
+        source.fillRect(115, 160, partial.left() - 115, 60, Qt::blue);
+        source.fillRect(150, 160, 1, 60, Qt::white);
+        source.end();
+        shot.pixmap.setDevicePixelRatio(scale);
+        Editor editor(shot.pixmap.size(), scale);
+        editor.setCrop({50, 40, 412, 258});
+        auto add = [&](Tool tool, QPoint start, QPoint end) {
+            editor.press(start, tool, {QColor("#ed3f50"), 2});
+            editor.release(end, false);
+        };
+        add(Tool::Pen, {120, 92}, {390, 92});
+        add(Tool::Marker, {120, 132}, {390, 132});
+        add(Tool::Mosaic, {120, 160}, {390, 219});
+        add(Tool::Cover, {120, 232}, {390, 267});
+        auto preview = [&] {
+            QImage image(shot.pixmap.size(), QImage::Format_RGB32);
+            image.setDevicePixelRatio(scale);
+            QPainter p(&image);
+            Capture::drawSelection(p, shot, editor, editor.crop(), {}, {});
+            p.end();
+            return image;
+        };
+        const auto full = preview();
+        auto dimmed = full.copy();
+        dimmed.setDevicePixelRatio(1);
+        QPainter mask(&dimmed);
+        mask.fillRect(dimmed.rect(), SnapUi::OverlayColor::mask);
+        mask.end();
+        editor.setCrop(partial);
+        const auto frame = preview();
+        for (int y : {92, 132, 189, 248}) {
+            if (frame.pixel(150, y) != dimmed.pixel(150, y) || frame.pixel(340, y) != full.pixel(340, y)
+                || frame.pixel(partial.left(), y) != SnapUi::OverlayColor::selection.rgb())
+                failures << QString("Wrong annotation layer at %1x, row %2").arg(scale).arg(y);
+        }
+        const auto images = Capture::renderImages(editor, shot, Action::Pick | Action::Copy);
+        if (images.output.size() != partial.size() || images.recognition.size() != partial.size()
+            || images.output.toImage().pixel(0, 189 - partial.top()) != qRgb(255, 255, 255)
+            || images.recognition.toImage().pixel(0, 189 - partial.top()) != qRgb(255, 255, 255))
+            failures << "Mosaic sampled the area outside the crop";
+        editor.setCrop({470, 40, 125, 258});
+        if (preview().pixel(340, 92) != dimmed.pixel(340, 92)
+            || Capture::renderImages(editor, shot, Action::Copy).output.toImage() != shot.pixmap.copy(editor.crop()).toImage())
+            failures << "Fully excluded annotations disappeared or were exported";
+        editor.undo();
+        editor.undo();
+        if (preview() != full) failures << "Restoring crop changed annotations";
+    }
 }
 
 void checkRedaction(QStringList& failures)
@@ -316,6 +377,26 @@ void checkOverlay(QStringList& failures)
     drag(crop.center(), crop.center());
     mouse(QEvent::MouseButtonDblClick, crop.center());
     if (confirmed != 1 || overlay.selectionPixels() != crop) failures << "Double click changed crop";
+
+    key(Qt::Key_P);
+    mouse(QEvent::MouseButtonPress, {171, 269});
+    for (auto point : {QPoint(257, 269), QPoint(301, 262), QPoint(326, 292), QPoint(343, 268),
+                       QPoint(314, 257), QPoint(304, 290), QPoint(345, 283)})
+        mouse(QEvent::MouseMove, point);
+    mouse(QEvent::MouseButtonRelease, {401, 279});
+    key(Qt::Key_V);
+    const auto annotated = output().toImage();
+    mouse(QEvent::MouseButtonPress, {89, 224});
+    mouse(QEvent::MouseMove, {322, 224});
+    const auto during = overlay.grab().toImage();
+    mouse(QEvent::MouseButtonRelease, {322, 224});
+    const auto after = overlay.grab().toImage();
+    after.save("regression/layer-preview.png");
+    if (during.pixel(190, 269) != after.pixel(190, 269) || qRed(after.pixel(190, 269)) <= qGreen(after.pixel(190, 269))
+        || output().toImage() != annotated.copy(overlay.selectionPixels().translated(-crop.topLeft())))
+        failures << "Layer preview or output changed while dragging the frame";
+    drag({322, 224}, {89, 224});
+    if (output().toImage() != annotated) failures << "Moving the frame back lost a stroke";
     overlay.hide();
 }
 } // namespace
@@ -326,6 +407,7 @@ int checkCaptureEditor()
     QStringList failures;
     checkFrame(failures);
     checkEditing(failures);
+    checkLayerPreview(failures);
     checkRedaction(failures);
     checkSelectionRendering(failures);
     checkOverlay(failures);
