@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QLineF>
 #include <QList>
 #include <QPainterPath>
 #include <QPolygon>
@@ -10,10 +11,12 @@
 namespace Capture {
 
 enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic, Cover };
+enum class ArrowStyle { Standard, Tapered };
 
 struct Style {
     QColor color{239, 68, 68};
     int size = 0; // 逻辑像素，0 使用工具默认值
+    ArrowStyle arrow = ArrowStyle::Standard;
 };
 
 struct SizeRange { int minimum, initial, maximum; };
@@ -34,7 +37,11 @@ struct Mark {
     int width(qreal scale) const;
     QFont font(qreal scale) const;
     QRect bounds(qreal scale) const;
-    struct ArrowShape { QPointF shaftEnd; QPolygonF head; };
+    struct ArrowShape {
+        QLineF shaft; // 渐粗箭头的箭身包含在 fill 中，无需单独描线
+        QPolygonF fill;
+        QRectF bounds(qreal width) const;
+    };
     ArrowShape arrowShape(qreal scale) const;
     QPainterPath strokePath() const;
     bool hit(QPoint point, qreal scale) const;

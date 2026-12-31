@@ -9,6 +9,20 @@
 #include <algorithm>
 
 namespace Capture {
+
+void drawArrow(QPainter& p, const Mark& mark, qreal scale)
+{
+    const auto arrow = mark.arrowShape(scale);
+    if (arrow.fill.isEmpty()) return;
+    if (!arrow.shaft.isNull()) {
+        p.setPen(QPen(mark.style.color, mark.width(scale), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(arrow.shaft);
+    }
+    p.setBrush(mark.style.color);
+    p.setPen(Qt::NoPen);
+    p.drawPolygon(arrow.fill);
+}
+
 namespace {
 
 void drawMark(QPainter& p, const Mark& mark, qreal scale)
@@ -30,15 +44,9 @@ void drawMark(QPainter& p, const Mark& mark, qreal scale)
     case Tool::Line:
         p.drawLine(mark.start, mark.end);
         break;
-    case Tool::Arrow: {
-        const auto arrow = mark.arrowShape(scale);
-        if (arrow.head.isEmpty()) break;
-        p.drawLine(QPointF(mark.start), arrow.shaftEnd);
-        p.setBrush(color);
-        p.setPen(Qt::NoPen);
-        p.drawPolygon(arrow.head);
+    case Tool::Arrow:
+        drawArrow(p, mark, scale);
         break;
-    }
     case Tool::Pen:
     case Tool::Marker: {
         if (mark.points.size() < 2) {

@@ -1,7 +1,6 @@
 #include "editor.h"
 #include "rendering/selection_geometry.h"
 #include <QFontMetrics>
-#include <QLineF>
 #include <QPainterPath>
 #include <QPainterPathStroker>
 #include <cmath>
@@ -36,12 +35,13 @@ QPoint motion(QRect box, QPoint delta, QRect area)
 
 QRect inkBounds(const Mark& mark, qreal scale)
 {
+    if (mark.tool == Tool::Arrow)
+        return mark.arrowShape(scale).bounds(mark.width(scale)).toAlignedRect().intersected(mark.paintClip);
     auto bounds = mark.bounds(scale);
     if (mark.segment() || (mark.box() && !mark.privacy())) {
         const int r = (mark.width(scale) + 1) / 2;
         bounds = bounds.adjusted(-r, -r, r, r);
     }
-    if (mark.tool == Tool::Arrow) bounds |= mark.arrowShape(scale).head.boundingRect().toAlignedRect();
     return bounds.intersected(mark.paintClip);
 }
 
@@ -140,15 +140,35 @@ QRect Mark::bounds(qreal scale) const
     return points.boundingRect().adjusted(-radius, -radius, radius, radius).intersected(paintClip);
 }
 
+QRectF Mark::ArrowShape::bounds(qreal width) const
+{
+    if (shaft.isNull()) return fill.boundingRect();
+    const auto r = width / 2;
+    const auto stroke = QRectF(shaft.p1(), shaft.p2()).normalized().adjusted(-r, -r, r, r);
+    return stroke.united(fill.boundingRect());
+}
+
 Mark::ArrowShape Mark::arrowShape(qreal scale) const
 {
     const QLineF line(start, end);
     if (line.isNull()) return {};
     const QPointF unit = (line.p2() - line.p1()) / line.length();
+    const QPointF normal(-unit.y(), unit.x());
+    if (style.arrow == ArrowStyle::Tapered) {
+        // 用一个闭合轮廓画出细尾、渐宽的箭身和两翼，短箭头至少留出一半长度给箭身。
+        const qreal length = qMin(line.length() * .5, qMax(10 * scale, width(scale) * 4.4));
+        const QPointF base = line.p2() - length * unit;
+        const QPointF wing = normal * (length * .57);
+        const QPointF neck = normal * qMin(length * .285, width(scale) * 1.25);
+        const QPointF tail = normal * qMin(length * .05, scale * .5);
+        return {{}, {line.p1() + tail, base + neck, base + wing, line.p2(),
+                     base - wing, base - neck, line.p1() - tail}};
+    }
     const qreal length = qMin(line.length(), qMax(12 * scale, width(scale) * 4.5));
     const QPointF base = line.p2() - length * unit;
-    const QPointF wing = QPointF(-unit.y(), unit.x()) * length * .48;
-    return {base + unit * length * .28, {line.p2(), base + wing, base + unit * length * .22, base - wing}};
+    const QPointF wing = normal * length * .48;
+    return {{line.p1(), base + unit * length * .28},
+            {line.p2(), base + wing, base + unit * length * .22, base - wing}};
 }
 
 QPainterPath Mark::strokePath() const
@@ -168,7 +188,21 @@ QPainterPath Mark::strokePath() const
 bool Mark::hit(QPoint point, qreal scale) const
 {
     if (!paintClip.contains(point)) return false;
-    if (tool == Tool::Arrow && arrowShape(scale).head.containsPoint(point, Qt::OddEvenFill)) return true;
+    if (tool == Tool::Arrow) {
+        const auto fill = arrowShape(scale).fill;
+        if (fill.containsPoint(point, Qt::OddEvenFill)) return true;
+        if (style.arrow == ArrowStyle::Tapered) {
+            // 按轮廓扩展点击区域，避免在细尾旁边的空白处也能拖动箭头。
+            const qreal margin = 5 * scale;
+            if (!fill.boundingRect().adjusted(-margin, -margin, margin, margin).contains(point)) return false;
+            QPainterPath outline;
+            outline.addPolygon(fill);
+            outline.closeSubpath();
+            QPainterPathStroker stroker;
+            stroker.setWidth(2 * margin);
+            return stroker.createStroke(outline).contains(point);
+        }
+    }
     const QRect box = bounds(scale);
     if (privacy() || tool == Tool::Text || tool == Tool::Number) return box.contains(point);
     const int tolerance = qRound(5 * scale + width(scale) / 2.);
@@ -459,7 +493,8 @@ void Editor::nudge(QPoint delta)
 void Editor::setStyle(Style style)
 {
     if (!selected()) return;
-    if (selected()->style.size == style.size && selected()->style.color == style.color) return;
+    const auto& current = selected()->style;
+    if (current.size == style.size && current.color == style.color && current.arrow == style.arrow) return;
     remember(m_scene);
     auto& mark = m_scene.marks[m_selected];
     const auto oldInk = inkBounds(mark, m_scale);

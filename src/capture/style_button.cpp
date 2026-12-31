@@ -1,5 +1,6 @@
 #include "style_button.h"
 #include "style_color_editor.h"
+#include "rendering/annotations.h"
 #include "ui/theme/theme.h"
 #include "ui/widgets/settings_slider.h"
 #include "ui/widgets/surfaces.h"
@@ -15,6 +16,7 @@ const QColor accent(131, 211, 252);
 constexpr int panelWidth = 280;
 constexpr int margin = 14;
 constexpr int inner = panelWidth - 2 * margin;
+constexpr int arrowRow = 44;
 
 QFont panelFont()
 {
@@ -30,6 +32,37 @@ QString sizeTitle(Tool tool)
     if (tool == Tool::Text || tool == Tool::Number) return "字号";
     return "粗细";
 }
+
+class ArrowChoice final : public QToolButton {
+public:
+    ArrowChoice(ArrowStyle style, QWidget* parent) : QToolButton(parent), value(style)
+    {
+        const bool tapered = style == ArrowStyle::Tapered;
+        setObjectName(tapered ? "styleArrowTapered" : "styleArrowStandard");
+        setText(tapered ? "渐粗" : "标准");
+        setToolTip(tapered ? "渐粗箭头 · 尾部细，向前逐渐加宽" : "标准箭头 · 箭身等宽");
+        setAccessibleName(text() + "箭头");
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_Hover);
+        setFixedSize((inner - 8) / 2, 32);
+    }
+
+    const ArrowStyle value;
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto ink = isChecked() ? accent : QColor(Qt::white);
+        const auto background = underMouse() ? QColor("#49494b") : QColor("#38383a");
+        SnapUi::paintPanel(p, rect(), 5, isChecked() ? QColor(44, 78, 97) : background,
+                           isChecked() ? accent : QColor("#535356"));
+        drawArrow(p, Mark{Tool::Arrow, {ink, 3, value}, {15, 16}, {65, 16}}, 1.);
+        p.setPen(ink);
+        p.drawText(QRect(74, 0, 36, height()), Qt::AlignCenter, text());
+    }
+};
 
 class Chip final : public QToolButton {
 public:
@@ -82,6 +115,15 @@ public:
         setAttribute(Qt::WA_NoMousePropagation);
         setCursor(Qt::ArrowCursor);
         setFont(panelFont());
+        for (const auto style : {ArrowStyle::Standard, ArrowStyle::Tapered}) {
+            auto* choice = new ArrowChoice(style, this);
+            choice->move(margin + (choice->width() + 8) * m_arrows.size(), 12);
+            connect(choice, &QToolButton::clicked, this, [this, style] {
+                m_style.arrow = style;
+                apply();
+            });
+            m_arrows << choice;
+        }
         const QList<QPair<QString, QColor>> palette{
             {"红色", QColor("#ef4444")}, {"橙色", QColor("#ff922b")}, {"黄色", QColor("#ffdd38")},
             {"绿色", QColor("#30cf78")}, {"蓝色", QColor("#3297ff")}, {"紫色", QColor("#b685ff")},
@@ -89,10 +131,10 @@ public:
         for (const auto& [label, color] : palette) {
             auto* chip = new Chip(label, color, this);
             chip->setObjectName(color.isValid() ? "style_" + color.name().mid(1) : "styleCustom");
-            chip->move(margin + 28 * m_chips.size(), 32);
             connect(chip, &QToolButton::clicked, this, [this, c = color] {
-                if (c.isValid()) apply({c, m_style.size});
-                else editColor(true);
+                if (!c.isValid()) return editColor(true);
+                m_style.color = c;
+                apply();
             });
             m_chips << chip;
         }
@@ -105,10 +147,10 @@ public:
         connect(m_slider, &QSlider::sliderMoved, this, [this] { update(); });
         connect(m_slider, &QSlider::sliderReleased, this, [this] {
             m_dragging = false;
-            if (m_slider->sliderPosition() != m_style.size) apply({m_style.color, m_slider->sliderPosition()});
+            applySize(m_slider->sliderPosition());
         });
         connect(m_slider, &QSlider::valueChanged, this, [this](int value) {
-            if (!m_dragging && value != m_style.size) apply({m_style.color, value});
+            if (!m_dragging) applySize(value);
             update();
         });
 
@@ -116,7 +158,8 @@ public:
         connect(m_custom, &StyleColorEditor::cancelled, this, [this] { editColor(false); });
         connect(m_custom, &StyleColorEditor::accepted, this, [this](QColor color) {
             editColor(false);
-            apply({color, m_style.size});
+            m_style.color = color;
+            apply();
         });
         m_custom->hide();
         hide();
@@ -164,8 +207,9 @@ public:
         const int above = m_toolbar->y() - height() - 5;
         const int maxY = qMax(bounds.top(), bounds.bottom() + 1 - height());
         const bool fitsBelow = below <= maxY;
-        const bool fitsBothPages = m_tool == Tool::Mosaic || below + m_custom->height() <= bounds.bottom() + 1;
-        const bool preferBelow = fitsBelow && (fitsBothPages || m_toolbar->y() < m_custom->height() + 9);
+        const int taller = m_tool == Tool::Mosaic ? height() : qMax(optionsHeight(), m_custom->height());
+        const bool fitsBothPages = below + taller <= bounds.bottom() + 1;
+        const bool preferBelow = fitsBelow && (fitsBothPages || m_toolbar->y() < taller + 9);
         const int y = preferBelow || (above < bounds.top() && below - maxY < bounds.top() - above) ? below : above;
         move(x, qBound(bounds.top(), y, maxY));
         raise();
@@ -199,16 +243,23 @@ private:
         return QWidget::eventFilter(watched, event);
     }
 
-    void apply(Style style)
+    void applySize(int size)
     {
-        m_style = style;
-        refreshChips();
-        update();
-        emit m_button->changed(style);
+        if (size == m_style.size) return;
+        m_style.size = size;
+        apply();
     }
 
-    void refreshChips()
+    void apply()
     {
+        refreshChoices();
+        update();
+        emit m_button->changed(m_style);
+    }
+
+    void refreshChoices()
+    {
+        for (auto* choice : m_arrows) choice->setChecked(choice->value == m_style.arrow);
         bool preset = false;
         for (auto* chip : m_chips) {
             chip->setChecked(chip->value == m_style.color);
@@ -217,16 +268,27 @@ private:
         m_chips.last()->setChecked(!preset);
     }
 
+    int arrowOffset() const { return m_tool == Tool::Arrow ? arrowRow : 0; }
+
+    int optionsHeight() const
+    {
+        const int preview = m_tool == Tool::Text || m_tool == Tool::Number ? 80 :
+            m_tool == Tool::Marker || m_tool == Tool::Arrow ? 68 : 48;
+        return arrowOffset() + (m_tool == Tool::Mosaic ? 0 : 68) + (m_tool == Tool::Cover ? 0 : preview + 62);
+    }
+
     void arrange()
     {
         const bool colors = !custom() && m_tool != Tool::Mosaic;
         const bool size = !custom() && m_tool != Tool::Cover;
-        for (auto* chip : m_chips) chip->setVisible(colors);
-        refreshChips();
+        for (auto* choice : m_arrows) choice->setVisible(!custom() && m_tool == Tool::Arrow);
+        for (int i = 0; i < m_chips.size(); ++i) {
+            m_chips[i]->move(margin + 28 * i, 32 + arrowOffset());
+            m_chips[i]->setVisible(colors);
+        }
+        refreshChoices();
         m_slider->setVisible(size);
-        const int preview = m_tool == Tool::Text || m_tool == Tool::Number ? 80 : m_tool == Tool::Marker ? 68 : 48;
-        const int h = custom() ? m_custom->height() : (colors ? 68 : 0) + (size ? preview + 62 : 0);
-        setFixedSize(panelWidth, h);
+        setFixedSize(panelWidth, custom() ? m_custom->height() : optionsHeight());
         m_slider->setGeometry(margin - 7, height() - 36, inner + 14, 28);
         reposition();
         update();
@@ -253,13 +315,14 @@ private:
         SnapUi::paintPanel(p, rect(), 9, QColor(39, 39, 40), QColor(82, 82, 84));
         if (custom()) return;
         if (m_tool != Tool::Mosaic) {
+            const QRect header(margin, 8 + arrowOffset(), inner, 22);
             p.setPen(Qt::white);
-            p.drawText(QRect(margin, 8, inner, 22), Qt::AlignVCenter, "颜色");
+            p.drawText(header, Qt::AlignVCenter, "颜色");
             p.setPen(QColor("#cccccf"));
-            p.drawText(QRect(margin, 8, inner, 22), Qt::AlignVCenter | Qt::AlignRight, m_style.color.name().toUpper());
+            p.drawText(header, Qt::AlignVCenter | Qt::AlignRight, m_style.color.name().toUpper());
         }
         if (m_tool == Tool::Cover) return;
-        const int y = m_tool == Tool::Mosaic ? 8 : 68;
+        const int y = m_tool == Tool::Mosaic ? 8 : 68 + arrowOffset();
         const int size = m_slider->sliderPosition();
         p.setPen(Qt::white);
         p.drawText(QRect(margin, y, inner, 21), Qt::AlignVCenter, sizeTitle(m_tool));
@@ -279,6 +342,17 @@ private:
         if (dark) SnapUi::paintPanel(p, area, 5, QColor("#eeeeee"), Qt::transparent);
         auto ink = m_style.color;
         if (marker) ink.setAlpha(90);
+        if (m_tool == Tool::Arrow) {
+            // 按同一长度比较两种箭型。粗箭头整体等比缩放，确保两翼完整可见。
+            const Mark arrow{Tool::Arrow, {ink, size, m_style.arrow}, {0, 0}, {300, 0}};
+            const auto bounds = arrow.arrowShape(1.).bounds(size);
+            const qreal zoom = qMin((area.width() - 8) / bounds.width(), (area.height() - 6) / bounds.height());
+            p.translate(QRectF(area).center());
+            p.scale(zoom, zoom);
+            p.translate(-bounds.center());
+            drawArrow(p, arrow, 1.);
+            return;
+        }
         if (m_tool == Tool::Text || m_tool == Tool::Number) {
             p.setPen(ink);
             p.setFont(Mark{m_tool, {ink, size}}.font(1));
@@ -296,6 +370,7 @@ private:
 
     StyleButton* m_button;
     QWidget* m_toolbar;
+    QList<ArrowChoice*> m_arrows;
     QList<Chip*> m_chips;
     QSlider* m_slider;
     StyleColorEditor* m_custom;
@@ -339,7 +414,8 @@ void StyleButton::sync(Tool tool, Style style)
     }
     const auto label = tool == Tool::Cover ? QString("颜色") :
         QString("%1 %2 px").arg(sizeTitle(tool)).arg(style.size);
-    const auto hint = tool != Tool::Mosaic && tool != Tool::Cover ? "颜色和" + label : label;
+    const auto hint = tool == Tool::Arrow ? (style.arrow == ArrowStyle::Tapered ? "渐粗箭头 · " : "标准箭头 · ") + label :
+        tool != Tool::Mosaic && tool != Tool::Cover ? "颜色和" + label : label;
     setToolTip(hint);
     setAccessibleName(hint);
     update();
