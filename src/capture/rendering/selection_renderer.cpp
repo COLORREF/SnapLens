@@ -1,6 +1,7 @@
 #include "selection_renderer.h"
 #include "annotations.h"
 #include "selection_geometry.h"
+#include "capture/editor.h"
 #include "capture/screen_capture.h"
 #include "ui/theme/theme.h"
 
@@ -20,6 +21,37 @@ void fillAround(QPainter& p, const QRect& outer, const QRect& inner, const QColo
     p.fillRect(outer.x(), inner.bottom() + 1, outer.width(), outer.bottom() - inner.bottom(), color);
     p.fillRect(outer.x(), inner.y(), inner.left() - outer.left(), inner.height(), color);
     p.fillRect(inner.right() + 1, inner.y(), outer.right() - inner.right(), inner.height(), color);
+}
+
+void drawOutsideMask(QPainter& p, const Editor& editor, const QRect& screen, const QRect& frame)
+{
+    const auto mask = SnapUi::OverlayColor::mask;
+    const int opacity = editor.highlightOpacity();
+    QPainterPath lights;
+    lights.setFillRule(Qt::WindingFill);
+    if (opacity > 0) {
+        for (const auto& mark : editor.marks()) {
+            if (mark.layer() == Layer::Highlight && !frame.contains(dragBounds(mark.start, mark.end)))
+                lights.addPath(mark.highlightPath());
+        }
+    }
+    if (lights.isEmpty()) {
+        fillAround(p, screen, frame, mask);
+        return;
+    }
+
+    // 亮区靠与周围的明暗差显形。只减弱框外亮区的蒙层，始终保留一部分暗色提示。
+    // 在已合成的画面上处理，不重画底图，以免覆盖笔迹或露出已遮挡的内容。
+    auto dimmed = mask;
+    dimmed.setAlphaF(mask.alphaF() * (1. - .75 * opacity / 100.));
+    QPainterPath area;
+    area.addRect(QRectF(screen));
+    p.save();
+    p.setClipRegion(QRegion(screen).subtracted(frame), Qt::IntersectClip);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.fillPath(area.subtracted(lights), mask);
+    p.fillPath(lights, dimmed);
+    p.restore();
 }
 
 void drawBorder(QPainter& p, const QRect& frame, qreal scale, const QColor& color)
@@ -54,7 +86,7 @@ void drawSelection(QPainter& painter, const ScreenShot& shot, const Editor& edit
     const QRect screen = shot.pixmap.rect();
     painter.drawPixmap(screen, shot.pixmap, screen);
     drawAnnotationLayer(painter, editor, shot, frame);
-    fillAround(painter, screen, frame, SnapUi::OverlayColor::mask);
+    drawOutsideMask(painter, editor, screen, frame);
     drawCrosshair(painter, screen, cross, style);
     // frame 就是输出的像素矩形。描边只画在它外面，贴屏部分由绘图设备裁掉。
     const int line = selectionBorder(shot.dpr());

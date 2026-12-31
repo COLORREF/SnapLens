@@ -51,7 +51,8 @@ void drawHighlight(QPainter& p, const Editor& editor, const QRect& frame)
     for (const auto& mark : editor.marks()) {
         if (mark.layer() != Layer::Highlight) continue;
         const auto light = mark.highlightPath();
-        if (light.intersects(QRectF(frame))) lights.addPath(light);
+        // 仅贴着选区外沿没有可导出的亮区像素，不能因此压暗整张截图。
+        if (light.boundingRect().intersects(frame) && light.intersects(QRectF(frame))) lights.addPath(light);
     }
     if (lights.isEmpty()) return;
     QPainterPath area;
