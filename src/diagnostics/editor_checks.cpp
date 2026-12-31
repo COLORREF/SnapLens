@@ -57,6 +57,64 @@ void checkFrame(QStringList& failures)
     }
 }
 
+void checkSegments(QStringList& failures)
+{
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        for (auto tool : {Tool::Arrow, Tool::Line}) {
+            Editor editor({640, 480}, scale);
+            editor.setCrop({40, 40, 560, 400});
+            const QPoint tail(130, 140), tip(330, 140), reversed(100, 220);
+            auto expect = [&](QPoint start, QPoint end) {
+                if (editor.marks().size() != 1 || editor.marks().first().start != start || editor.marks().first().end != end)
+                    failures << "Segment edit changed the wrong endpoint or added a mark";
+            };
+            editor.press(tail, tool, {});
+            editor.release(tip, false);
+            const QPoint offset(0, qRound(5 * scale));
+            editor.press(tip + offset, tool, {});
+            editor.drag(tail + offset, false);
+            editor.release(reversed + offset, false);
+            expect(tail, reversed);
+            editor.press(tail, Tool::Select, {});
+            editor.release(reversed, false);
+            expect(tail, reversed);
+            editor.undo();
+            expect(tail, tip);
+            editor.redo();
+            expect(tail, reversed);
+            editor.press(reversed, Tool::Select, {});
+            editor.release(reversed, false);
+            editor.press(tail, Tool::Select, {});
+            editor.release({214, 310}, true);
+            if (!editor.selected() || editor.selected()->end != reversed
+                || editor.selected()->start.x() - reversed.x() != editor.selected()->start.y() - reversed.y())
+                failures << "Shift did not lock the tail around the fixed tip";
+
+            editor.clearMarks();
+            editor.press(tail, tool, {});
+            editor.release(tail + QPoint(5, 0), false);
+            editor.press(tail + QPoint(4, 0), tool, {});
+            editor.release(tip - QPoint(1, 0), false);
+            expect(tail, tip);
+            const auto center = (tail + tip) / 2;
+            const QPoint delta(20, 30);
+            editor.press(center, tool, {});
+            editor.release(center + delta, false);
+            expect(tail + delta, tip + delta);
+            editor.press(tip + delta, tool, {});
+            editor.drag({40, 40}, false);
+            editor.cancel();
+            expect(tail + delta, tip + delta);
+        }
+    }
+    Editor editor({640, 480}, 1.);
+    editor.setCrop({40, 40, 560, 400});
+    editor.press({100, 180}, Tool::Arrow, {Qt::red, 20});
+    editor.release({400, 180}, false);
+    if (editor.cursor({320, 215}, Tool::Arrow) != Qt::SizeAllCursor)
+        failures << "Wide arrowhead outside shaft was not draggable";
+}
+
 void checkEditing(QStringList& failures)
 {
     const QRect crop(40, 50, 301, 201);
@@ -524,7 +582,40 @@ void checkOverlay(QStringList& failures)
     drag({151, 229}, {151, 229});
     drag({385, 175}, {385, 175});
     key(Qt::Key_A);
-    drag({628, 308}, {538, 254});
+    const QPoint tail(628, 308), tip(538, 254), moved(728, 348);
+    drag(tail, tip);
+    const auto arrow = output().toImage();
+    hover(tip, Qt::OpenHandCursor);
+    hover((tail + tip) / 2, Qt::SizeAllCursor);
+    hover({tail.x(), tip.y()}, Qt::CrossCursor);
+    hover(tail, Qt::OpenHandCursor);
+    mouse(QEvent::MouseButtonPress, tail);
+    if (overlay.cursor().shape() != Qt::ClosedHandCursor) failures << "Endpoint press cursor";
+    mouse(QEvent::MouseMove, moved);
+    if (overlay.cursor().shape() != Qt::ClosedHandCursor) failures << "Endpoint drag cursor";
+    mouse(QEvent::MouseButtonRelease, moved);
+    if (overlay.cursor().shape() != Qt::OpenHandCursor) failures << "Endpoint release cursor";
+    const auto preview = overlay.grab().toImage();
+    preview.save("regression/arrow-preview.png");
+    const auto exported = output().toImage();
+    const QRect area = QRect(tip, moved).adjusted(-8, -8, 8, 8);
+    int grips = 0;
+    for (int y = area.top(); y <= area.bottom(); ++y) {
+        for (int x = area.left(); x <= area.right(); ++x) {
+            const QPoint at(x, y);
+            if (preview.pixel(at) == exported.pixel(at - crop.topLeft())) continue;
+            if ((at - tip).manhattanLength() <= 8) grips |= 1;
+            else if ((at - moved).manhattanLength() <= 8) grips |= 2;
+            else grips |= 4;
+        }
+    }
+    if (grips != 3) failures << "Arrow selection should show only two endpoint grips";
+    key(Qt::Key_V);
+    hover(moved, Qt::OpenHandCursor);
+    drag(moved, tail);
+    if (output().toImage() != arrow) failures << "Dragging back did not restore the arrow";
+    key(Qt::Key_Escape);
+    hover(tail, Qt::SizeAllCursor);
     key(Qt::Key_T);
     hover(border, Qt::SizeAllCursor);
     drag(border, border + QPoint(4, 5));
@@ -619,6 +710,7 @@ int checkCaptureEditor()
     QDir().mkpath("regression");
     QStringList failures;
     checkFrame(failures);
+    checkSegments(failures);
     checkEditing(failures);
     checkDrawingLimits(failures);
     checkLayerPreview(failures);
