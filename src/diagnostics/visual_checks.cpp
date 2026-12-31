@@ -574,7 +574,7 @@ int checkCaptureResults()
     if (ocrB || a || newest || !results.windows().isEmpty()) return fail("Shutdown leaked a result window");
     settings.ai_confirm_before_translate = false;
     results.showTranslation(first, true);
-    if (results.windows().size() != 1 || !results.windows().first()->windowTitle().contains("已保留遮挡")
+    if (results.windows().size() != 1 || results.windows().first()->windowTitle().contains("已保留遮挡")
         || !waitFor([&] { return server.hasPendingConnections() || !results.isBusy(); }) || server.hasPendingConnections())
         return fail("Redacted translation skipped manual review");
     results.closeAll();

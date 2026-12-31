@@ -179,8 +179,8 @@ SnipToolbar::SnipToolbar(double opacity, QWidget* parent, Capture::Plan plan)
     if (!plan.confirm.testFlag(Action::Save))
         layout->addWidget(makeButton(ElaIconType::FloppyDisk, Action::Save, "仅保存到默认目录（Ctrl+S）"));
     layout->addWidget(makeButton(ElaIconType::Thumbtack, Action::Pin, "钉图置顶"));
-    layout->addWidget(makeButton(ElaIconType::Language, Action::Translate, "在独立窗口翻译截图（仅保留遮挡）"));
-    layout->addWidget(makeButton(ElaIconType::Text, Action::Ocr, "在独立窗口识别文字（OCR，仅保留遮挡）"));
+    layout->addWidget(makeButton(ElaIconType::Language, Action::Translate, "在独立窗口翻译截图"));
+    layout->addWidget(makeButton(ElaIconType::Text, Action::Ocr, "在独立窗口识别文字（OCR）"));
     layout->addWidget(makeSeparator());
     layout->addWidget(makeButton(ElaIconType::Xmark, Action::Cancel, "取消截图（Esc）"));
 }

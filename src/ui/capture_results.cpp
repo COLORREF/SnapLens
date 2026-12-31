@@ -65,8 +65,6 @@ void CaptureResults::open(const Capture& capture, bool resumed)
         // 补齐配置后只恢复草稿，避免将积压的截图自动发送给新配置的服务。
         const bool automatic = !resumed && !capture.redacted && !m_settings->ai_confirm_before_translate;
         auto* window = new TranslateWindow(capture.image, m_settings, automatic, m_notify);
-        if (capture.redacted)
-            window->setWindowTitle(window->windowTitle() + " · 已保留遮挡，请核对后翻译");
         connect(window, &TranslateWindow::settingsRequested, this, &CaptureResults::settingsRequested);
         showWindow(window, capture.number);
     }

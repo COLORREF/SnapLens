@@ -6,7 +6,6 @@
 
 class QHBoxLayout;
 class QToolButton;
-class QLabel;
 
 namespace Capture {
 enum class Command { Undo, Redo, Delete, Clear };
@@ -44,7 +43,5 @@ private:
     QToolButton* m_redo;
     QToolButton* m_delete;
     QToolButton* m_clear;
-    QWidget* m_rows;
-    QLabel* m_note;
 };
 } // namespace Capture

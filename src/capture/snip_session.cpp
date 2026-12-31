@@ -187,22 +187,19 @@ void SnipSession::onAction(Capture::Actions actions)
         return;
     }
 
-    // 一次确认可以同时送入功能页和导出。两份图都已在像素上应用遮挡。
-    const auto images = m_activeOverlay->images(actions);
+    // 所有去向共享同一份最终截图，包括普通标注、马赛克和填充。
+    const auto image = m_activeOverlay->image();
+    const bool redacted = m_activeOverlay->hasPrivacy();
     const auto& shot = m_activeOverlay->m_shot;
-    if (!images.recognition.isNull() || !images.output.isNull())
+    if (!image.isNull())
         emit regionConfirmed({shot.screen, shot.pixmap.size(), shot.dpr(), m_activeOverlay->selectionPixels()});
     close();
-
-    if (!images.recognition.isNull()) {
-        if (actions.testFlag(Action::Pick)) emit imagePicked(images.recognition);
-        if (actions == Action::Translate) emit translateRequested(images.recognition, images.redacted);
-        if (actions == Action::Ocr) emit ocrRequested(images.recognition);
-    }
-    if (!images.output.isNull()) {
-        if (actions == Action::Pin) emit pinRequested(images.output);
-        else emit outputRequested(images.output, actions);
-    }
+    if (image.isNull()) return;
+    if (actions.testFlag(Action::Pick)) emit imagePicked(image);
+    if (actions == Action::Translate) emit translateRequested(image, redacted);
+    if (actions == Action::Ocr) emit ocrRequested(image);
+    if (actions == Action::Pin) emit pinRequested(image);
+    if (actions & (Action::Copy | Action::Save | Action::SaveAs)) emit outputRequested(image, actions);
 }
 
 // ============================================================================

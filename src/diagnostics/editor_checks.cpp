@@ -21,7 +21,6 @@
 namespace {
 using Capture::Editor;
 using Capture::Tool;
-using Capture::Action;
 using Capture::ArrowStyle;
 
 void checkFrame(QStringList& failures)
@@ -136,21 +135,19 @@ void checkTaperedArrow(QStringList& failures)
         const QPoint tail(50, 170), tip(590, 170);
         editor.press(tail, Tool::Arrow, {Qt::red, 16, ArrowStyle::Tapered});
         editor.release(tip, false);
-        const auto images = Capture::renderImages(editor, shot, Action::Copy | Action::Ocr);
-        const auto image = images.output.toImage();
+        const auto image = Capture::renderImage(editor, shot).toImage();
         const QPoint nearTail(80, 187), front(426, 184);
         if (image.pixelColor(nearTail) != Qt::white || image.pixelColor(front) != Qt::red
-            || images.recognition.toImage() != shot.pixmap.toImage()
             || editor.cursor(nearTail, Tool::Arrow) != Qt::CrossCursor
             || editor.cursor(front, Tool::Arrow) != Qt::SizeAllCursor)
-            failures << "Tapered shaft paint, hit area or recognition image";
+            failures << "Tapered shaft paint or hit area";
         editor.press(tip, Tool::Arrow, {});
         editor.release({50, 72}, false);
         if (!editor.selected() || editor.selected()->start != tail || editor.selected()->style.arrow != ArrowStyle::Tapered
             || !editor.selected()->hit({50, 100}, scale) || editor.selected()->hit({85, 157}, scale))
             failures << "Rotating and shortening a tapered arrow";
         editor.undo();
-        if (Capture::renderImages(editor, shot, Action::Save).output.toImage() != image)
+        if (Capture::renderImage(editor, shot).toImage() != image)
             failures << "Undo tapered endpoint";
     }
 }
@@ -246,7 +243,7 @@ void checkDrawingLimits(QStringList& failures)
         editor.press({crop.right(), 210}, Tool::Rectangle, {Qt::cyan, 8});
         editor.release({290, crop.bottom()}, false);
         const auto after = preview();
-        const auto output = Capture::renderImages(editor, shot, Action::Copy).output.toImage();
+        const auto output = Capture::renderImage(editor, shot).toImage();
         if (output.size() != crop.size() || output.pixel(0, 90) == qRgb(48, 48, 48)
             || output.pixel(170, 0) != qRgb(255, 0, 0)
             || output.pixel(crop.width() - 1, crop.height() - 1) != qRgb(0, 255, 255))
@@ -331,14 +328,12 @@ void checkLayerPreview(QStringList& failures)
                 || frame.pixel(partial.left() - 1, y) != SnapUi::OverlayColor::selection.rgb())
                 failures << QString("Wrong annotation layer at %1x, row %2").arg(scale).arg(y);
         }
-        const auto images = Capture::renderImages(editor, shot, Action::Pick | Action::Copy);
-        if (images.output.size() != partial.size() || images.recognition.size() != partial.size()
-            || images.output.toImage().pixel(0, 189 - partial.top()) != qRgb(255, 255, 255)
-            || images.recognition.toImage().pixel(0, 189 - partial.top()) != qRgb(255, 255, 255))
+        const auto image = Capture::renderImage(editor, shot).toImage();
+        if (image.size() != partial.size() || image.pixel(0, 189 - partial.top()) != qRgb(255, 255, 255))
             failures << "Mosaic sampled the area outside the crop";
         editor.setCrop({470, 40, 125, 258});
         if (preview().pixel(340, 92) != dimmed.pixel(340, 92)
-            || Capture::renderImages(editor, shot, Action::Copy).output.toImage() != shot.pixmap.copy(editor.crop()).toImage())
+            || Capture::renderImage(editor, shot).toImage() != shot.pixmap.copy(editor.crop()).toImage())
             failures << "Fully excluded annotations disappeared or were exported";
         editor.undo();
         editor.undo();
@@ -367,15 +362,11 @@ void checkRedaction(QStringList& failures)
         editor.release({380, 90}, false);
         editor.deselect();
         editor.nudge({1, 0});
-        const auto images = Capture::renderImages(editor, shot, Action::Pick | Action::Copy | Action::Save);
-        const auto& clean = images.recognition;
-        const auto& edited = images.output;
-        const auto image = clean.toImage();
-        if (!editor.hasPrivacy() || clean.size() != crop.size() || clean.devicePixelRatio() != scale
+        const auto image = Capture::renderImage(editor, shot).toImage();
+        if (!editor.hasPrivacy() || image.size() != crop.size() || image.devicePixelRatio() != scale
             || image.pixelColor(mask.topLeft() - editor.crop().topLeft()) != Qt::black
             || image.pixelColor(mask.bottomRight() - editor.crop().topLeft()) != Qt::black
-            || image.pixelColor(QPoint(240, 90) - editor.crop().topLeft()) != Qt::white
-            || edited.toImage().pixelColor(QPoint(240, 90) - editor.crop().topLeft()) != Qt::red)
+            || image.pixelColor(QPoint(240, 90) - editor.crop().topLeft()) != Qt::red)
             failures << "Incorrect mask or annotation layers";
         auto secret = shot.pixmap.toImage();
         secret.setDevicePixelRatio(1);
@@ -384,10 +375,7 @@ void checkRedaction(QStringList& failures)
         paint.end();
         shot.pixmap = QPixmap::fromImage(secret);
         shot.pixmap.setDevicePixelRatio(scale);
-        if (Capture::renderImages(editor, shot, Action::Translate).recognition.toImage() != image
-            || Capture::renderImages(editor, shot, Action::Ocr).recognition.toImage() != image
-            || Capture::renderImages(editor, shot, Action::Pin).output.toImage() != edited.toImage()
-            || Capture::renderImages(editor, shot, Action::SaveAs).output.toImage() != edited.toImage())
+        if (Capture::renderImage(editor, shot).toImage() != image)
             failures << "Covered pixels leaked through mosaic";
         const CaptureArea area{shot.screen, shot.pixmap.size(), scale, editor.crop()};
         if (!area.matches(shot)) failures << "Same screen cannot repeat";
@@ -460,7 +448,7 @@ void checkStyleMenu(QStringList& failures)
                           type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(widget, &event);
     };
-    auto image = [&] { return overlay.images(Action::Copy).output.toImage(); };
+    auto image = [&] { return overlay.image().toImage(); };
     if (!contained() || slider->value() != 3 || !slider->isVisible() || bar->height() > 94)
         failures << "Initial style menu geometry or default width";
     slider->setValue(12);
@@ -618,7 +606,7 @@ void checkArrowMenu(QStringList& failures)
     if (!overlay.rect().contains(menu->geometry()) || menu->geometry().intersects(bar->geometry()))
         failures << "Arrow menu clipped or overlapping toolbar";
     overlay.grab().save("regression/tapered-preview.png");
-    auto output = [&] { return overlay.images(Action::Copy).output.toImage(); };
+    auto output = [&] { return overlay.image().toImage(); };
     const auto before = output();
     standard->click();
     if (before == output() || !standard->isChecked() || tapered->isChecked())
@@ -682,9 +670,8 @@ void checkOverlay(QStringList& failures)
     rectangle->click();
     drag({392, 175}, {541, 269});
     const auto original = shot.pixmap.copy(crop).toImage();
-    auto output = [&] { return overlay.images(Action::Copy).output; };
-    if (output().toImage() == original || overlay.images(Action::Ocr).recognition.toImage() != original)
-        failures << "Rectangle in recognition image or missing from output";
+    auto output = [&] { return overlay.image(); };
+    if (output().toImage() == original) failures << "Missing rectangle in the composed image";
     key(Qt::Key_Delete);
     if (output().toImage() != original) failures << "Delete shortcut";
     key(Qt::Key_Z, Qt::ControlModifier);
@@ -767,9 +754,7 @@ void checkOverlay(QStringList& failures)
     if (output().toImage() != withText) failures << "Escape committed the unfinished stroke";
     key(Qt::Key_B);
     drag({245, 311}, {420, 338});
-    const auto translation = overlay.images(Action::Translate);
-    if (!translation.redacted || !translation.output.isNull()
-        || translation.recognition.toImage().pixelColor(QPoint(262, 320) - crop.topLeft()) != Qt::black)
+    if (!overlay.hasPrivacy() || output().toImage().pixelColor(QPoint(262, 320) - crop.topLeft()) != Qt::black)
         failures << "Cover shortcut";
     key(Qt::Key_A);
     QApplication::processEvents();

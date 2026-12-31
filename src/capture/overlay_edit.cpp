@@ -76,9 +76,9 @@ void SnipOverlay::restoreSelection(const QRect& pixels)
     enterSelected(logical.toAlignedRect().intersected(rect()), pixels);
 }
 
-Capture::Images SnipOverlay::images(Capture::Actions actions) const
+QPixmap SnipOverlay::image() const
 {
-    return Capture::renderImages(m_editor, m_shot, actions);
+    return Capture::renderImage(m_editor, m_shot);
 }
 
 void SnipOverlay::confirm(Capture::Actions actions)

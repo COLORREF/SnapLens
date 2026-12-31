@@ -115,7 +115,7 @@ void checkDrag(const ScreenShot& shot, Settings& settings, QStringList& failures
     const QRect expected(40, 50, 121, 91);
     const QRect pixels(QPoint(40, 50) * scale, anchor);
     if (selected != expected || overlay.selectionPixels() != pixels
-        || overlay.images(Capture::Action::Copy).output.size() != pixels.size())
+        || overlay.image().size() != pixels.size())
         failures << "drag preview changed the released crop";
     const auto released = render(overlay);
     if (released.pixel(pixels.topLeft()) != background.rgb()
@@ -184,6 +184,6 @@ void checkSelectionRendering(QStringList& failures)
     SnipOverlay overlay(tiny, {}, nullptr, &settings);
     overlay.restoreSelection({100, 100, 1, 1});
     if (render(overlay).pixel(100, 100) != background.rgb()
-        || overlay.images(Capture::Action::Copy).output.size() != QSize(1, 1))
+        || overlay.image().size() != QSize(1, 1))
         failures << "Single pixel selection hidden by frame";
 }

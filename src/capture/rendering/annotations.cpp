@@ -6,7 +6,6 @@
 
 #include <QPainter>
 #include <QPainterPath>
-#include <algorithm>
 
 namespace Capture {
 
@@ -91,22 +90,20 @@ void drawMosaic(QPainter& p, const Editor& editor, const ScreenShot& shot, QRect
     p.drawImage(box, blocks, blocks.rect());
 }
 
-enum class LayerUse { Preview, Output, Recognition };
+enum class LayerUse { Preview, Output };
 
 void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const QRect& frame, LayerUse use)
 {
     if (editor.marks().isEmpty()) return;
     p.save();
     if (use != LayerUse::Preview) p.setClipRect(frame, Qt::IntersectClip);
-    if (use != LayerUse::Recognition) {
-        for (const auto& mark : editor.marks()) {
-            if (mark.privacy()) continue;
-            // 先按落笔画布裁整条笔迹（含笔宽、圆头和抗锯齿），再由当前选区决定明暗和输出范围。
-            p.save();
-            p.setClipRect(mark.paintClip, Qt::IntersectClip);
-            drawMark(p, mark, shot.dpr());
-            p.restore();
-        }
+    for (const auto& mark : editor.marks()) {
+        if (mark.privacy()) continue;
+        // 先按落笔画布裁整条笔迹（含笔宽、圆头和抗锯齿），再由当前选区决定明暗和输出范围。
+        p.save();
+        p.setClipRect(mark.paintClip, Qt::IntersectClip);
+        drawMark(p, mark, shot.dpr());
+        p.restore();
     }
     p.setRenderHint(QPainter::Antialiasing, false);
     p.setRenderHint(QPainter::SmoothPixmapTransform, false);
@@ -185,7 +182,7 @@ void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, 
     p.restore();
 }
 
-static QPixmap renderCrop(const Editor& editor, const ScreenShot& shot, LayerUse use)
+QPixmap renderImage(const Editor& editor, const ScreenShot& shot)
 {
     const auto crop = editor.crop().intersected(shot.pixmap.rect());
     if (crop.isEmpty()) return {};
@@ -194,24 +191,10 @@ static QPixmap renderCrop(const Editor& editor, const ScreenShot& shot, LayerUse
         result.setDevicePixelRatio(1);
         QPainter painter(&result);
         painter.translate(-crop.topLeft());
-        composite(painter, editor, shot, crop, use);
+        composite(painter, editor, shot, crop, LayerUse::Output);
     }
     result.setDevicePixelRatio(shot.dpr());
     return result;
-}
-
-Images renderImages(const Editor& editor, const ScreenShot& shot, Actions actions)
-{
-    Images images;
-    images.redacted = editor.hasPrivacy();
-    if (actions & (Action::Pick | Action::Ocr | Action::Translate))
-        images.recognition = renderCrop(editor, shot, LayerUse::Recognition);
-    if (actions & (Action::Copy | Action::Save | Action::SaveAs | Action::Pin)) {
-        const bool same = !images.recognition.isNull()
-            && std::all_of(editor.marks().cbegin(), editor.marks().cend(), [](const Mark& m) { return m.privacy(); });
-        images.output = same ? images.recognition : renderCrop(editor, shot, LayerUse::Output);
-    }
-    return images;
 }
 
 } // namespace Capture

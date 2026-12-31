@@ -43,7 +43,8 @@ public:
     bool escapeEdit();
     void restoreSelection(const QRect& pixels);
     QRect selectionPixels() const { return m_editor.crop(); }
-    Capture::Images images(Capture::Actions actions) const;
+    QPixmap image() const;
+    bool hasPrivacy() const { return m_editor.hasPrivacy(); }
     void clearSelection();
     void syncCursorPosition();
 

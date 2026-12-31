@@ -4,7 +4,6 @@
 #include "ui/widgets/surfaces.h"
 
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QPainter>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -51,19 +50,6 @@ private:
     Icon m_icon;
 };
 
-QLabel* note(QWidget* parent, const QString& text)
-{
-    auto* label = new QLabel(text, parent);
-    auto palette = label->palette();
-    palette.setColor(QPalette::WindowText, QColor(212, 215, 220));
-    label->setPalette(palette);
-    QFont font = label->font();
-    font.setPixelSize(12);
-    label->setFont(font);
-    label->setAlignment(Qt::AlignCenter);
-    label->setFixedHeight(24);
-    return label;
-}
 } // namespace
 
 EditBar::EditBar(QWidget* parent) : QWidget(parent)
@@ -71,14 +57,10 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
     for (int i = 0; i < int(m_styles.size()); ++i) m_styles[i].size = sizeRange(Tool(i)).initial;
     m_styles[int(Tool::Marker)].color = QColor("#ffdd38");
     m_styles[int(Tool::Cover)].color = Qt::black;
-    auto* root = new QVBoxLayout(this);
-    root->setSpacing(2);
-    root->setContentsMargins(0, 0, 0, 0);
-    m_rows = new QWidget(this);
-    auto* rows = new QVBoxLayout(m_rows);
+    auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(0, 2, 0, 0);
     rows->setSpacing(3);
-    rows->addWidget(new SnapUi::Separator(Qt::Horizontal, m_rows, SnapUi::OverlayColor::separator));
+    rows->addWidget(new SnapUi::Separator(Qt::Horizontal, this, SnapUi::OverlayColor::separator));
     auto* tools = new QHBoxLayout;
     tools->setSpacing(2);
     tools->addStretch();
@@ -97,7 +79,7 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
         {Tool::Cover, ElaIconType::SquareFull, "实色遮挡（B） · 完全覆盖选定区域", "cover"}
     };
     for (const auto& def : defs) {
-        auto* button = new Button(def.icon, def.title, m_rows);
+        auto* button = new Button(def.icon, def.title, this);
         button->setObjectName("mark_" + QString::fromLatin1(def.name));
         button->setCheckable(true);
         connect(button, &QToolButton::clicked, this, [this, button, tool = def.tool] {
@@ -110,12 +92,12 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
         m_tools.append(button);
     }
     tools->addSpacing(6);
-    m_style = new StyleButton(parent, m_rows);
+    m_style = new StyleButton(parent, this);
     connect(m_style, &StyleButton::changed, this, &EditBar::apply);
     tools->addWidget(m_style);
     tools->addSpacing(4);
-    m_delete = new Button(ElaIconType::DeleteLeft, "删除选中的标注（Delete）", m_rows);
-    m_clear = new Button(ElaIconType::TrashCan, "清空全部标注（可撤销）", m_rows);
+    m_delete = new Button(ElaIconType::DeleteLeft, "删除选中的标注（Delete）", this);
+    m_clear = new Button(ElaIconType::TrashCan, "清空全部标注（可撤销）", this);
     connect(m_delete, &QToolButton::clicked, this, [this] { emit command(Command::Delete); });
     connect(m_clear, &QToolButton::clicked, this, [this] { emit command(Command::Clear); });
     tools->addWidget(m_delete);
@@ -123,11 +105,6 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
     tools->addStretch();
     rows->addLayout(tools);
 
-    root->addWidget(m_rows);
-    m_rows->hide();
-    m_note = note(this, "OCR 和翻译仅保留遮挡 · 敏感信息请用实色遮挡");
-    root->addWidget(m_note);
-    m_note->hide();
     hide();
 }
 
@@ -181,9 +158,7 @@ void EditBar::sync(const Editor& editor)
     const auto current = editor.selected() ? editor.selected()->style : style();
     m_style->sync(m_properties, current);
     for (int i = 0; i < m_tools.size(); ++i) m_tools[i]->setChecked(i == int(m_tool));
-    m_rows->setVisible(expanded());
-    m_note->setVisible(editor.hasPrivacy());
-    setVisible(expanded() || editor.hasPrivacy());
+    setVisible(expanded());
     emit layoutChanged();
 }
 
