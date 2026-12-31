@@ -1,4 +1,5 @@
 #include "mark.h"
+#include "text_frame.h"
 #include "rendering/selection_geometry.h"
 #include <QFontMetrics>
 #include <QPainterPathStroker>
@@ -33,11 +34,7 @@ QFont Mark::font(qreal scale) const
 
 QRect Mark::bounds(qreal scale) const
 {
-    if (tool == Tool::Text) {
-        const QFontMetrics metrics(font(scale));
-        return metrics.boundingRect(QRect(0, 0, 100000, 100000), Qt::AlignLeft | Qt::AlignTop, text)
-            .translated(start);
-    }
+    if (tool == Tool::Text) return TextFrame(*this, scale).bounds();
     if (tool == Tool::Number) {
         const int r = qMax(qRound(width(scale) * .78), QFontMetrics(font(scale)).horizontalAdvance(QString::number(number)) / 2 + qRound(5 * scale));
         return QRect(start - QPoint(r, r), start + QPoint(r, r));
@@ -110,6 +107,7 @@ bool Mark::insideOutline(QPoint point) const
 
 bool Mark::hit(QPoint point, qreal scale) const
 {
+    if (tool == Tool::Text) return TextFrame(*this, scale).contains(point);
     if (tool == Tool::Arrow) {
         const auto fill = arrowShape(scale).fill;
         if (fill.containsPoint(point, Qt::OddEvenFill)) return true;
@@ -129,7 +127,7 @@ bool Mark::hit(QPoint point, qreal scale) const
     if (kind() == LayerKind::Highlight)
         return box.contains(point) && highlightPath().contains(QPointF(point) + QPointF(.5, .5));
     if (kind() == LayerKind::Fill) return box.contains(point) && fillRegion().contains(point);
-    if (tool == Tool::Mosaic || tool == Tool::Text || tool == Tool::Number) return box.contains(point);
+    if (tool == Tool::Mosaic || tool == Tool::Number) return box.contains(point);
     const int tolerance = qRound(5 * scale + width(scale) / 2.);
     if (!box.adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(point)) return false;
     QPainterPath path;

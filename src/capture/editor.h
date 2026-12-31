@@ -24,7 +24,7 @@ public:
     bool canRedo() const { return !m_redo.isEmpty(); }
     void clear();
     void setCrop(QRect rect);
-    void deselect() { m_previewLayers.reset(); m_selected = -1; }
+    void deselect();
     Qt::CursorShape cursor(QPoint point, Tool tool) const;
     bool press(QPoint point, Tool tool, Style style);
     bool setDrawingMove(bool enabled, QPoint pointer);
@@ -33,7 +33,13 @@ public:
     void cancel();
     void nudge(QPoint delta);
     void previewSize(int size, Tool active = Tool::Select);
+    void previewAngle(int angle);
     void setStyle(Style style, Tool active = Tool::Select);
+    bool editingText() const { return m_textBefore.has_value(); }
+    bool textControlHit(QPoint point) const;
+    void beginText(QPoint point, Style style, bool replace, int logicalWidth = 220);
+    void updateText(const QString& text);
+    void finishText(bool commit);
     void setText(QPoint point, const QString& text, Style style, bool replace);
     void previewWatermark(const Watermark& value);
     void cancelWatermarkPreview() { m_previewLayers.reset(); }
@@ -46,7 +52,13 @@ public:
 
 private:
     struct Scene { QRect crop; LayerStack layers; };
-    enum class Gesture { None, MoveCrop, ResizeCrop, Draw, MoveMark, ResizeMark, MoveStart, MoveEnd };
+    enum class Gesture { None, MoveCrop, ResizeCrop, Draw, MoveMark, ResizeMark, MoveStart, MoveEnd, RotateText };
+    struct TextControl {
+        Gesture gesture = Gesture::None;
+        Qt::CursorShape cursor = Qt::ArrowCursor;
+        Qt::Edges edges;
+    };
+    TextControl textControlAt(QPoint point) const;
     void remember(const Scene& before);
     Gesture endpointAt(QPoint point) const;
     bool movingEndpoint() const { return m_gesture == Gesture::MoveStart || m_gesture == Gesture::MoveEnd; }
@@ -55,11 +67,13 @@ private:
     void moveMark(QPoint delta);
     void applyStyle(Mark& mark, Style style) const;
     LayerStack& previewLayers();
+    void previewStyle(Style style);
     void previewHighlight(int opacity);
 
     const QRect m_screen;
     const qreal m_scale;
     Scene m_scene, m_before;
+    std::optional<Scene> m_textBefore;
     std::optional<LayerStack> m_previewLayers;
     QList<Scene> m_undo, m_redo;
     int m_selected = -1;

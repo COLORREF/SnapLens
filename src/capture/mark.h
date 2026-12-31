@@ -26,6 +26,7 @@ struct Style {
     ArrowStyle arrow = ArrowStyle::Standard;
     bool filled = false;
     bool ellipse = false;
+    int angle = 0; // 文字围绕框中心顺时针旋转，单位为度
 };
 
 struct SizeRange { int minimum, initial, maximum; };
@@ -59,6 +60,7 @@ struct Mark {
     QPolygon points;
     QString text;
     int number = 0;
+    QSize textBox{0, 0}; // 未旋转的物理宽度与手动最小高度，0 表示按内容计算
 
     LayerKind kind() const {
         if (tool == Tool::Highlight) return LayerKind::Highlight;

@@ -2,6 +2,7 @@
 #include "selection_geometry.h"
 #include "capture/editor.h"
 #include "capture/screen_capture.h"
+#include "capture/text_frame.h"
 #include "ui/theme/theme.h"
 
 #include <QFontMetrics>
@@ -54,7 +55,6 @@ void drawHighlight(QPainter& p, const HighlightMask& mask, const QRect& frame)
 
 void drawMark(QPainter& p, const Mark& mark, qreal scale)
 {
-    const auto box = mark.bounds(scale);
     const int width = mark.width(scale);
     auto color = mark.style.color;
     if (mark.tool == Tool::Marker) color.setAlpha(90);
@@ -63,10 +63,10 @@ void drawMark(QPainter& p, const Mark& mark, qreal scale)
     p.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     switch (mark.tool) {
     case Tool::Rectangle:
-        p.drawRect(QRectF(box));
+        p.drawRect(QRectF(mark.bounds(scale)));
         break;
     case Tool::Ellipse:
-        p.drawEllipse(QRectF(box));
+        p.drawEllipse(QRectF(mark.bounds(scale)));
         break;
     case Tool::Line:
         p.drawLine(mark.start, mark.end);
@@ -84,9 +84,7 @@ void drawMark(QPainter& p, const Mark& mark, qreal scale)
         break;
     }
     case Tool::Text:
-        p.setPen(color);
-        p.setFont(mark.font(scale));
-        p.drawText(QRect(mark.start, QSize(100000, 100000)), Qt::AlignLeft | Qt::AlignTop, mark.text);
+        TextFrame(mark, scale).drawText(p, color);
         break;
     case Tool::Number:
         drawNumber(p, mark, scale);
@@ -264,7 +262,8 @@ void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, 
 {
     const auto* mark = editor.selected();
     const bool activeRegion = editor.busy() && mark && (mark->tool == Tool::Mosaic || mark->tool == Tool::Highlight);
-    if (editor.busy() && !editor.adjustingCrop() && !editor.adjustingSegment() && !activeRegion) return;
+    const bool text = mark && mark->tool == Tool::Text;
+    if (editor.busy() && !editor.adjustingCrop() && !editor.adjustingSegment() && !activeRegion && !text) return;
     p.save();
     p.scale(1. / shot.dpr(), 1. / shot.dpr());
     const auto box = editor.crop();
@@ -275,7 +274,9 @@ void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, 
         const int line = selectionBorder(shot.dpr());
         const auto outer = box.adjusted(-line, -line, line, line);
         p.setClipRegion(QRegion(shot.pixmap.rect()).subtracted(outer).united(box), Qt::IntersectClip);
-        if (mark->segment()) {
+        if (text) {
+            TextFrame(*mark, shot.dpr(), shot.pixmap.rect()).drawGrips(p);
+        } else if (mark->segment()) {
             const qreal radius = 4 * shot.dpr();
             p.setPen(QPen(SnapUi::OverlayColor::selection, 1.5 * shot.dpr()));
             p.setBrush(Qt::white);
