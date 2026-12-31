@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QToolButton>
+#include <QWheelEvent>
 
 namespace {
 using Capture::Editor;
@@ -535,6 +536,12 @@ void checkStyleMenu(QStringList& failures)
                           type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(widget, &event);
     };
+    auto wheel = [&](int delta) {
+        const QPoint pos = slider->rect().center();
+        QWheelEvent event(pos, slider->mapToGlobal(pos), {}, {0, delta}, Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(slider, &event);
+    };
     auto image = [&] { return overlay.image().toImage(); };
     if (!contained() || slider->value() != 3 || !slider->isVisible() || bar->height() > 94)
         failures << "Initial style menu geometry or default width";
@@ -577,6 +584,12 @@ void checkStyleMenu(QStringList& failures)
         failures << "First stroke swallowed or wrong color/width";
 
     entry->click();
+    wheel(60);
+    if (slider->value() != 12 || image() != line) failures << "Partial wheel notch changed width";
+    wheel(60);
+    if (slider->value() != 13 || image() == line) failures << "Wheel did not update stroke by one";
+    wheel(-120);
+    if (slider->value() != 12 || image() != line) failures << "Reverse wheel did not restore stroke";
     const auto before = menu->grab().toImage();
     const auto buttonBefore = entry->grab().toImage();
     const int handleX = 10 + qRound((slider->width() - 21) * 11. / 31);
@@ -625,8 +638,14 @@ void checkStyleMenu(QStringList& failures)
     entry->click();
     if (custom->isVisible() || !slider->isVisible() || slider->minimum() != 1 || slider->value() != 14
         || slider->maximum() != 48) failures << "Mosaic options";
+    wheel(-120);
+    if (slider->value() != 13 || edit->style().size != 13) failures << "Mosaic wheel step";
+    wheel(240);
+    if (slider->value() != 15 || edit->style().size != 15) failures << "Two mosaic wheel notches";
     slider->setValue(1);
+    wheel(-120);
     if (edit->style().size != 1) failures << "Minimum mosaic size not selectable";
+    wheel(60);
     for (const auto tool : {Tool::Rectangle, Tool::Ellipse}) {
         edit->select(tool);
         entry->click();
@@ -636,6 +655,9 @@ void checkStyleMenu(QStringList& failures)
             failures << "Missing outline and fill options";
             return;
         }
+        const int width = slider->value();
+        wheel(60);
+        if (slider->value() != width) failures << "Partial wheel notch carried across tools";
         slider->setValue(7);
         fill->click();
         blue->click();
@@ -654,6 +676,8 @@ void checkStyleMenu(QStringList& failures)
     edit->select(Tool::Text);
     entry->click();
     if (!custom->isVisible() || slider->value() != 22 || !contained()) failures << "Text options";
+    wheel(120);
+    if (slider->value() != 23 || edit->style().size != 23) failures << "Text wheel step";
     auto* arrow = bar->findChild<QPushButton*>("captureMenuArrow");
     if (arrow) arrow->click();
     auto* actions = overlay.findChild<QWidget*>("captureActionMenu");
