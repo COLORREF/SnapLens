@@ -4,6 +4,7 @@
 #include "notify/notify_manager.h"
 #include "ui/main_window.h"
 #include "ui/image_input.h"
+#include "ocr/language_packs.h"
 #include "ocr/ocr_window.h"
 #include "ui/settings/ocr_lang_manager.h"
 #include "translate/translation_page.h"
@@ -110,6 +111,10 @@ int checkOcrPaste()
     settings.setPersistenceEnabled(false);
     settings.ocr_tessdata_dir.clear();
     settings.ai_ocr_langs = "eng";
+    const auto models = LanguagePacks::directory(settings.ocr_tessdata_dir);
+    if (models != QDir(QCoreApplication::applicationDirPath()).filePath("tessdata")
+        || !LanguagePacks::ready(models, "chi_sim+eng+jpn+kor"))
+        return fail("Default OCR directory or bundled languages missing");
     NotifyManager notify;
     notify.setSettings(&settings);
     MainWindow window(&settings, &notify);
@@ -172,7 +177,9 @@ int checkOcrPaste()
     paste->click();
     if (page->input()->image().cacheKey() != original || result->toPlainText() != recognized)
         return fail("Invalid paste replaced the OCR result");
-    settings.ai_ocr_langs = "missing";
+    settings.ocr_tessdata_dir = files.path();
+    if (LanguagePacks::ready(LanguagePacks::directory(files.path()), "eng"))
+        return fail("Custom OCR directory unexpectedly inherited bundled English");
     auto* single = new QMimeData;
     single->setUrls({file});
     clipboard->setMimeData(single);

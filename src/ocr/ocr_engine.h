@@ -37,7 +37,7 @@ public:
     // Get Tesseract version
     static QString version();
     
-    // 可写的扩展语言包目录，包含内置模型的列表由 LanguagePacks 提供。
+    // 程序目录下的默认扩展语言包目录，包含内置模型的列表由 LanguagePacks 提供。
     static QString findTessdataDir();
     
 private:

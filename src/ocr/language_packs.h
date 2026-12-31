@@ -4,7 +4,7 @@
 #include <QString>
 #include <vector>
 
-// 自定义目录只使用该目录中的模型。默认目录可组合外部语言包和只读内置模型。
+// 默认从程序同级的 tessdata 加载扩展包，缺少的模型回退到内置资源。自定义目录独立使用。
 namespace LanguagePacks {
 QString directory(const QString& configured = {});
 QSet<QString> installed(const QString& directory);

@@ -2,7 +2,6 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QStandardPaths>
 
 namespace LanguagePacks {
 namespace {
@@ -19,17 +18,13 @@ QSet<QString> scan(const QString& dir)
 
 QString directory(const QString& configured)
 {
-    if (!configured.trimmed().isEmpty()) {
-        QDir dir(configured.trimmed());
-        if (scan(dir.path()).isEmpty() && dir.exists("tessdata")) dir.cd("tessdata");
-        return dir.absolutePath();
-    }
-    const QDir app(QCoreApplication::applicationDirPath());
-    for (const auto* relative : {"sdk/tesseract/tessdata", "tesseract/tessdata", "tessdata"}) {
-        const QString legacy = app.filePath(relative);
-        if (!scan(legacy).isEmpty()) return legacy;
-    }
-    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/tessdata";
+    // 默认位置始终跟随 EXE。即使未下载扩展包或删除了最后一个文件，也不切换目录。
+    if (configured.trimmed().isEmpty())
+        return QDir(QCoreApplication::applicationDirPath()).filePath("tessdata");
+
+    QDir dir(configured.trimmed());
+    if (scan(dir.path()).isEmpty() && dir.exists("tessdata")) dir.cd("tessdata");
+    return dir.absolutePath();
 }
 
 QSet<QString> installed(const QString& dir)
