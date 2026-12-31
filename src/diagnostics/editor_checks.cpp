@@ -18,6 +18,40 @@ using Capture::Editor;
 using Capture::Tool;
 using Capture::Action;
 
+void checkFrame(QStringList& failures)
+{
+    const QRect box(80, 75, 401, 281);
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        Editor editor({600, 480}, scale);
+        editor.setCrop(box);
+        const int offset = qRound(2.5 * scale);
+        const auto outer = box.adjusted(-offset, -offset, offset, offset);
+        for (auto at : Capture::handles(outer)) {
+            const bool left = at.x() == outer.left(), right = at.x() == outer.right();
+            const bool top = at.y() == outer.top(), bottom = at.y() == outer.bottom();
+            const auto shape = !left && !right ? Qt::SizeVerCursor : !top && !bottom ? Qt::SizeHorCursor
+                : left == top ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor;
+            if (editor.cursor(at, Tool::Select) != shape) failures << "Handle hover direction";
+            editor.press(at, Tool::Select, {});
+            editor.release(at + QPoint(9, 7), false);
+            if (editor.crop() != box.adjusted(left ? 9 : 0, top ? 7 : 0, right ? 9 : 0, bottom ? 7 : 0))
+                failures << "Outside grip changed the wrong edges";
+            editor.undo();
+        }
+        for (const auto at : {QPoint(180, 75), QPoint(480, 150), QPoint(180, 355), QPoint(80, 150)}) {
+            if (editor.cursor(at, Tool::Select) != Qt::SizeAllCursor) failures << "Edge hover";
+            editor.press(at, Tool::Select, {});
+            editor.release(at + QPoint(12, 17), false);
+            if (editor.crop() != box.translated(12, 17)) failures << "Edge resized instead of moving";
+            editor.undo();
+        }
+        editor.press(outer.topLeft(), Tool::Select, {});
+        editor.release({0, 0}, false);
+        if (editor.crop().topLeft() != QPoint() || editor.cursor({2, 2}, Tool::Select) != Qt::SizeFDiagCursor)
+            failures << "Screen edge grip not reachable";
+    }
+}
+
 void checkEditing(QStringList& failures)
 {
     const QRect crop(40, 50, 301, 201);
@@ -37,6 +71,9 @@ void checkEditing(QStringList& failures)
     if (editor.crop() != crop.translated(1, 10) || editor.canRedo()) failures << "Physical nudge at 150%";
     editor.setCrop(crop);
     editor.press(crop.center(), Tool::Select, {});
+    editor.release(crop.center() + QPoint(40, 25), false);
+    if (editor.crop() != crop) failures << "Blank area moved selection";
+    editor.press({105, crop.top()}, Tool::Select, {});
     editor.drag({0, 0}, false);
     if (editor.crop().topLeft() != QPoint()) failures << "Move escaped screen";
     editor.cancel();
@@ -187,7 +224,19 @@ void checkOverlay(QStringList& failures)
     QObject::connect(&overlay, &SnipOverlay::repeatRequested, &overlay, [&] { overlay.restoreSelection(crop); });
     key(Qt::Key_R, Qt::ControlModifier);
     if (overlay.selectionPixels() != crop) { failures << "Repeat shortcut"; return; }
+    auto hover = [&](QPoint at, Qt::CursorShape expected) {
+        QMouseEvent event(QEvent::MouseMove, at, at, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&overlay, &event);
+        if (overlay.cursor().shape() != expected) failures << "Hover required a mouse press";
+    };
+    const QPoint border(277, crop.top());
+    hover({90, 47}, Qt::SizeFDiagCursor);
+    hover({480, 47}, Qt::SizeVerCursor);
+    hover(crop.center(), Qt::ArrowCursor);
     drag(crop.center(), crop.center() + QPoint(20, 10));
+    if (overlay.selectionPixels() != crop) failures << "Interior drag changed selection";
+    hover(border, Qt::SizeAllCursor);
+    drag(border, border + QPoint(20, 10));
     key(Qt::Key_Right);
     key(Qt::Key_Up, Qt::ShiftModifier);
     if (overlay.selectionPixels() != crop.translated(21, 0)) failures << "Move or keys";
@@ -217,6 +266,11 @@ void checkOverlay(QStringList& failures)
     key(Qt::Key_A);
     drag({628, 308}, {538, 254});
     key(Qt::Key_T);
+    hover(border, Qt::SizeAllCursor);
+    drag(border, border + QPoint(4, 5));
+    if (overlay.selectionPixels() != crop.translated(4, 5) || overlay.findChild<QPlainTextEdit*>("captureText"))
+        failures << "Text tool intercepted a border drag";
+    key(Qt::Key_Z, Qt::ControlModifier);
     mouse(QEvent::MouseButtonPress, {638, 296});
     mouse(QEvent::MouseButtonRelease, {638, 296});
     auto* edit = overlay.findChild<QPlainTextEdit*>("captureText");
@@ -270,6 +324,7 @@ int checkCaptureEditor()
 {
     QDir().mkpath("regression");
     QStringList failures;
+    checkFrame(failures);
     checkEditing(failures);
     checkRedaction(failures);
     checkSelectionRendering(failures);
