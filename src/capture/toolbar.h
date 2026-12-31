@@ -38,8 +38,8 @@ protected:
 private:
     ElaIconButton* makeButton(ElaIconType::IconName icon, Capture::Action action, const QString& tooltip);
     QWidget *makeSeparator();
-    void toggleMenu();
-    void selectItem(int index);
+    class MenuPanel;
+    void toggleMenu(bool effects);
     void choose(Capture::Actions actions);
 
     Capture::Plan m_plan;
@@ -48,9 +48,8 @@ private:
     bool m_manuallyPlaced = false;
     QPoint m_offset;
     QPushButton* m_arrow = nullptr;
-    QPointer<QWidget> m_menu;
-    QList<QPushButton*> m_items;
-    int m_current = -1;
+    QPointer<MenuPanel> m_menu;
+    QPointer<MenuPanel> m_effectMenu;
 };
 
 #endif // SNAPLENS_CAPTURE_TOOLBAR_H

@@ -26,13 +26,12 @@ void SnipOverlay::showToolbar()
             m_editor.deselect();
         syncEditor();
     });
-    connect(tools->styleButton(), &Capture::StyleButton::sizePreview, this, [this](int size) {
-        if (!m_editor.selected()) return;
-        m_editor.previewSize(size);
+    connect(tools->styleButton(), &Capture::StyleButton::sizePreview, this, [this, tools](int size) {
+        m_editor.previewSize(size, tools->tool());
         update();
     });
-    connect(tools, &Capture::EditBar::styleChanged, this, [this](Capture::Style style) {
-        m_editor.setStyle(style);
+    connect(tools, &Capture::EditBar::styleChanged, this, [this, tools](Capture::Style style) {
+        m_editor.setStyle(style, tools->tool());
         syncEditor();
     });
     connect(tools, &Capture::EditBar::command, this, &SnipOverlay::editCommand);
@@ -160,7 +159,7 @@ bool SnipOverlay::editKey(QKeyEvent* event)
         {Qt::Key_V, Tool::Select}, {Qt::Key_R, Tool::Rectangle}, {Qt::Key_O, Tool::Ellipse},
         {Qt::Key_L, Tool::Line}, {Qt::Key_A, Tool::Arrow}, {Qt::Key_P, Tool::Pen},
         {Qt::Key_H, Tool::Marker}, {Qt::Key_T, Tool::Text}, {Qt::Key_N, Tool::Number},
-        {Qt::Key_M, Tool::Mosaic}
+        {Qt::Key_M, Tool::Mosaic}, {Qt::Key_G, Tool::Highlight}
     };
     for (const auto& binding : bindings) {
         if (binding.key == event->key()) {

@@ -9,6 +9,7 @@ class QToolButton;
 
 namespace Capture {
 enum class Command { Undo, Redo, Delete, Clear };
+void drawEffectIcon(QPainter& painter, Tool tool, QPointF center, QColor ink);
 
 class EditBar final : public QWidget
 {
@@ -20,6 +21,8 @@ public:
     Tool tool() const { return m_tool; }
     Style style() const { return m_styles.at(int(m_tool)); }
     StyleButton* styleButton() const { return m_style; }
+    QToolButton* effectArrow() const { return m_effectArrow; }
+    Tool effect() const;
     void select(Tool tool);
     void toggle();
     bool expanded() const;
@@ -31,11 +34,14 @@ signals:
     void layoutChanged();
 
 private:
+    class Button;
     void apply(Style style);
     Tool m_tool = Tool::Select;
     Tool m_properties = Tool::Select;
-    std::array<Style, int(Tool::Mosaic) + 1> m_styles;
-    QList<QToolButton*> m_tools;
+    std::array<Style, int(Tool::Highlight) + 1> m_styles;
+    QList<Button*> m_tools;
+    Button* m_effectButton;
+    QToolButton* m_effectArrow;
     StyleButton* m_style;
     QToolButton* m_toggle;
     QToolButton* m_undo;

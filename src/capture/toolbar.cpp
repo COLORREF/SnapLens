@@ -16,6 +16,7 @@
 
 using Capture::Action;
 using Capture::Actions;
+using Capture::Tool;
 
 namespace {
 
@@ -63,30 +64,19 @@ private:
     bool m_arrow;
 };
 
-// 菜单作为覆盖层的子控件，不另开原生弹窗或抢占截图会话的键盘。
-class MenuPanel final : public QWidget
-{
-public:
-    using QWidget::QWidget;
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        SnapUi::paintPanel(painter, rect(), 8, QColor(40, 40, 40, 254), SnapUi::OverlayColor::border);
-    }
-};
-
 class MenuItem final : public QPushButton
 {
 public:
-    MenuItem(ElaIconType::IconName icon, const QString& label, const QString& keys, QWidget* parent)
-        : QPushButton(label, parent), m_icon(icon), m_keys(keys)
+    MenuItem(ElaIconType::IconName icon, const QString& label, const QString& keys, QWidget* parent,
+             Tool effect = Tool::Select)
+        : QPushButton(label, parent), m_icon(icon), m_keys(keys), m_effect(effect)
     {
         auto f = font();
         f.setPixelSize(14);
         setFont(f);
         setFixedHeight(36);
-        setMinimumWidth(70 + fontMetrics().horizontalAdvance(label) + fontMetrics().horizontalAdvance(keys));
+        setMinimumWidth((effect == Tool::Select ? 70 : 92) + fontMetrics().horizontalAdvance(label)
+                        + fontMetrics().horizontalAdvance(keys));
         setAccessibleName(label);
         setAccessibleDescription(keys);
         setCheckable(true);
@@ -95,6 +85,7 @@ public:
         setCursor(Qt::PointingHandCursor);
     }
     std::function<void()> hovered;
+    bool currentEffect = false;
 protected:
     void mouseMoveEvent(QMouseEvent* event) override
     {
@@ -107,21 +98,104 @@ protected:
         if (isChecked() || isDown())
             SnapUi::paintPanel(painter, rect(), 5, SnapUi::OverlayColor::hover, Qt::transparent);
         painter.setPen(Qt::white);
-        QFont iconFont("ElaAwesome");
-        iconFont.setPixelSize(16);
-        painter.setFont(iconFont);
-        painter.drawText(QRect(5, 0, 28, height()), Qt::AlignCenter, QChar(ushort(m_icon)));
+        if (m_effect == Tool::Select) {
+            QFont iconFont("ElaAwesome");
+            iconFont.setPixelSize(16);
+            painter.setFont(iconFont);
+            painter.drawText(QRect(5, 0, 28, height()), Qt::AlignCenter, QChar(ushort(m_icon)));
+        } else {
+            Capture::drawEffectIcon(painter, m_effect, {39, 18}, Qt::white);
+            if (currentEffect) {
+                painter.setRenderHint(QPainter::Antialiasing);
+                painter.setPen(QPen(QColor(131, 211, 252), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                const QPointF check[] = {{9, 18}, {13, 22}, {21, 14}};
+                painter.drawPolyline(check, 3);
+                painter.setPen(Qt::white);
+            }
+        }
         painter.setFont(font());
-        painter.drawText(rect().adjusted(39, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, text());
+        painter.drawText(rect().adjusted(m_effect == Tool::Select ? 39 : 58, 0, 0, 0),
+                         Qt::AlignLeft | Qt::AlignVCenter, text());
         painter.setPen(QColor(196, 196, 196));
         painter.drawText(rect().adjusted(0, 0, -12, 0), Qt::AlignRight | Qt::AlignVCenter, m_keys);
     }
 private:
     ElaIconType::IconName m_icon;
     QString m_keys;
+    Tool m_effect;
 };
 
 } // namespace
+
+// 两类菜单都挂在截图覆盖层上，沿用同一套定位和键盘导航，不抢占系统焦点。
+class SnipToolbar::MenuPanel final : public QWidget
+{
+public:
+    explicit MenuPanel(SnipToolbar* bar) : QWidget(bar->parentWidget())
+    {
+        setAttribute(Qt::WA_NoMousePropagation);
+        setCursor(Qt::ArrowCursor);
+        connect(bar, &QObject::destroyed, this, &QObject::deleteLater);
+        auto* list = new QVBoxLayout(this);
+        list->setContentsMargins(5, 5, 5, 5);
+        list->setSpacing(2);
+    }
+
+    void add(MenuItem* item)
+    {
+        item->hovered = [this, index = int(m_items.size())] { selectItem(index); };
+        layout()->addWidget(item);
+        m_items.append(item);
+    }
+
+    void open(SnipToolbar* bar, int effectIndex)
+    {
+        adjustSize();
+        const auto area = parentWidget()->rect().adjusted(4, 4, -4, -4);
+        const auto* arrow = bar->editBar()->effectArrow();
+        const int left = effectIndex < 0 ? bar->x()
+            : arrow->mapTo(parentWidget(), arrow->rect().center()).x() - width() / 2;
+        const int below = bar->y() + bar->height() + 4;
+        const int top = below + height() <= area.bottom() + 1 ? below : bar->y() - height() - 4;
+        move(qBound(area.left(), left, qMax(area.left(), area.right() + 1 - width())),
+             qMax(area.top(), top));
+        for (int i = 0; i < m_items.size(); ++i) m_items[i]->currentEffect = i == effectIndex;
+        selectItem(qMax(0, effectIndex));
+        show();
+        raise();
+    }
+
+    bool handleKey(int key)
+    {
+        if (key == Qt::Key_Up || key == Qt::Key_Down) {
+            const int count = int(m_items.size());
+            selectItem((m_current + count + (key == Qt::Key_Down ? 1 : -1)) % count);
+            return true;
+        }
+        if (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space) {
+            m_items[m_current]->click();
+            return true;
+        }
+        return false;
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        SnapUi::paintPanel(painter, rect(), 8, QColor(40, 40, 40, 254), SnapUi::OverlayColor::border);
+    }
+
+private:
+    void selectItem(int index)
+    {
+        if (m_current >= 0) m_items[m_current]->setChecked(false);
+        m_current = index;
+        m_items[index]->setChecked(true);
+    }
+    QList<MenuItem*> m_items;
+    int m_current = -1;
+};
 
 SnipToolbar::SnipToolbar(double opacity, QWidget* parent, Capture::Plan plan)
     : QWidget(parent), m_plan(plan)
@@ -163,11 +237,12 @@ SnipToolbar::SnipToolbar(double opacity, QWidget* parent, Capture::Plan plan)
     m_arrow->setObjectName("captureMenuArrow");
     m_arrow->setAccessibleName("更多截图操作");
     m_arrow->setToolTip("仅本次使用其他操作（Alt+↓）");
-    connect(m_arrow, &QPushButton::clicked, this, &SnipToolbar::toggleMenu);
+    connect(m_arrow, &QPushButton::clicked, this, [this] { toggleMenu(false); });
     split->addWidget(m_arrow);
     layout->addLayout(split);
     layout->addWidget(makeSeparator());
     m_edit = new Capture::EditBar(this);
+    connect(m_edit->effectArrow(), &QToolButton::clicked, this, [this] { toggleMenu(true); });
     connect(m_edit->styleButton(), &Capture::StyleButton::opening, this, &SnipToolbar::dismissMenu);
     m_edit->addControls(layout);
     root->addWidget(m_edit);
@@ -213,23 +288,40 @@ void SnipToolbar::choose(Actions actions)
     emit actionChosen(actions);
 }
 
-void SnipToolbar::toggleMenu()
+void SnipToolbar::toggleMenu(bool effects)
 {
-    m_edit->styleButton()->dismiss();
-    if (dismissMenu() || !parentWidget()) return;
+    auto* menu = effects ? m_effectMenu.data() : m_menu.data();
+    const bool open = menu && menu->isVisible();
+    dismissMenu();
+    if (open || !parentWidget()) return;
+    if (effects) {
+        if (!m_effectMenu) {
+            m_effectMenu = new MenuPanel(this);
+            m_effectMenu->setObjectName("captureEffectMenu");
+            for (auto tool : {Tool::Mosaic, Tool::Highlight}) {
+                const bool highlight = tool == Tool::Highlight;
+                auto* item = new MenuItem(ElaIconType::None, highlight ? "高亮" : "马赛克",
+                                          highlight ? "G" : "M", m_effectMenu, tool);
+                item->setObjectName(highlight ? "effectHighlight" : "effectMosaic");
+                connect(item, &QPushButton::clicked, this, [this, tool] {
+                    dismissMenu();
+                    if (m_edit->tool() != tool) m_edit->select(tool);
+                    m_edit->styleButton()->click();
+                });
+                m_effectMenu->add(item);
+            }
+        }
+        m_effectMenu->open(this, m_edit->effect() == Tool::Highlight ? 1 : 0);
+        m_edit->effectArrow()->setChecked(true);
+        return;
+    }
     if (!m_menu) {
-        m_menu = new MenuPanel(parentWidget());
+        m_menu = new MenuPanel(this);
         m_menu->setObjectName("captureActionMenu");
-        connect(this, &QObject::destroyed, m_menu, &QObject::deleteLater);
-        auto* list = new QVBoxLayout(m_menu);
-        list->setContentsMargins(5, 5, 5, 5);
-        list->setSpacing(2);
         auto add = [&](ElaIconType::IconName icon, const QString& label, const QString& keys, Actions actions) {
             auto* item = new MenuItem(icon, label, keys, m_menu);
-            item->hovered = [this, index = int(m_items.size())] { selectItem(index); };
             connect(item, &QPushButton::clicked, this, [this, actions] { choose(actions); });
-            list->addWidget(item);
-            m_items.append(item);
+            m_menu->add(item);
         };
         const auto main = m_plan.confirm;
         const auto keys = main == Action::Copy ? "Enter / Ctrl+C" : main == Action::Save ? "Enter / Ctrl+S" : "Enter";
@@ -239,29 +331,19 @@ void SnipToolbar::toggleMenu()
         if (main != Action::Copy) add(ElaIconType::Copy, "仅复制", "Ctrl+C", Action::Copy);
         if (main != Action::Save) add(ElaIconType::FloppyDisk, "仅保存到默认目录", "Ctrl+S", Action::Save);
         add(ElaIconType::FloppyDiskPen, "另存为…", "Ctrl+Shift+S", Action::SaveAs);
-        m_menu->adjustSize();
     }
-    const QRect area = parentWidget()->rect().adjusted(4, 4, -4, -4);
-    const int x = qBound(area.left(), this->x(), qMax(area.left(), area.right() + 1 - m_menu->width()));
-    const int below = y() + height() + 4;
-    const int top = below + m_menu->height() <= area.bottom() + 1 ? below : y() - m_menu->height() - 4;
-    m_menu->move(x, qMax(area.top(), top));
-    m_menu->show();
-    m_menu->raise();
+    m_menu->open(this, -1);
     m_arrow->setChecked(true);
-    selectItem(0);
-}
-
-void SnipToolbar::selectItem(int index)
-{
-    if (m_current >= 0) m_items[m_current]->setChecked(false);
-    m_current = index;
-    m_items[index]->setChecked(true);
 }
 
 bool SnipToolbar::dismissMenu()
 {
     if (m_edit->styleButton()->dismiss()) return true;
+    if (m_effectMenu && m_effectMenu->isVisible()) {
+        m_effectMenu->hide();
+        m_edit->effectArrow()->setChecked(false);
+        return true;
+    }
     if (!m_menu || !m_menu->isVisible()) return false;
     m_menu->hide();
     m_arrow->setChecked(false);
@@ -272,20 +354,12 @@ bool SnipToolbar::handleMenuKey(QKeyEvent* event)
 {
     const auto key = event->key();
     if (key == Qt::Key_Down && event->modifiers() == Qt::AltModifier) {
-        if (!event->isAutoRepeat()) toggleMenu();
+        if (!event->isAutoRepeat()) toggleMenu(false);
         return true;
     }
-    if (!m_menu || !m_menu->isVisible()) return m_edit->styleButton()->handleKey(event);
-    if (key == Qt::Key_Up || key == Qt::Key_Down) {
-        const int count = int(m_items.size());
-        selectItem((m_current + count + (key == Qt::Key_Down ? 1 : -1)) % count);
-        return true;
-    }
-    if (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space) {
-        m_items[m_current]->click();
-        return true;
-    }
-    return false;
+    if (m_effectMenu && m_effectMenu->isVisible()) return m_effectMenu->handleKey(key);
+    if (m_menu && m_menu->isVisible()) return m_menu->handleKey(key);
+    return m_edit->styleButton()->handleKey(event);
 }
 
 void SnipToolbar::paintEvent(QPaintEvent*)

@@ -9,11 +9,34 @@
 #include <QVBoxLayout>
 
 namespace Capture {
+
+void drawEffectIcon(QPainter& painter, Tool tool, QPointF center, QColor ink)
+{
+    painter.save();
+    painter.translate(center);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPainterPath shape;
+    shape.addRoundedRect(QRectF(-8, -8, 16, 16), 4, 4);
+    if (tool == Tool::Highlight) {
+        shape.addEllipse(QPointF(), 4, 4);
+        painter.fillPath(shape, ink);
+    } else {
+        painter.setClipPath(shape, Qt::IntersectClip);
+        painter.fillRect(-8, -8, 8, 8, ink);
+        painter.fillRect(0, 0, 8, 8, ink);
+        ink.setAlpha(95);
+        painter.fillRect(0, -8, 8, 8, ink);
+        painter.fillRect(-8, 0, 8, 8, ink);
+    }
+    painter.restore();
+}
+
 namespace {
 using Icon = ElaIconType::IconName;
 const QColor accent(131, 211, 252);
+} // namespace
 
-class Button final : public QToolButton {
+class EditBar::Button final : public QToolButton {
 public:
     Button(Icon icon, const QString& hint, QWidget* parent, const QString& label = {})
         : QToolButton(parent), m_icon(icon)
@@ -26,6 +49,18 @@ public:
         setText(label);
         setFixedSize(label.isEmpty() ? 32 : 40 + fontMetrics().horizontalAdvance(label), 32);
     }
+    Tool tool() const { return m_tool; }
+    void setTool(Tool tool)
+    {
+        if (m_tool == tool) return;
+        m_tool = tool;
+        if (tool != Tool::Mosaic && tool != Tool::Highlight) return;
+        const bool highlight = tool == Tool::Highlight;
+        setObjectName(highlight ? "mark_highlight" : "mark_mosaic");
+        setToolTip(highlight ? "高亮（G） · 再次点击调整形状和遮罩不透明度" : "马赛克（M） · 再次点击调整色块大小");
+        setAccessibleName(toolTip());
+        update();
+    }
 protected:
     void paintEvent(QPaintEvent*) override
     {
@@ -35,7 +70,9 @@ protected:
             SnapUi::paintPanel(p, rect(), 5, isChecked() ? QColor(44, 78, 97) : SnapUi::OverlayColor::hover,
                                isChecked() ? QColor(99, 180, 221) : Qt::transparent);
         p.setPen(!isEnabled() ? QColor(112, 112, 112) : isChecked() ? accent : Qt::white);
-        if (m_icon != ElaIconType::None) {
+        if (m_tool == Tool::Mosaic || m_tool == Tool::Highlight) {
+            drawEffectIcon(p, m_tool, {16, 16}, p.pen().color());
+        } else if (m_icon != ElaIconType::None) {
             QFont icons("ElaAwesome");
             icons.setPixelSize(16);
             p.setFont(icons);
@@ -44,13 +81,18 @@ protected:
                 p.setFont(font());
                 p.drawText(rect().adjusted(30, 0, -7, 0), Qt::AlignCenter, text());
             }
-        } else p.drawText(rect(), Qt::AlignCenter, text());
+        } else {
+            p.translate(width() / 2., height() / 2.);
+            if (isChecked()) p.rotate(180);
+            p.setPen(QPen(p.pen().color(), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            const QPointF chevron[] = {{-3.5, -1.75}, {0, 1.75}, {3.5, -1.75}};
+            p.drawPolyline(chevron, 3);
+        }
     }
 private:
     Icon m_icon;
+    Tool m_tool = Tool::Select;
 };
-
-} // namespace
 
 EditBar::EditBar(QWidget* parent) : QWidget(parent)
 {
@@ -74,13 +116,16 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
         {Tool::Marker, ElaIconType::Highlighter, "荧光笔（H）", "marker"},
         {Tool::Text, ElaIconType::T, "文字（T） · 点击输入", "text"},
         {Tool::Number, ElaIconType::Circle1, "自动编号（N） · 点击递增，再次点击工具切换空心或填充", "number"},
-        {Tool::Mosaic, ElaIconType::Grid4, "马赛克（M）", "mosaic"}
+        {Tool::Mosaic, ElaIconType::None, "马赛克（M）", "mosaic"}
     };
     for (const auto& def : defs) {
         auto* button = new Button(def.icon, def.title, this);
         button->setObjectName("mark_" + QString::fromLatin1(def.name));
         button->setCheckable(true);
-        connect(button, &QToolButton::clicked, this, [this, button, tool = def.tool] {
+        button->setTool(def.tool);
+        if (def.tool == Tool::Mosaic) m_effectButton = button;
+        connect(button, &QToolButton::clicked, this, [this, button] {
+            const auto tool = button->tool();
             if (tool != Tool::Select && tool == m_tool) {
                 m_style->click();
                 button->setChecked(true);
@@ -89,6 +134,11 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
         tools->addWidget(button);
         m_tools.append(button);
     }
+    m_effectArrow = new Button(ElaIconType::None, "选择马赛克或高亮", this);
+    m_effectArrow->setObjectName("captureEffectArrow");
+    m_effectArrow->setCheckable(true);
+    m_effectArrow->setFixedWidth(18);
+    tools->addWidget(m_effectArrow);
     tools->addSpacing(6);
     m_style = new StyleButton(parent, this);
     connect(m_style, &StyleButton::changed, this, &EditBar::apply);
@@ -126,10 +176,12 @@ void EditBar::addControls(QHBoxLayout* row)
 void EditBar::select(Tool tool)
 {
     m_tool = tool;
+    if (tool == Tool::Mosaic || tool == Tool::Highlight) m_effectButton->setTool(tool);
     if (tool != Tool::Select) m_toggle->setChecked(true);
     emit toolChanged();
 }
 
+Tool EditBar::effect() const { return m_effectButton->tool(); }
 bool EditBar::expanded() const { return m_toggle->isChecked(); }
 void EditBar::toggle() { m_toggle->click(); }
 
@@ -145,10 +197,12 @@ void EditBar::sync(const Editor& editor)
     m_redo->setEnabled(editor.canRedo());
     m_delete->setEnabled(editor.selected());
     m_clear->setEnabled(!editor.marks().isEmpty());
+    const int opacity = editor.highlightOpacity();
+    if (opacity >= 0) m_styles[int(Tool::Highlight)].size = opacity;
     m_properties = editor.selected() ? editor.selected()->tool : m_tool;
     const auto current = editor.selected() ? editor.selected()->style : style();
     m_style->sync(m_properties, current);
-    for (int i = 0; i < m_tools.size(); ++i) m_tools[i]->setChecked(i == int(m_tool));
+    for (auto* button : m_tools) button->setChecked(button->tool() == m_tool);
     setVisible(expanded());
     emit layoutChanged();
 }
