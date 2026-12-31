@@ -1,19 +1,23 @@
 #include "watermark_popup.h"
 #include "style_color_editor.h"
-#include "ui/widgets/settings_slider.h"
 #include "ui/widgets/surfaces.h"
+#include "ui/widgets/wheel_steps.h"
 
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPainter>
 #include <QSignalBlocker>
+#include <QSpinBox>
 
 namespace Capture {
 namespace {
 const QColor accent(131, 211, 252);
 constexpr int margin = 14;
 constexpr int inner = 280;
-constexpr int panelHeight = 268;
+constexpr int panelHeight = 220;
+constexpr int actionTop = panelHeight - 42;
+constexpr int columnWidth = (inner - 16) / 2;
+constexpr int inputWidth = 72;
 
 constexpr struct {
     const char* name;
@@ -26,6 +30,60 @@ constexpr struct {
     {"watermarkOpacity", "不透明度", "%", Watermark::Opacity, &Watermark::opacity},
     {"watermarkAngle", "旋转角度", "°", Watermark::Angle, &Watermark::angle},
     {"watermarkSpacing", "间距", " px", Watermark::Spacing, &Watermark::spacing}
+};
+
+class WatermarkInput final : public QSpinBox
+{
+public:
+    explicit WatermarkInput(QWidget* parent) : QSpinBox(parent)
+    {
+        setButtonSymbols(QAbstractSpinBox::NoButtons);
+        setFrame(false);
+        setAlignment(Qt::AlignCenter);
+        setFocusPolicy(Qt::StrongFocus);
+        setContextMenuPolicy(Qt::NoContextMenu);
+        setAttribute(Qt::WA_Hover);
+        auto colors = palette();
+        colors.setColor(QPalette::Base, Qt::transparent);
+        colors.setColor(QPalette::Text, accent);
+        colors.setColor(QPalette::Highlight, accent);
+        colors.setColor(QPalette::HighlightedText, QColor(16, 41, 56));
+        setPalette(colors);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        SnapUi::paintPanel(p, rect(), 5, QColor("#414141"),
+                           hasFocus() ? accent : underMouse() ? QColor("#949494") : QColor("#646466"));
+    }
+
+    void wheelEvent(QWheelEvent* event) override
+    {
+        if (const int steps = m_wheel.consume(*event)) {
+            stepBy(steps);
+            // stepBy 会自动选中数字，悬停滚动时不要留下多个选中态。
+            if (!hasFocus()) lineEdit()->deselect();
+        }
+        event->accept();
+    }
+
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        QSpinBox::focusOutEvent(event);
+        lineEdit()->deselect();
+    }
+
+    void hideEvent(QHideEvent* event) override
+    {
+        m_wheel.reset();
+        QSpinBox::hideEvent(event);
+        lineEdit()->deselect();
+    }
+
+private:
+    SnapUi::WheelSteps m_wheel;
 };
 } // namespace
 
@@ -78,31 +136,36 @@ WatermarkPopup::WatermarkPopup(QWidget* toolbar)
     connect(m_custom, &StyleColorEditor::cancelled, this, [this] { editColor(false); });
 
     for (const auto& control : controls) {
-        auto* slider = new SnapUi::SettingsSlider(m_options, SnapUi::SettingsSlider::Appearance::CaptureOverlay);
-        slider->setObjectName(control.name);
-        slider->setAccessibleName(control.label);
-        slider->setRange(control.range.minimum, control.range.maximum);
-        slider->setGeometry(74, 102 + 29 * m_sliders.size(), 172, 28);
-        connect(slider, &QSlider::valueChanged, this, [this, field = control.field](int value) {
+        const int index = int(m_inputs.size());
+        const int left = margin + (index % 2) * (columnWidth + 16);
+        auto* input = new WatermarkInput(m_options);
+        input->setObjectName(control.name);
+        input->setAccessibleName(control.label);
+        input->setRange(control.range.minimum, control.range.maximum);
+        input->setSuffix(control.unit);
+        input->setGeometry(left + columnWidth - inputWidth, 105 + 34 * (index / 2), inputWidth, 28);
+        connect(input, &QSpinBox::valueChanged, this, [this, field = control.field](int value) {
             m_value.*field = value;
             preview();
         });
-        m_sliders << slider;
+        m_inputs << input;
     }
 
     m_remove = new PanelAction("移除水印", false, m_options);
     m_remove->setObjectName("watermarkRemove");
-    m_remove->setGeometry(margin, 226, 82, 30);
+    m_remove->setGeometry(margin, actionTop, 82, 30);
     auto* cancel = new PanelAction("取消", false, m_options);
     cancel->setObjectName("watermarkCancel");
-    cancel->setGeometry(154, 226, 66, 30);
+    cancel->setGeometry(154, actionTop, 66, 30);
     m_accept = new PanelAction("确定", true, m_options);
     m_accept->setObjectName("watermarkAccept");
-    m_accept->setGeometry(228, 226, 66, 30);
+    m_accept->setGeometry(228, actionTop, 66, 30);
     connect(m_remove, &QToolButton::clicked, this, [this] { hide(); emit removed(); });
     connect(cancel, &QToolButton::clicked, this, [this] { hide(); emit cancelled(); });
     connect(m_accept, &QToolButton::clicked, this, &WatermarkPopup::dismiss);
     connect(m_text, &QLineEdit::returnPressed, m_accept, &QToolButton::click);
+    for (auto* input : m_inputs)
+        connect(input, &QSpinBox::returnPressed, m_accept, &QToolButton::click);
     hide();
 }
 
@@ -118,9 +181,9 @@ void WatermarkPopup::open(QWidget* anchor, const Watermark& value, bool existing
         const QSignalBlocker block(m_text);
         m_text->setText(value.text);
     }
-    for (int i = 0; i < m_sliders.size(); ++i) {
-        const QSignalBlocker block(m_sliders[i]);
-        m_sliders[i]->setValue(value.*controls[i].field);
+    for (int i = 0; i < m_inputs.size(); ++i) {
+        const QSignalBlocker block(m_inputs[i]);
+        m_inputs[i]->setValue(value.*controls[i].field);
     }
     reposition();
     m_restoreGrab = keyboardGrabber() == parentWidget();
@@ -209,7 +272,6 @@ bool WatermarkPopup::handleKey(QKeyEvent* event)
 void WatermarkPopup::keyPressEvent(QKeyEvent* event)
 {
     // 输入框自行处理回车。只让 Esc 传回截图窗口，避免编辑水印时触发截图快捷键。
-    if (qobject_cast<QSlider*>(focusWidget())) handleKey(event);
     event->setAccepted(event->key() != Qt::Key_Escape);
 }
 
@@ -226,13 +288,11 @@ void WatermarkPopup::paintEvent(QPaintEvent*)
     p.drawText(header, Qt::AlignRight | Qt::AlignVCenter,
                QString("%1 / %2").arg(m_value.text.size()).arg(Watermark::MaxTextLength));
     SnapUi::paintPanel(p, {margin, 33, inner, 30}, 5, QColor("#414141"), m_text->hasFocus() ? accent : QColor("#646466"));
-    for (int i = 0; i < m_sliders.size(); ++i) {
-        const QRect row(margin, m_sliders[i]->y(), inner, m_sliders[i]->height());
-        p.setPen(Qt::white);
-        p.drawText(row, Qt::AlignVCenter, controls[i].label);
-        p.setPen(accent);
-        p.drawText(row, Qt::AlignRight | Qt::AlignVCenter,
-                   QString::number(m_sliders[i]->value()) + controls[i].unit);
+    p.setPen(Qt::white);
+    for (int i = 0; i < m_inputs.size(); ++i) {
+        const auto box = m_inputs[i]->geometry();
+        const auto label = QRect(box.right() + 1 - columnWidth, box.y(), columnWidth - inputWidth, box.height());
+        p.drawText(label, Qt::AlignLeft | Qt::AlignVCenter, controls[i].label);
     }
 }
 

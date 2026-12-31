@@ -4,7 +4,7 @@
 #include <QWidget>
 
 class QLineEdit;
-class QSlider;
+class QSpinBox;
 class QToolButton;
 
 namespace Capture {
@@ -44,7 +44,7 @@ private:
     QLineEdit* m_text;
     ColorSwatches* m_colors;
     StyleColorEditor* m_custom;
-    QList<QSlider*> m_sliders;
+    QList<QSpinBox*> m_inputs;
     QToolButton* m_accept;
     QToolButton* m_remove;
     Watermark m_value;
