@@ -56,7 +56,6 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
 {
     for (int i = 0; i < int(m_styles.size()); ++i) m_styles[i].size = sizeRange(Tool(i)).initial;
     m_styles[int(Tool::Marker)].color = QColor("#ffdd38");
-    m_styles[int(Tool::Cover)].color = Qt::black;
     auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(0, 2, 0, 0);
     rows->setSpacing(3);
@@ -67,16 +66,15 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
     struct Def { Tool tool; Icon icon; const char* title; const char* name; };
     const Def defs[] = {
         {Tool::Select, ElaIconType::ArrowPointer, "选择 / 移动（V） · 拖边框移动 · 拖白色手柄缩放", "select"},
-        {Tool::Rectangle, ElaIconType::Rectangle, "矩形（R） · 按住 Shift 画正方形", "rectangle"},
-        {Tool::Ellipse, ElaIconType::Circle, "椭圆（O） · 按住 Shift 画正圆", "ellipse"},
+        {Tool::Rectangle, ElaIconType::Rectangle, "矩形（R） · 再次点击选择描边或填充，Shift 画正方形", "rectangle"},
+        {Tool::Ellipse, ElaIconType::Circle, "椭圆（O） · 再次点击选择描边或填充，Shift 画正圆", "ellipse"},
         {Tool::Line, ElaIconType::Minus, "直线（L） · 拖动端点调整，拖动线身移动，Shift 限制角度", "line"},
         {Tool::Arrow, ElaIconType::ArrowUpRight, "箭头（A） · 拖动端点调整，拖动箭身移动，Shift 限制角度", "arrow"},
         {Tool::Pen, ElaIconType::Pen, "画笔（P）", "pen"},
         {Tool::Marker, ElaIconType::Highlighter, "荧光笔（H）", "marker"},
         {Tool::Text, ElaIconType::T, "文字（T） · 点击输入", "text"},
         {Tool::Number, ElaIconType::Circle1, "自动编号（N）", "number"},
-        {Tool::Mosaic, ElaIconType::Grid4, "马赛克（M） · 敏感内容请用实色遮挡", "mosaic"},
-        {Tool::Cover, ElaIconType::SquareFull, "实色遮挡（B） · 完全覆盖选定区域", "cover"}
+        {Tool::Mosaic, ElaIconType::Grid4, "马赛克（M）", "mosaic"}
     };
     for (const auto& def : defs) {
         auto* button = new Button(def.icon, def.title, this);

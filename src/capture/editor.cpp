@@ -38,7 +38,7 @@ QRect inkBounds(const Mark& mark, qreal scale)
     if (mark.tool == Tool::Arrow)
         return mark.arrowShape(scale).bounds(mark.width(scale)).toAlignedRect().intersected(mark.paintClip);
     auto bounds = mark.bounds(scale);
-    if (mark.segment() || (mark.box() && !mark.privacy())) {
+    if (mark.segment() || (mark.box() && mark.layer() == Layer::Annotation)) {
         const int r = (mark.width(scale) + 1) / 2;
         bounds = bounds.adjusted(-r, -r, r, r);
     }
@@ -140,6 +140,12 @@ QRect Mark::bounds(qreal scale) const
     return points.boundingRect().adjusted(-radius, -radius, radius, radius).intersected(paintClip);
 }
 
+QRegion Mark::fillRegion() const
+{
+    const auto box = dragBounds(start, end);
+    return QRegion(box, tool == Tool::Ellipse ? QRegion::Ellipse : QRegion::Rectangle);
+}
+
 QRectF Mark::ArrowShape::bounds(qreal width) const
 {
     if (shaft.isNull()) return fill.boundingRect();
@@ -204,7 +210,8 @@ bool Mark::hit(QPoint point, qreal scale) const
         }
     }
     const QRect box = bounds(scale);
-    if (privacy() || tool == Tool::Text || tool == Tool::Number) return box.contains(point);
+    if (layer() == Layer::Fill) return box.contains(point) && fillRegion().contains(point);
+    if (tool == Tool::Mosaic || tool == Tool::Text || tool == Tool::Number) return box.contains(point);
     const int tolerance = qRound(5 * scale + width(scale) / 2.);
     if (!box.adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(point)) return false;
     QPainterPath path;
@@ -234,8 +241,10 @@ const Mark* Editor::selected() const
 
 bool Editor::hasPrivacy() const
 {
-    for (const auto& mark : marks())
-        if (mark.privacy() && mark.bounds(m_scale).intersects(crop())) return true;
+    for (const auto& mark : marks()) {
+        if (mark.layer() == Layer::Mosaic && mark.bounds(m_scale).intersects(crop())) return true;
+        if (mark.layer() == Layer::Fill && mark.fillRegion().intersects(crop())) return true;
+    }
     return false;
 }
 
@@ -269,10 +278,10 @@ void Editor::setCrop(QRect box)
 int Editor::hit(QPoint point) const
 {
     // 命中顺序与合成顺序一致，优先选中最上方可见的遮挡。
-    for (auto layer : {Tool::Cover, Tool::Mosaic, Tool::Select}) {
+    for (auto layer : {Layer::Fill, Layer::Mosaic, Layer::Annotation}) {
         for (int i = int(marks().size()) - 1; i >= 0; --i) {
             const auto& mark = marks()[i];
-            if ((mark.privacy() ? mark.tool : Tool::Select) == layer && mark.hit(point, m_scale)) return i;
+            if (mark.layer() == layer && mark.hit(point, m_scale)) return i;
         }
     }
     return -1;
@@ -494,7 +503,8 @@ void Editor::setStyle(Style style)
 {
     if (!selected()) return;
     const auto& current = selected()->style;
-    if (current.size == style.size && current.color == style.color && current.arrow == style.arrow) return;
+    if (current.size == style.size && current.color == style.color && current.arrow == style.arrow
+        && current.filled == style.filled) return;
     remember(m_scene);
     auto& mark = m_scene.marks[m_selected];
     const auto oldInk = inkBounds(mark, m_scale);

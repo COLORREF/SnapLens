@@ -6,17 +6,22 @@
 #include <QList>
 #include <QPainterPath>
 #include <QPolygon>
+#include <QRegion>
 #include <QString>
 
 namespace Capture {
 
-enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic, Cover };
+enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic };
 enum class ArrowStyle { Standard, Tapered };
+enum class Layer { Annotation, Mosaic, Fill };
+
+constexpr bool canFill(Tool tool) { return tool == Tool::Rectangle || tool == Tool::Ellipse; }
 
 struct Style {
     QColor color{239, 68, 68};
     int size = 0; // 逻辑像素，0 使用工具默认值
     ArrowStyle arrow = ArrowStyle::Standard;
+    bool filled = false;
 };
 
 struct SizeRange { int minimum, initial, maximum; };
@@ -31,8 +36,12 @@ struct Mark {
     int number = 0;
     QRect paintClip; // 标注创建时的画布，重框不会让原本落在画布外的笔迹显现
 
-    bool privacy() const { return tool == Tool::Mosaic || tool == Tool::Cover; }
-    bool box() const { return tool == Tool::Rectangle || tool == Tool::Ellipse || privacy(); }
+    Layer layer() const {
+        if (tool == Tool::Mosaic) return Layer::Mosaic;
+        return canFill(tool) && style.filled ? Layer::Fill : Layer::Annotation;
+    }
+    bool box() const { return canFill(tool) || tool == Tool::Mosaic; }
+    QRegion fillRegion() const;
     bool segment() const { return tool == Tool::Line || tool == Tool::Arrow; }
     int width(qreal scale) const;
     QFont font(qreal scale) const;

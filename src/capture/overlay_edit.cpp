@@ -155,7 +155,7 @@ bool SnipOverlay::editKey(QKeyEvent* event)
         {Qt::Key_V, Tool::Select}, {Qt::Key_R, Tool::Rectangle}, {Qt::Key_O, Tool::Ellipse},
         {Qt::Key_L, Tool::Line}, {Qt::Key_A, Tool::Arrow}, {Qt::Key_P, Tool::Pen},
         {Qt::Key_H, Tool::Marker}, {Qt::Key_T, Tool::Text}, {Qt::Key_N, Tool::Number},
-        {Qt::Key_M, Tool::Mosaic}, {Qt::Key_B, Tool::Cover}
+        {Qt::Key_M, Tool::Mosaic}
     };
     for (const auto& binding : bindings) {
         if (binding.key == event->key()) {

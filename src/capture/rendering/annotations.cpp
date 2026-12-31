@@ -72,19 +72,28 @@ void drawMark(QPainter& p, const Mark& mark, qreal scale)
     }
 }
 
+void drawFill(QPainter& p, const Mark& mark)
+{
+    // 预览、导出和马赛克采样共用同一批不透明像素，椭圆外接框的四角保留原图。
+    const auto region = mark.fillRegion();
+    p.save();
+    p.setClipRegion(region, Qt::IntersectClip);
+    p.fillRect(region.boundingRect(), QColor::fromRgb(mark.style.color.rgb()));
+    p.restore();
+}
+
 void drawMosaic(QPainter& p, const Editor& editor, const ScreenShot& shot, QRect box, int step)
 {
     if (box.isEmpty()) return;
     const QSize cells(qMax(1, box.width() / step), qMax(1, box.height() / step));
     auto source = shot.pixmap.copy(box).toImage();
     source.setDevicePixelRatio(1);
-    // 重叠的马赛克不能把实色遮挡下的原始像素混入相邻区块。
-    for (const auto& cover : editor.marks()) {
-        if (cover.tool != Tool::Cover) continue;
-        const auto overlap = cover.bounds(shot.dpr()).intersected(box);
-        if (overlap.isEmpty()) continue;
+    // 采样前应用填充，避免覆盖区域的原始像素混入相邻区块。
+    {
         QPainter mask(&source);
-        mask.fillRect(overlap.translated(-box.topLeft()), QColor::fromRgb(cover.style.color.rgb()));
+        mask.translate(-box.topLeft());
+        for (const auto& mark : editor.marks())
+            if (mark.layer() == Layer::Fill && mark.bounds(shot.dpr()).intersects(box)) drawFill(mask, mark);
     }
     const auto blocks = source.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     p.drawImage(box, blocks, blocks.rect());
@@ -98,7 +107,7 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const 
     p.save();
     if (use != LayerUse::Preview) p.setClipRect(frame, Qt::IntersectClip);
     for (const auto& mark : editor.marks()) {
-        if (mark.privacy()) continue;
+        if (mark.layer() != Layer::Annotation) continue;
         // 先按落笔画布裁整条笔迹（含笔宽、圆头和抗锯齿），再由当前选区决定明暗和输出范围。
         p.save();
         p.setClipRect(mark.paintClip, Qt::IntersectClip);
@@ -108,7 +117,7 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const 
     p.setRenderHint(QPainter::Antialiasing, false);
     p.setRenderHint(QPainter::SmoothPixmapTransform, false);
     for (const auto& mark : editor.marks()) {
-        if (mark.tool != Tool::Mosaic) continue;
+        if (mark.layer() != Layer::Mosaic) continue;
         const auto box = mark.bounds(shot.dpr()).intersected(shot.pixmap.rect());
         const int step = mark.width(shot.dpr());
         // 预览保留框外马赛克。框内按导出范围独立采样，避免框外颜色混入结果。
@@ -116,10 +125,8 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const 
             drawMosaic(p, editor, shot, box, step);
         drawMosaic(p, editor, shot, box.intersected(frame), step);
     }
-    for (const auto& mark : editor.marks()) {
-        if (mark.tool == Tool::Cover)
-            p.fillRect(mark.bounds(shot.dpr()), QColor::fromRgb(mark.style.color.rgb()));
-    }
+    for (const auto& mark : editor.marks())
+        if (mark.layer() == Layer::Fill) drawFill(p, mark);
     p.restore();
 }
 

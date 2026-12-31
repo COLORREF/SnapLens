@@ -16,7 +16,7 @@ const QColor accent(131, 211, 252);
 constexpr int panelWidth = 280;
 constexpr int margin = 14;
 constexpr int inner = panelWidth - 2 * margin;
-constexpr int arrowRow = 44;
+constexpr int choiceRow = 44;
 
 QFont panelFont()
 {
@@ -33,15 +33,10 @@ QString sizeTitle(Tool tool)
     return "粗细";
 }
 
-class ArrowChoice final : public QToolButton {
+class StyleChoice final : public QToolButton {
 public:
-    ArrowChoice(ArrowStyle style, QWidget* parent) : QToolButton(parent), value(style)
+    StyleChoice(bool alternate, QWidget* parent) : QToolButton(parent), m_alternate(alternate)
     {
-        const bool tapered = style == ArrowStyle::Tapered;
-        setObjectName(tapered ? "styleArrowTapered" : "styleArrowStandard");
-        setText(tapered ? "渐粗" : "标准");
-        setToolTip(tapered ? "渐粗箭头 · 尾部细，向前逐渐加宽" : "标准箭头 · 箭身等宽");
-        setAccessibleName(text() + "箭头");
         setCheckable(true);
         setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::NoFocus);
@@ -49,7 +44,27 @@ public:
         setFixedSize((inner - 8) / 2, 32);
     }
 
-    const ArrowStyle value;
+    void configure(Tool tool)
+    {
+        m_tool = tool;
+        if (tool == Tool::Arrow) {
+            setObjectName(m_alternate ? "styleArrowTapered" : "styleArrowStandard");
+            setText(m_alternate ? "渐粗" : "标准");
+            setToolTip(m_alternate ? "渐粗箭头 · 尾部细，向前逐渐加宽" : "标准箭头 · 箭身等宽");
+            setAccessibleName(text() + "箭头");
+        } else {
+            setObjectName(m_alternate ? "styleFill" : "styleOutline");
+            setText(m_alternate ? "填充" : "描边");
+            setToolTip(m_alternate ? "使用当前颜色实心填充" : "仅绘制边线");
+            setAccessibleName(text());
+        }
+    }
+
+    void sync(const Style& style)
+    {
+        setChecked(m_alternate == (m_tool == Tool::Arrow ? style.arrow == ArrowStyle::Tapered : style.filled));
+    }
+
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
@@ -58,10 +73,23 @@ public:
         const auto background = underMouse() ? QColor("#49494b") : QColor("#38383a");
         SnapUi::paintPanel(p, rect(), 5, isChecked() ? QColor(44, 78, 97) : background,
                            isChecked() ? accent : QColor("#535356"));
-        drawArrow(p, Mark{Tool::Arrow, {ink, 3, value}, {15, 16}, {65, 16}}, 1.);
+        if (m_tool == Tool::Arrow) {
+            const auto arrow = m_alternate ? ArrowStyle::Tapered : ArrowStyle::Standard;
+            drawArrow(p, Mark{Tool::Arrow, {ink, 3, arrow}, {15, 16}, {65, 16}}, 1.);
+        } else {
+            p.setPen(QPen(ink, 1.6));
+            if (m_alternate) p.setBrush(ink);
+            const QRectF shape(30, 8, 22, 16);
+            if (m_tool == Tool::Ellipse) p.drawEllipse(shape);
+            else p.drawRect(shape);
+        }
         p.setPen(ink);
-        p.drawText(QRect(74, 0, 36, height()), Qt::AlignCenter, text());
+        p.drawText(QRect(m_tool == Tool::Arrow ? 74 : 61, 0, 36, height()), Qt::AlignCenter, text());
     }
+
+private:
+    const bool m_alternate;
+    Tool m_tool = Tool::Select;
 };
 
 class Chip final : public QToolButton {
@@ -115,14 +143,19 @@ public:
         setAttribute(Qt::WA_NoMousePropagation);
         setCursor(Qt::ArrowCursor);
         setFont(panelFont());
-        for (const auto style : {ArrowStyle::Standard, ArrowStyle::Tapered}) {
-            auto* choice = new ArrowChoice(style, this);
-            choice->move(margin + (choice->width() + 8) * m_arrows.size(), 12);
-            connect(choice, &QToolButton::clicked, this, [this, style] {
-                m_style.arrow = style;
+        for (bool alternate : {false, true}) {
+            auto* choice = new StyleChoice(alternate, this);
+            choice->move(margin + (choice->width() + 8) * m_choices.size(), 12);
+            connect(choice, &QToolButton::clicked, this, [this, alternate] {
+                if (m_tool == Tool::Arrow) {
+                    m_style.arrow = alternate ? ArrowStyle::Tapered : ArrowStyle::Standard;
+                } else {
+                    m_style.filled = alternate;
+                    arrange();
+                }
                 apply();
             });
-            m_arrows << choice;
+            m_choices << choice;
         }
         const QList<QPair<QString, QColor>> palette{
             {"红色", QColor("#ef4444")}, {"橙色", QColor("#ff922b")}, {"黄色", QColor("#ffdd38")},
@@ -170,6 +203,8 @@ public:
         m_dragging = false;
         m_tool = tool;
         m_style = style;
+        if (choiceOffset())
+            for (auto* choice : m_choices) choice->configure(tool);
         const auto range = sizeRange(tool);
         const QSignalBlocker block(m_slider);
         m_slider->setRange(range.minimum, range.maximum);
@@ -207,7 +242,7 @@ public:
         const int above = m_toolbar->y() - height() - 5;
         const int maxY = qMax(bounds.top(), bounds.bottom() + 1 - height());
         const bool fitsBelow = below <= maxY;
-        const int taller = m_tool == Tool::Mosaic ? height() : qMax(optionsHeight(), m_custom->height());
+        const int taller = m_tool == Tool::Mosaic ? height() : qMax(optionsHeight(false), m_custom->height());
         const bool fitsBothPages = below + taller <= bounds.bottom() + 1;
         const bool preferBelow = fitsBelow && (fitsBothPages || m_toolbar->y() < taller + 9);
         const int y = preferBelow || (above < bounds.top() && below - maxY < bounds.top() - above) ? below : above;
@@ -259,7 +294,7 @@ private:
 
     void refreshChoices()
     {
-        for (auto* choice : m_arrows) choice->setChecked(choice->value == m_style.arrow);
+        for (auto* choice : m_choices) choice->sync(m_style);
         bool preset = false;
         for (auto* chip : m_chips) {
             chip->setChecked(chip->value == m_style.color);
@@ -268,27 +303,28 @@ private:
         m_chips.last()->setChecked(!preset);
     }
 
-    int arrowOffset() const { return m_tool == Tool::Arrow ? arrowRow : 0; }
+    int choiceOffset() const { return m_tool == Tool::Arrow || canFill(m_tool) ? choiceRow : 0; }
+    bool filled() const { return canFill(m_tool) && m_style.filled; }
 
-    int optionsHeight() const
+    int optionsHeight(bool fill) const
     {
         const int preview = m_tool == Tool::Text || m_tool == Tool::Number ? 80 :
             m_tool == Tool::Marker || m_tool == Tool::Arrow ? 68 : 48;
-        return arrowOffset() + (m_tool == Tool::Mosaic ? 0 : 68) + (m_tool == Tool::Cover ? 0 : preview + 62);
+        return choiceOffset() + (m_tool == Tool::Mosaic ? 0 : 68) + (fill ? 0 : preview + 62);
     }
 
     void arrange()
     {
         const bool colors = !custom() && m_tool != Tool::Mosaic;
-        const bool size = !custom() && m_tool != Tool::Cover;
-        for (auto* choice : m_arrows) choice->setVisible(!custom() && m_tool == Tool::Arrow);
+        const bool size = !custom() && !filled();
+        for (auto* choice : m_choices) choice->setVisible(!custom() && choiceOffset());
         for (int i = 0; i < m_chips.size(); ++i) {
-            m_chips[i]->move(margin + 28 * i, 32 + arrowOffset());
+            m_chips[i]->move(margin + 28 * i, 32 + choiceOffset());
             m_chips[i]->setVisible(colors);
         }
         refreshChoices();
         m_slider->setVisible(size);
-        setFixedSize(panelWidth, custom() ? m_custom->height() : optionsHeight());
+        setFixedSize(panelWidth, custom() ? m_custom->height() : optionsHeight(filled()));
         m_slider->setGeometry(margin - 7, height() - 36, inner + 14, 28);
         reposition();
         update();
@@ -315,14 +351,14 @@ private:
         SnapUi::paintPanel(p, rect(), 9, QColor(39, 39, 40), QColor(82, 82, 84));
         if (custom()) return;
         if (m_tool != Tool::Mosaic) {
-            const QRect header(margin, 8 + arrowOffset(), inner, 22);
+            const QRect header(margin, 8 + choiceOffset(), inner, 22);
             p.setPen(Qt::white);
             p.drawText(header, Qt::AlignVCenter, "颜色");
             p.setPen(QColor("#cccccf"));
             p.drawText(header, Qt::AlignVCenter | Qt::AlignRight, m_style.color.name().toUpper());
         }
-        if (m_tool == Tool::Cover) return;
-        const int y = m_tool == Tool::Mosaic ? 8 : 68 + arrowOffset();
+        if (filled()) return;
+        const int y = m_tool == Tool::Mosaic ? 8 : 68 + choiceOffset();
         const int size = m_slider->sliderPosition();
         p.setPen(Qt::white);
         p.drawText(QRect(margin, y, inner, 21), Qt::AlignVCenter, sizeTitle(m_tool));
@@ -370,7 +406,7 @@ private:
 
     StyleButton* m_button;
     QWidget* m_toolbar;
-    QList<ArrowChoice*> m_arrows;
+    QList<StyleChoice*> m_choices;
     QList<Chip*> m_chips;
     QSlider* m_slider;
     StyleColorEditor* m_custom;
@@ -412,10 +448,10 @@ void StyleButton::sync(Tool tool, Style style)
         update();
         return;
     }
-    const auto label = tool == Tool::Cover ? QString("颜色") :
-        QString("%1 %2 px").arg(sizeTitle(tool)).arg(style.size);
-    const auto hint = tool == Tool::Arrow ? (style.arrow == ArrowStyle::Tapered ? "渐粗箭头 · " : "标准箭头 · ") + label :
-        tool != Tool::Mosaic && tool != Tool::Cover ? "颜色和" + label : label;
+    const auto label = QString("%1 %2 px").arg(sizeTitle(tool)).arg(style.size);
+    QString hint = tool == Tool::Mosaic ? label : "颜色和" + label;
+    if (tool == Tool::Arrow) hint = (style.arrow == ArrowStyle::Tapered ? "渐粗箭头 · " : "标准箭头 · ") + label;
+    if (canFill(tool)) hint = style.filled ? "填充颜色" : "描边颜色和" + label;
     setToolTip(hint);
     setAccessibleName(hint);
     update();
@@ -460,13 +496,14 @@ void StyleButton::paintEvent(QPaintEvent*)
     SnapUi::paintPanel(p, rect(), 5, open || underMouse() ? QColor("#49494b") : QColor("#38383a"),
                        open ? accent : QColor("#535356"));
     if (m_tool != Tool::Mosaic)
-        SnapUi::paintPanel(p, {8, 8, m_tool == Tool::Cover ? 36. : 16., 16}, 4, m_style.color, QColor(255, 255, 255, 90));
+        SnapUi::paintPanel(p, {8, 8, 16, 16}, 4, m_style.color, QColor(255, 255, 255, 90));
     else {
         for (int i = 0; i < 4; ++i)
             p.fillRect(8 + 8 * (i % 2), 8 + 8 * (i / 2), 8, 8, (i == 0 || i == 3) ? Qt::white : Qt::gray);
     }
     p.setPen(Qt::white);
-    p.drawText(QRect(25, 0, 26, height()), Qt::AlignCenter, m_tool == Tool::Cover ? QString() : QString::number(m_style.size));
+    const bool filled = canFill(m_tool) && m_style.filled;
+    p.drawText(QRect(24, 0, 30, height()), Qt::AlignCenter, filled ? QString("填充") : QString::number(m_style.size));
     p.setPen(QPen(Qt::white, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     const QPointF chevron[] = {{54, 14}, {58, 18}, {62, 14}};
     p.drawPolyline(chevron, 3);

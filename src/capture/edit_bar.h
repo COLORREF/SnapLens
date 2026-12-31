@@ -35,7 +35,7 @@ private:
     void apply(Style style);
     Tool m_tool = Tool::Select;
     Tool m_properties = Tool::Select;
-    std::array<Style, int(Tool::Cover) + 1> m_styles;
+    std::array<Style, int(Tool::Mosaic) + 1> m_styles;
     QList<QToolButton*> m_tools;
     StyleButton* m_style;
     QToolButton* m_toggle;
