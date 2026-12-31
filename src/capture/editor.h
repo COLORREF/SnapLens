@@ -11,18 +11,19 @@
 
 namespace Capture {
 
-enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic };
+enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic, Highlight };
 enum class ArrowStyle { Standard, Tapered };
-enum class Layer { Annotation, Mosaic, Fill };
+enum class Layer { Highlight, Annotation, Mosaic, Fill };
 
 constexpr bool isAreaShape(Tool tool) { return tool == Tool::Rectangle || tool == Tool::Ellipse; }
 constexpr bool canFill(Tool tool) { return isAreaShape(tool) || tool == Tool::Number; }
 
 struct Style {
     QColor color{239, 68, 68};
-    int size = 0; // 逻辑像素，0 使用工具默认值
+    int size = 0; // 高亮使用 0–100 的遮罩不透明度，其余工具使用逻辑像素（0 取默认值）
     ArrowStyle arrow = ArrowStyle::Standard;
     bool filled = false;
+    bool ellipse = false;
 };
 
 struct SizeRange { int minimum, initial, maximum; };
@@ -38,11 +39,13 @@ struct Mark {
     QRect paintClip; // 标注创建时的画布，重框不会让原本落在画布外的笔迹显现
 
     Layer layer() const {
+        if (tool == Tool::Highlight) return Layer::Highlight;
         if (tool == Tool::Mosaic) return Layer::Mosaic;
         return isAreaShape(tool) && style.filled ? Layer::Fill : Layer::Annotation;
     }
-    bool box() const { return isAreaShape(tool) || tool == Tool::Mosaic; }
+    bool box() const { return isAreaShape(tool) || tool == Tool::Mosaic || tool == Tool::Highlight; }
     QRegion fillRegion() const;
+    QPainterPath highlightPath() const;
     bool segment() const { return tool == Tool::Line || tool == Tool::Arrow; }
     int width(qreal scale) const;
     QFont font(qreal scale) const;
@@ -67,6 +70,7 @@ public:
     const Mark* selected() const;
     int selection() const { return m_selected; }
     bool hasPrivacy() const;
+    int highlightOpacity() const; // 没有亮区时返回 -1，保留工具栏中下次绘制的设置
     bool busy() const { return m_gesture != Gesture::None; }
     bool adjustingCrop() const { return m_gesture == Gesture::MoveCrop || m_gesture == Gesture::ResizeCrop; }
     bool adjustingSegment() const;
@@ -81,8 +85,8 @@ public:
     void release(QPoint point, bool constrain);
     void cancel();
     void nudge(QPoint delta);
-    void previewSize(int size);
-    void setStyle(Style style);
+    void previewSize(int size, Tool active = Tool::Select);
+    void setStyle(Style style, Tool active = Tool::Select);
     void setText(QPoint point, const QString& text, Style style, bool replace);
     void remove();
     void clearMarks();
@@ -100,6 +104,7 @@ private:
     Qt::Edges markEdges(QPoint point) const;
     void moveMark(QPoint delta);
     void applyStyle(Mark& mark, Style style) const;
+    void previewHighlight(int opacity);
 
     const QRect m_screen;
     const qreal m_scale;

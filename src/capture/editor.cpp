@@ -4,9 +4,17 @@
 #include <QPainterPath>
 #include <QPainterPathStroker>
 #include <cmath>
+#include <utility>
 
 namespace Capture {
 namespace {
+int opacityOfHighlights(const QList<Mark>& marks)
+{
+    for (const auto& mark : marks)
+        if (mark.tool == Tool::Highlight) return mark.style.size;
+    return -1;
+}
+
 QPoint bounded(QPoint point, QRect area)
 {
     return {qBound(area.left(), point.x(), area.right()), qBound(area.top(), point.y(), area.bottom())};
@@ -105,6 +113,7 @@ SizeRange sizeRange(Tool tool)
     case Tool::Text: case Tool::Number: return {10, 22, 64};
     case Tool::Marker: return {4, 22, 48};
     case Tool::Mosaic: return {1, 14, 48};
+    case Tool::Highlight: return {0, 50, 100};
     default: return {1, 3, 32};
     }
 }
@@ -144,6 +153,18 @@ QRegion Mark::fillRegion() const
 {
     const auto box = dragBounds(start, end);
     return QRegion(box, tool == Tool::Ellipse ? QRegion::Ellipse : QRegion::Rectangle);
+}
+
+QPainterPath Mark::highlightPath() const
+{
+    const auto box = dragBounds(start, end);
+    QPainterPath path;
+    if (style.ellipse) path.addEllipse(QRectF(box));
+    else path.addRect(QRectF(box));
+    if (paintClip.contains(box)) return path;
+    QPainterPath clip;
+    clip.addRect(QRectF(paintClip));
+    return path.intersected(clip);
 }
 
 QRectF Mark::ArrowShape::bounds(qreal width) const
@@ -210,6 +231,8 @@ bool Mark::hit(QPoint point, qreal scale) const
         }
     }
     const QRect box = bounds(scale);
+    if (layer() == Layer::Highlight)
+        return box.contains(point) && highlightPath().contains(QPointF(point) + QPointF(.5, .5));
     if (layer() == Layer::Fill) return box.contains(point) && fillRegion().contains(point);
     if (tool == Tool::Mosaic || tool == Tool::Text || tool == Tool::Number) return box.contains(point);
     const int tolerance = qRound(5 * scale + width(scale) / 2.);
@@ -237,6 +260,11 @@ Editor::Editor(QSize pixels, qreal scale) : m_screen(QPoint(), pixels), m_scale(
 const Mark* Editor::selected() const
 {
     return m_selected < 0 ? nullptr : &marks().at(m_selected);
+}
+
+int Editor::highlightOpacity() const
+{
+    return opacityOfHighlights(marks());
 }
 
 bool Editor::hasPrivacy() const
@@ -278,7 +306,7 @@ void Editor::setCrop(QRect box)
 int Editor::hit(QPoint point) const
 {
     // 命中顺序与合成顺序一致，优先选中最上方可见的遮挡。
-    for (auto layer : {Layer::Fill, Layer::Mosaic, Layer::Annotation}) {
+    for (auto layer : {Layer::Fill, Layer::Mosaic, Layer::Annotation, Layer::Highlight}) {
         for (int i = int(marks().size()) - 1; i >= 0; --i) {
             const auto& mark = marks()[i];
             if (mark.layer() == layer && mark.hit(point, m_scale)) return i;
@@ -370,6 +398,10 @@ bool Editor::press(QPoint point, Tool tool, Style style)
     if (m_gesture == Gesture::Draw) {
         Mark mark{tool, style, point, point};
         mark.paintClip = crop();
+        if (tool == Tool::Highlight) {
+            const int opacity = highlightOpacity();
+            mark.style.size = opacity < 0 ? qBound(0, style.size, 100) : opacity;
+        }
         if (tool == Tool::Pen || tool == Tool::Marker) mark.points.append(point);
         if (tool == Tool::Number) {
             int last = 0;
@@ -499,8 +531,26 @@ void Editor::nudge(QPoint delta)
     remember(before);
 }
 
-void Editor::previewSize(int size)
+void Editor::previewHighlight(int opacity)
 {
+    // 每个亮区各自保留形状，共用同一层背景遮罩。拖动只改预览，松手后整体记入一次撤销。
+    opacity = qBound(0, opacity, 100);
+    const int original = opacityOfHighlights(m_scene.marks);
+    if (original < 0 || original == opacity) {
+        m_previewMarks.clear();
+        return;
+    }
+    if (m_previewMarks.isEmpty()) m_previewMarks = m_scene.marks;
+    for (auto& item : m_previewMarks)
+        if (item.tool == Tool::Highlight) item.style.size = opacity;
+}
+
+void Editor::previewSize(int size, Tool active)
+{
+    if ((selected() ? selected()->tool : active) == Tool::Highlight) {
+        previewHighlight(size);
+        return;
+    }
     if (m_selected < 0) return;
     const auto& original = m_scene.marks.at(m_selected);
     if (size == original.style.size) {
@@ -516,9 +566,21 @@ void Editor::previewSize(int size)
     applyStyle(mark, style);
 }
 
-void Editor::setStyle(Style style)
+void Editor::setStyle(Style style, Tool active)
 {
     m_previewMarks.clear();
+    if ((selected() ? selected()->tool : active) == Tool::Highlight) {
+        previewHighlight(style.size);
+        if (selected() && selected()->style.ellipse != style.ellipse) {
+            if (m_previewMarks.isEmpty()) m_previewMarks = m_scene.marks;
+            m_previewMarks[m_selected].style.ellipse = style.ellipse;
+        }
+        if (!m_previewMarks.isEmpty()) {
+            remember(m_scene);
+            m_scene.marks = std::exchange(m_previewMarks, {});
+        }
+        return;
+    }
     if (!selected()) return;
     const auto& current = selected()->style;
     if (current.size == style.size && current.color == style.color && current.arrow == style.arrow

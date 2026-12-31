@@ -40,6 +40,28 @@ void drawNumber(QPainter& p, const Mark& mark, qreal scale)
 
 namespace {
 
+void drawHighlight(QPainter& p, const Editor& editor, const QRect& frame)
+{
+    const int opacity = editor.highlightOpacity();
+    if (frame.isEmpty() || opacity <= 0) return;
+
+    // 先合并亮区，再给当前选区铺一次遮罩。全部移出选区时不压暗整张图。
+    QPainterPath lights;
+    lights.setFillRule(Qt::WindingFill);
+    for (const auto& mark : editor.marks()) {
+        if (mark.layer() != Layer::Highlight) continue;
+        const auto light = mark.highlightPath();
+        if (light.intersects(QRectF(frame))) lights.addPath(light);
+    }
+    if (lights.isEmpty()) return;
+    QPainterPath area;
+    area.addRect(QRectF(frame));
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.fillPath(area.subtracted(lights), QColor(0, 0, 0, qRound(opacity * 255. / 100)));
+    p.restore();
+}
+
 void drawMark(QPainter& p, const Mark& mark, qreal scale)
 {
     const auto box = mark.bounds(scale);
@@ -117,6 +139,8 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const 
     if (editor.marks().isEmpty()) return;
     p.save();
     if (use != LayerUse::Preview) p.setClipRect(frame, Qt::IntersectClip);
+    // 高亮只压暗截图底图，普通标注和隐私遮挡仍按原有顺序覆盖其上。
+    drawHighlight(p, editor, frame);
     for (const auto& mark : editor.marks()) {
         if (mark.layer() != Layer::Annotation) continue;
         // 先按落笔画布裁整条笔迹（含笔宽、圆头和抗锯齿），再由当前选区决定明暗和输出范围。
@@ -172,8 +196,8 @@ void drawAnnotationLayer(QPainter& p, const Editor& editor, const ScreenShot& sh
 void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, bool selecting)
 {
     const auto* mark = editor.selected();
-    const bool activeMosaic = editor.busy() && mark && mark->tool == Tool::Mosaic;
-    if (editor.busy() && !editor.adjustingCrop() && !editor.adjustingSegment() && !activeMosaic) return;
+    const bool activeRegion = editor.busy() && mark && (mark->tool == Tool::Mosaic || mark->tool == Tool::Highlight);
+    if (editor.busy() && !editor.adjustingCrop() && !editor.adjustingSegment() && !activeRegion) return;
     p.save();
     p.scale(1. / shot.dpr(), 1. / shot.dpr());
     const auto box = editor.crop();
@@ -194,7 +218,7 @@ void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, 
             p.drawRect(bounds);
             p.setPen(QPen(Qt::white, shot.dpr(), Qt::DashLine));
             p.drawRect(bounds);
-            if (mark->box() && !activeMosaic)
+            if (mark->box() && !activeRegion)
                 for (auto at : handles(bounds)) markGrip(p, at, shot.dpr());
         }
         p.restore();
