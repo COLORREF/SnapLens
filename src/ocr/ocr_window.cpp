@@ -7,7 +7,6 @@
 #include "language_packs.h"
 
 #include <QClipboard>
-#include <QCloseEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -21,27 +20,16 @@ using namespace SnapUi;
 
 OcrWindow::OcrWindow(const QPixmap& pixmap, Settings* settings,
                      NotifyManager* notifyManager, QWidget* parent)
-    : ElaWindow(parent)
+    : CaptureResultWindow(parent)
 {
     setWindowTitle("SnapLens · OCR 识别");
     resize(1120, 700);
     setMinimumSize(820, 520);
-    setIsNavigationBarEnable(false);
-    setIsStayTop(true);
-    setAttribute(Qt::WA_DeleteOnClose);
-    setIsDefaultClosed(false);
-    connect(this, &ElaWindow::closeButtonClicked, this, [this] { close(); });
 
     m_page = new OcrPage(settings, notifyManager, nullptr, this);
     addCentralWidget(m_page);
     setCurrentStackIndex(1);
     m_page->input()->setImage(pixmap);
-}
-
-void OcrWindow::closeEvent(QCloseEvent* event)
-{
-    emit closed();
-    ElaWindow::closeEvent(event);
 }
 
 OcrPage::OcrPage(Settings* settings, NotifyManager* notifyManager, CaptureOptions* options, QWidget* parent)

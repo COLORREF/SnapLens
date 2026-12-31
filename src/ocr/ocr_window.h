@@ -1,6 +1,7 @@
 #ifndef SNAPLENS_OCR_OCR_WINDOW_H
 #define SNAPLENS_OCR_OCR_WINDOW_H
 
+#include "ui/capture_results.h"
 #include "ui/ela_widgets.h"
 
 #include <QImage>
@@ -48,18 +49,12 @@ private:
 
 };
 
-class OcrWindow : public ElaWindow {
+class OcrWindow : public CaptureResultWindow {
     Q_OBJECT
 public:
     explicit OcrWindow(const QPixmap& pixmap, Settings* settings,
                        NotifyManager* notifyManager = nullptr, QWidget* parent = nullptr);
-    bool isBusy() const { return m_page->isBusy(); }
-
-signals:
-    void closed();
-
-protected:
-    void closeEvent(QCloseEvent* event) override;
+    bool isBusy() const override { return m_page->isBusy(); }
 
 private:
     OcrPage* m_page;

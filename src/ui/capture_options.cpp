@@ -9,7 +9,7 @@
 using namespace SnapUi;
 
 CaptureOptions::CaptureOptions(Settings* settings, QObject* parent)
-    : QObject(parent), m_settings(settings), m_hide(new QAction("截图时隐藏主窗口", this))
+    : QObject(parent), m_settings(settings), m_hide(new QAction("截图时隐藏主窗口和结果窗口", this))
 {
     m_hide->setObjectName("hideMainOnCapture");
     m_hide->setCheckable(true);

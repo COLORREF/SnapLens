@@ -10,17 +10,12 @@
 #include "notify/notify_manager.h"
 #include "ui/tray_icon.h"
 #include "ui/pin_window.h"
-#include "ui/settings/settings_view.h"
 #include "ui/snapkit.h"
 #include "capture/snip_session.h"
 #include "ui/image_input.h"
 #include "ui/capture_options.h"
-#include "translate/translator.h"
-#include "translate/translate_window.h"
+#include "ui/capture_results.h"
 #include "ui/main_window.h"
-#include "ocr/language_packs.h"
-#include "translate/ai_request_options.h"
-#include "ocr/ocr_window.h"
 #include "platform/platform_base.h"
 #include "platform/platform_factory.h"
 #include "log/log_manager.h"
@@ -52,6 +47,7 @@ AppController::~AppController()
 {
     if (_session) _session->close();
     if (m_hotkey) m_hotkey->stop();
+    delete m_results;
     delete m_mainWindow;
     delete _notifyManager;
     delete _settings;
@@ -85,6 +81,11 @@ void AppController::showMainWindow()
 
 void AppController::initAfterSettings()
 {
+    m_results = new CaptureResults(_settings, _notifyManager, this);
+    connect(m_results, &CaptureResults::settingsRequested, this, [this](const QString& category) {
+        showMainWindow();
+        m_mainWindow->showSettings(category);
+    });
 
     // Create tray
     m_captureOptions = new CaptureOptions(_settings, this);
@@ -129,13 +130,14 @@ void AppController::startSnip(ImageInput* target)
     connect(session, &SnipSession::saveRequested, this, &AppController::onSave);
     connect(session, &SnipSession::pinRequested, this, &AppController::onPin);
     connect(session, &SnipSession::copyRequested, this, &AppController::onCopy);
-    connect(session, &SnipSession::translateRequested, this, &AppController::onTranslate);
-    connect(session, &SnipSession::ocrRequested, this, &AppController::onOcr);
+    connect(session, &SnipSession::translateRequested, m_results, &CaptureResults::showTranslation);
+    connect(session, &SnipSession::ocrRequested, m_results, &CaptureResults::showOcr);
     connect(session, &SnipSession::finished, this, [this, session] {
         _session = nullptr;
         session->deleteLater();
     });
-    if (!session->start(target != nullptr, m_mainWindow))
+    session->prepareWindows(m_mainWindow, m_results->windows());
+    if (!session->start(target != nullptr))
         _notifyManager->notify("capture_fail", "SnapLens", "屏幕抓取失败，请重试。");
 }
 
@@ -169,52 +171,6 @@ void AppController::onCopy(const QPixmap& pixmap)
     _notifyManager->notify("copy", "SnapLens 截图", "已复制到剪贴板。");
 }
 
-void AppController::onTranslate(const QPixmap& pixmap)
-{
-    const auto mode = _settings->ai_prefer_image ? TranslationMode::Image : TranslationMode::Ocr;
-    if (!AiRequestOptions::forModel(*_settings, _settings->ai.forMode(mode)).isConfigured()) {
-        m_pendingTranslation = pixmap;
-        showMainWindow();
-        m_mainWindow->showSettings("ai");
-        _notifyManager->info("配置 AI 服务", "请配置接口地址和模型，预设服务还需要 API Key。保存后将继续处理本次截图。", m_mainWindow);
-        return;
-    }
-    const bool autoTranslate = m_pendingTranslation.isNull() && !_settings->ai_confirm_before_translate;
-    m_pendingTranslation = {};
-    if (m_translateWin) m_translateWin->close();
-    m_translateWin = new TranslateWindow(pixmap, _settings, autoTranslate, _notifyManager);
-    connect(m_translateWin, &TranslateWindow::closed, this, [this]() {
-        m_translateWin = nullptr;
-    });
-    connect(m_translateWin, &TranslateWindow::settingsRequested, this, [this](const QString& category) {
-        showMainWindow();
-        m_mainWindow->showSettings(category);
-    });
-    m_translateWin->show();
-}
-
-bool AppController::ensureOcrReady()
-{
-    if (LanguagePacks::ready(LanguagePacks::directory(_settings->ocr_tessdata_dir),
-                             _settings->ai_ocr_langs)) return true;
-    showMainWindow();
-    m_mainWindow->showSettings("ocr");
-    _notifyManager->info("配置文字识别", "请安装所选语言包并保存设置，随后继续处理本次截图。", m_mainWindow);
-    return false;
-}
-
-void AppController::onOcr(const QPixmap& pixmap)
-{
-    if (!ensureOcrReady()) { m_pendingOcr = pixmap; return; }
-    m_pendingOcr = {};
-    if (m_ocrWin) m_ocrWin->close();
-    m_ocrWin = new OcrWindow(pixmap, _settings, _notifyManager);
-    connect(m_ocrWin, &OcrWindow::closed, this, [this]() {
-        m_ocrWin = nullptr;
-    });
-    m_ocrWin->show();
-}
-
 void AppController::openSettings()
 {
     // 设置已是主窗口内的一个页面：打开窗口并切到该页，不再弹独立对话框。
@@ -224,15 +180,8 @@ void AppController::openSettings()
 
 void AppController::applySettingsAfterSave()
 {
-    if (m_translateWin) m_translateWin->refreshSettings();
-    if (!m_pendingTranslation.isNull()) {
-        const QPixmap pending = m_pendingTranslation;
-        onTranslate(pending);
-    }
-    if (!m_pendingOcr.isNull()) {
-        const QPixmap pending = m_pendingOcr;
-        onOcr(pending);
-    }
+    const bool busy = m_results->isBusy() || (m_mainWindow && m_mainWindow->isBusy());
+    m_results->refreshSettings();
     const auto native = QKeySequence(_settings->hotkey).toString(QKeySequence::NativeText);
     m_tray->setMode(_settings->app_mode);
     if (!m_hotkey->start(_settings->hotkey)) {
@@ -251,9 +200,7 @@ void AppController::applySettingsAfterSave()
 
     // 轻提示：保存设置时仍有 OCR/翻译任务在运行 → 修改将在下次任务生效
     // （配置以快照方式在任务启动时读取，运行中的任务不受影响）
-    if ((m_translateWin && m_translateWin->isBusy())
-        || (m_ocrWin && m_ocrWin->isBusy())
-        || (m_mainWindow && m_mainWindow->isBusy())) {
+    if (busy) {
         _notifyManager->notify("settings_deferred", "SnapLens 设置",
             "有任务正在进行，配置修改将在下次 OCR/翻译时生效。");
     }
@@ -303,9 +250,7 @@ void AppController::shutdown()
         pin->close();
     }
 
-    // Close translate/ocr windows
-    if (m_translateWin) m_translateWin->close();
-    if (m_ocrWin) m_ocrWin->close();
+    m_results->closeAll();
     if (m_mainWindow) m_mainWindow->prepareForQuit();
 
     // Stop hotkey

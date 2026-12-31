@@ -202,7 +202,8 @@ int runRegressionChecks(QApplication& app)
     settings.hotkey = originalKey;
     {
         SnipSession session(&settings);
-        check(session.start(true, &window), "main window capture did not start");
+        session.prepareWindows(&window);
+        check(session.start(true), "main window capture did not start");
         const auto* provider = session.findChild<IWindowProvider*>();
         bool foundMain = false;
         if (provider) {
@@ -747,7 +748,8 @@ int runRegressionChecks(QApplication& app)
         for (bool hide : {false, true}) {
             options.hide_main_on_capture = hide;
             SnipSession session(&options);
-            check(session.start(false, &cover), "visibility capture failed");
+            session.prepareWindows(&cover);
+            check(session.start(), "visibility capture failed");
             check(cover.isVisible() != hide, "capture did not honor window visibility");
             QColor sampled;
             for (auto* widget : QApplication::topLevelWidgets()) {
@@ -779,7 +781,8 @@ int runRegressionChecks(QApplication& app)
         }
         cover.hide();
         SnipSession session(&options);
-        session.start(false, &cover);
+        session.prepareWindows(&cover);
+        session.start();
         session.close();
         check(!cover.isVisible(), "capture unexpectedly showed hidden window");
         settle();

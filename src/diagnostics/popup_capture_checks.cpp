@@ -121,7 +121,10 @@ void checkPopupCapture(MainWindow& window, QStringList& failures)
         QObject::connect(&session, &SnipSession::copyRequested, &session, [&](const QPixmap& image) { copied = image; });
         QObject::connect(&session, &SnipSession::finished, &session, [&] { ++finished; });
         QObject::connect(&hotkey, &IHotkeyProvider::triggered, &session,
-                         [&] { session.start(false, &window); }, Qt::QueuedConnection);
+                         [&] {
+                             session.prepareWindows(&window);
+                             session.start();
+                         }, Qt::QueuedConnection);
 
         auto checkSelection = [&] {
             const auto* provider = session.findChild<IWindowProvider*>();

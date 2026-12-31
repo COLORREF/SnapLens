@@ -18,12 +18,11 @@ class Settings;
 class NotifyManager;
 class TrayIcon;
 class CaptureOptions;
+class CaptureResults;
 class IHotkeyProvider;
 class MainWindow;
 class SnipSession;
 class ImageInput;
-class TranslateWindow;
-class OcrWindow;
 class PinWindow;
 
 /** @brief 应用编排器，负责工具入口、功能前置检查、截图动作及退出流程。
@@ -54,7 +53,6 @@ private:
 
     /** @brief 幂等退出：关闭工具窗口、请求取消任务、释放热键后退出事件循环。 */
     void shutdown();
-    bool ensureOcrReady();
 
     /// 按需创建主窗口（并接好它与本对象的信号）。
     void createMainWindowIfNeeded();
@@ -68,10 +66,6 @@ private:
 
     void onCopy(const QPixmap &pixmap);
 
-    void onTranslate(const QPixmap &pixmap);
-
-    void onOcr(const QPixmap &pixmap);
-
     QString generateFileName(const QString &format) const;
 
 private:
@@ -84,13 +78,10 @@ private:
     IHotkeyProvider *m_hotkey = nullptr;
     MainWindow *m_mainWindow = nullptr;
 
-    TranslateWindow *m_translateWin = nullptr;
-    OcrWindow *m_ocrWin = nullptr;
+    CaptureResults *m_results = nullptr;
     QList<PinWindow *> m_pins;
     bool m_quitPromptOpen = false;
     bool m_shuttingDown = false;
-    QPixmap m_pendingTranslation;
-    QPixmap m_pendingOcr;
 };
 
 #endif // SNAPLENS_APPLICATION_H

@@ -7,6 +7,7 @@
 #include "settings.h"
 #include <windows.h>
 #include <dwmapi.h>
+#include <utility>
 
 #include "platform/platform_base.h"
 #include "platform/platform_factory.h"
@@ -26,20 +27,40 @@ SnipSession::~SnipSession()
 // start
 // ============================================================================
 
-bool SnipSession::start(bool pickImage, QWidget* toolbox)
+void SnipSession::prepareWindows(QWidget* toolbox, const QList<QWidget*>& results)
+{
+    if (m_closed || m_desktop || !m_settings->hide_main_on_capture) return;
+    // 仅恢复本次隐藏的窗口，最小化的结果和钉图保持原状。所有窗口只等待一次桌面合成。
+    QList<HWND> hidden;
+    auto* active = QApplication::activeWindow();
+    auto hide = [&](QWidget* window) {
+        if (!window || !window->isVisible() || window->isMinimized()) return;
+        if (QGuiApplication::platformName() == "windows") {
+            const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+            BOOL disabled = TRUE;
+            DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
+            hidden.append(hwnd);
+        }
+        const bool keepInactive = window != toolbox && window != active;
+        window->hide();
+        connect(this, &SnipSession::finished, window, [window, keepInactive] {
+            const bool previous = window->testAttribute(Qt::WA_ShowWithoutActivating);
+            if (keepInactive) window->setAttribute(Qt::WA_ShowWithoutActivating);
+            window->show();
+            if (keepInactive) window->setAttribute(Qt::WA_ShowWithoutActivating, previous);
+        });
+    };
+    hide(toolbox);
+    for (auto* result : results) hide(result);
+    if (!hidden.isEmpty()) DwmFlush();
+    BOOL disabled = FALSE;
+    for (const auto hwnd : std::as_const(hidden))
+        DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
+}
+
+bool SnipSession::start(bool pickImage)
 {
     if (m_closed || m_desktop) return false;
-    if (toolbox && m_settings->hide_main_on_capture && toolbox->isVisible() && !toolbox->isMinimized()) {
-        // 隐藏动画可能跨越多帧。仅本次隐藏禁用过渡，等待合成完成后再读屏。
-        const HWND hwnd = reinterpret_cast<HWND>(toolbox->winId());
-        BOOL disabled = TRUE;
-        DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
-        toolbox->hide();
-        DwmFlush();
-        disabled = FALSE;
-        DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
-        connect(this, &SnipSession::finished, toolbox, &QWidget::show);
-    }
     m_desktop = std::make_unique<CapturedDesktop>();
     if (m_desktop->shots.isEmpty()) {
         close();

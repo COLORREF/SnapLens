@@ -44,7 +44,7 @@ CaptureButton::CaptureButton(CaptureOptions* options, const QString& label, QWid
 
     auto refresh = [=] {
         const QString key = options->shortcut();
-        const QString state = options->hideAction()->isChecked() ? "截图时隐藏主窗口" : "截图时保留主窗口";
+        const QString state = options->hideAction()->isChecked() ? "截图时隐藏主窗口和结果窗口" : "截图时保留主窗口和结果窗口";
         setToolTip(QString("%1（%2）\n%3，点击右侧箭头更改").arg(label, key, state));
         setAccessibleDescription(QString("%1，按向下方向键打开截图选项").arg(state));
         // 仅显示按键。系统热键由 AppController 注册，避免一次按键触发两次。
