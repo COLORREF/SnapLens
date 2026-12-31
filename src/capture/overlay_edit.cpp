@@ -115,7 +115,7 @@ bool SnipOverlay::editPress(QMouseEvent* event)
     m_cursorPixel = (m_anchor * dpr()).toPoint();
     updateEditCursor();
     if (!m_editor.press(m_cursorPixel, tools->tool(), tools->style())) {
-        if (tools->tool() != Tool::Text || !selectionPixels().contains(m_cursorPixel)) return false;
+        if (tools->tool() != Tool::Text || !m_shot.pixmap.rect().contains(m_cursorPixel)) return false;
         m_editor.deselect();
         beginText(m_cursorPixel, false);
         return true;

@@ -22,6 +22,6 @@ struct FrameHit {
 };
 int selectionBorder(qreal scale);
 std::array<FrameGrip, 8> frameGrips(QRect crop, QRect screen, qreal scale);
-FrameHit frameHit(QRect crop, QRect screen, qreal scale, QPoint point);
+FrameHit frameHit(QRect crop, QRect screen, qreal scale, QPoint point, bool expandHitArea);
 
 } // namespace Capture

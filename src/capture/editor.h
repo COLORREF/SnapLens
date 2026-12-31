@@ -58,7 +58,6 @@ struct Mark {
     QPolygon points;
     QString text;
     int number = 0;
-    QRect paintClip; // 标注创建时的画布，重框不会让原本落在画布外的笔迹显现
 
     Layer layer() const {
         if (tool == Tool::Highlight) return Layer::Highlight;
@@ -83,7 +82,7 @@ struct Mark {
     void translate(QPoint delta);
 };
 
-// 只保存本屏物理像素坐标。选区移动时，遮挡和其他标注保持对准原来的屏幕内容。
+// 整个当前屏幕是标注画布，坐标使用本屏物理像素。选区只决定成图范围。
 class Editor {
 public:
     Editor(QSize pixels, qreal scale);

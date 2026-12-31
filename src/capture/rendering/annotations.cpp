@@ -181,14 +181,13 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const 
     const auto* watermark = editor.watermark();
     if (editor.marks().isEmpty() && !watermark) return;
     p.save();
-    if (use != LayerUse::Preview) p.setClipRect(frame, Qt::IntersectClip);
+    // 预览绘制整个屏幕的标注，框外统一由选区蒙层压暗。只有成图按当前选区裁剪。
+    if (use == LayerUse::Output) p.setClipRect(frame, Qt::IntersectClip);
     // 高亮只压暗截图底图，普通标注和隐私遮挡仍按原有顺序覆盖其上。
     drawHighlight(p, editor, frame);
     for (const auto& mark : editor.marks()) {
         if (mark.layer() != Layer::Annotation) continue;
-        // 先按落笔画布裁整条笔迹（含笔宽、圆头和抗锯齿），再由当前选区决定明暗和输出范围。
         p.save();
-        p.setClipRect(mark.paintClip, Qt::IntersectClip);
         drawMark(p, mark, shot.dpr());
         p.restore();
     }
@@ -200,8 +199,12 @@ void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const 
         const auto box = mark.bounds(shot.dpr()).intersected(shot.pixmap.rect());
         const int step = mark.width(shot.dpr());
         // 预览保留框外马赛克。框内按导出范围独立采样，避免框外颜色混入结果。
-        if (use == LayerUse::Preview && !frame.contains(box))
+        if (use == LayerUse::Preview && !frame.contains(box)) {
+            p.save();
+            p.setClipRegion(QRegion(box).subtracted(frame), Qt::IntersectClip);
             drawMosaic(p, editor, shot, box, step);
+            p.restore();
+        }
         drawMosaic(p, editor, shot, box.intersected(frame), step);
     }
     for (const auto& mark : editor.marks())
@@ -248,13 +251,16 @@ void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, 
     p.setRenderHint(QPainter::Antialiasing);
     if (mark && (selecting || mark->points.isEmpty())) {
         p.save();
-        p.setClipRect(box, Qt::IntersectClip);
+        // 编辑控件可以跨框显示，只让出选区外侧的蓝线。白色选区手柄最后绘制。
+        const int line = selectionBorder(shot.dpr());
+        const auto outer = box.adjusted(-line, -line, line, line);
+        p.setClipRegion(QRegion(shot.pixmap.rect()).subtracted(outer).united(box), Qt::IntersectClip);
         if (mark->segment()) {
             const qreal radius = 4 * shot.dpr();
             p.setPen(QPen(SnapUi::OverlayColor::selection, 1.5 * shot.dpr()));
             p.setBrush(Qt::white);
             for (const auto point : {mark->start, mark->end})
-                if (box.contains(point)) p.drawEllipse(QPointF(point), radius, radius);
+                p.drawEllipse(QPointF(point), radius, radius);
         } else {
             const auto bounds = mark->bounds(shot.dpr());
             p.setPen(QPen(QColor(20, 20, 20, 190), shot.dpr()));

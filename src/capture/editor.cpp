@@ -34,14 +34,14 @@ QPoint bounded(QPoint point, QRect area)
     return {qBound(area.left(), point.x(), area.right()), qBound(area.top(), point.y(), area.bottom())};
 }
 
-QPoint snapSegment(QPoint anchor, QPoint point, QRect crop)
+QPoint snapSegment(QPoint anchor, QPoint point, QRect canvas)
 {
     QLineF line(anchor, point);
     line.setAngle(qRound(line.angle() / 45.) * 45.);
     const auto snapped = line.p2().toPoint();
-    const auto delta = bounded(snapped, crop) - anchor;
+    const auto delta = bounded(snapped, canvas) - anchor;
     // 斜线抵达画布边缘时，两轴一起收短，避免单独裁剪一轴改变角度。
-    if (crop.contains(anchor) && snapped.x() != anchor.x() && snapped.y() != anchor.y()) {
+    if (snapped.x() != anchor.x() && snapped.y() != anchor.y()) {
         const int side = qMin(qAbs(delta.x()), qAbs(delta.y()));
         return anchor + QPoint(delta.x() < 0 ? -side : side, delta.y() < 0 ? -side : side);
     }
@@ -58,21 +58,21 @@ QPoint motion(QRect box, QPoint delta, QRect area)
 QRect inkBounds(const Mark& mark, qreal scale)
 {
     if (mark.tool == Tool::Arrow)
-        return mark.arrowShape(scale).bounds(mark.width(scale)).toAlignedRect().intersected(mark.paintClip);
+        return mark.arrowShape(scale).bounds(mark.width(scale)).toAlignedRect();
     auto bounds = mark.bounds(scale);
     if (mark.segment() || (mark.box() && mark.layer() == Layer::Annotation)) {
         const int r = (mark.width(scale) + 1) / 2;
         bounds = bounds.adjusted(-r, -r, r, r);
     }
-    return bounds.intersected(mark.paintClip);
+    return bounds;
 }
 
-void fitLabel(Mark& mark, QRect crop, qreal scale)
+void fitLabel(Mark& mark, QRect canvas, qreal scale)
 {
     if (mark.tool != Tool::Text && mark.tool != Tool::Number) return;
     const auto box = mark.bounds(scale);
-    const int x = qBound(crop.left(), box.left(), crop.left() + qMax(0, crop.width() - box.width()));
-    const int y = qBound(crop.top(), box.top(), crop.top() + qMax(0, crop.height() - box.height()));
+    const int x = qBound(canvas.left(), box.left(), canvas.left() + qMax(0, canvas.width() - box.width()));
+    const int y = qBound(canvas.top(), box.top(), canvas.top() + qMax(0, canvas.height() - box.height()));
     mark.translate(QPoint(x, y) - box.topLeft());
 }
 
@@ -160,7 +160,7 @@ QRect Mark::bounds(qreal scale) const
     }
     if (points.isEmpty()) return dragBounds(start, end);
     const int radius = (width(scale) + 1) / 2;
-    return points.boundingRect().adjusted(-radius, -radius, radius, radius).intersected(paintClip);
+    return points.boundingRect().adjusted(-radius, -radius, radius, radius);
 }
 
 QRegion Mark::fillRegion() const
@@ -175,10 +175,7 @@ QPainterPath Mark::highlightPath() const
     QPainterPath path;
     if (style.ellipse) path.addEllipse(QRectF(box));
     else path.addRect(QRectF(box));
-    if (paintClip.contains(box)) return path;
-    QPainterPath clip;
-    clip.addRect(QRectF(paintClip));
-    return path.intersected(clip);
+    return path;
 }
 
 QRectF Mark::ArrowShape::bounds(qreal width) const
@@ -215,20 +212,14 @@ Mark::ArrowShape Mark::arrowShape(qreal scale) const
 QPainterPath Mark::strokePath() const
 {
     QPainterPath path(start);
-    for (int i = 1; i + 1 < points.size(); ++i) {
-        // 出界、重新入界时沿实际轨迹裁剪，避免把整段框外移动投影成贴边直线。
-        if (paintClip.contains(points[i]) && paintClip.contains(points[i + 1]))
-            path.quadTo(points[i], (QPointF(points[i]) + points[i + 1]) / 2.);
-        else
-            path.lineTo(points[i]);
-    }
+    for (int i = 1; i + 1 < points.size(); ++i)
+        path.quadTo(points[i], (QPointF(points[i]) + points[i + 1]) / 2.);
     if (points.size() > 1) path.lineTo(points.last());
     return path;
 }
 
 bool Mark::hit(QPoint point, qreal scale) const
 {
-    if (!paintClip.contains(point)) return false;
     if (tool == Tool::Arrow) {
         const auto fill = arrowShape(scale).fill;
         if (fill.containsPoint(point, Qt::OddEvenFill)) return true;
@@ -344,12 +335,9 @@ bool Editor::adjustingSegment() const
 Editor::Gesture Editor::endpointAt(QPoint point) const
 {
     const auto* mark = selected();
-    if (!mark || !mark->segment() || !crop().contains(point)) return Gesture::None;
+    if (!mark || !mark->segment()) return Gesture::None;
     const qreal radius = 7 * m_scale;
-    const auto distance = [&](QPoint end) {
-        return crop().contains(end) ? QLineF(point, end).length() : radius + 1;
-    };
-    const qreal start = distance(mark->start), end = distance(mark->end);
+    const qreal start = QLineF(point, mark->start).length(), end = QLineF(point, mark->end).length();
     if (qMin(start, end) > radius) return Gesture::None;
     // 短箭头的两个热区可能重叠，优先拖动离鼠标更近的端点。
     return start < end ? Gesture::MoveStart : Gesture::MoveEnd;
@@ -364,8 +352,7 @@ bool Editor::onSelectedSegment(QPoint point, Tool tool) const
 Qt::Edges Editor::markEdges(QPoint point) const
 {
     const auto* mark = selected();
-    if (!mark || !crop().contains(point)) return {};
-    if (mark->box()) {
+    if (mark && mark->box()) {
         const auto box = mark->bounds(m_scale);
         for (auto handle : handles(box))
             if (QLineF(point, handle).length() <= 6 * m_scale) return edges(box, point, qRound(6 * m_scale));
@@ -377,15 +364,17 @@ Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
 {
     if (movingEndpoint()) return m_endpointCursor;
     if (m_gesture == Gesture::MoveMark) return Qt::SizeAllCursor;
-    const auto frame = frameHit(crop(), m_screen, m_scale, point);
+    if (tool == Tool::Watermark) tool = Tool::Select;
+    const auto frame = frameHit(crop(), m_screen, m_scale, point, tool == Tool::Select);
     if (frame.resize) return resizeCursor(frame.resize);
     if (frame.move) return Qt::SizeAllCursor;
     if (endpointAt(point) != Gesture::None) return segmentCursor(*selected());
     if (auto edge = markEdges(point)) return resizeCursor(edge);
-    if (!crop().contains(point)) return Qt::CrossCursor;
     if (tool == Tool::Text) return Qt::IBeamCursor;
-    if (tool == Tool::Select || tool == Tool::Watermark)
-        return hit(point) >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor;
+    if (tool == Tool::Select) {
+        if (hit(point) >= 0) return Qt::SizeAllCursor;
+        return crop().contains(point) ? Qt::ArrowCursor : Qt::CrossCursor;
+    }
     if (onSelectedSegment(point, tool)) return Qt::SizeAllCursor;
     return Qt::CrossCursor;
 }
@@ -393,9 +382,10 @@ Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
 bool Editor::press(QPoint point, Tool tool, Style style)
 {
     if (busy()) return true;
+    if (crop().isEmpty() || !m_screen.contains(point)) return false;
     if (tool == Tool::Watermark) tool = Tool::Select;
     m_origin = point;
-    const auto frame = frameHit(crop(), m_screen, m_scale, point);
+    const auto frame = frameHit(crop(), m_screen, m_scale, point, tool == Tool::Select);
     if (frame.resize || frame.move) {
         deselect();
         m_edges = frame.resize;
@@ -406,12 +396,10 @@ bool Editor::press(QPoint point, Tool tool, Style style)
         m_endpointCursor = segmentCursor(*selected());
     } else if ((m_edges = markEdges(point))) {
         m_gesture = Gesture::ResizeMark;
-    } else if (!crop().contains(point)) {
-        return false;
     } else if (tool == Tool::Select || onSelectedSegment(point, tool)) {
         if (tool == Tool::Select) m_selected = hit(point);
-        // 空白处只取消标注选择，等待可能的双击，不建立拖动手势。
-        if (!selected()) return true;
+        // 选择模式下优先编辑已有标注。框外空白交给覆盖层重新框选，框内空白只取消选择。
+        if (!selected()) return crop().contains(point);
         m_gesture = Gesture::MoveMark;
     } else {
         if (tool == Tool::Text) return false;
@@ -420,7 +408,6 @@ bool Editor::press(QPoint point, Tool tool, Style style)
     m_before = m_scene;
     if (m_gesture == Gesture::Draw) {
         Mark mark{tool, style, point, point};
-        mark.paintClip = crop();
         if (tool == Tool::Highlight) {
             const int opacity = highlightOpacity();
             mark.style.size = opacity < 0 ? qBound(0, style.size, 100) : opacity;
@@ -440,12 +427,8 @@ bool Editor::press(QPoint point, Tool tool, Style style)
 void Editor::moveMark(QPoint delta)
 {
     auto& mark = m_scene.marks[m_selected];
-    const auto bounds = inkBounds(mark, m_scale);
-    const auto actual = motion(bounds, delta, crop());
-    if (actual.isNull()) return;
-    mark.translate(actual);
-    // 允许保留之前移出选区的部分，移动和改粗细时不能新增框外笔迹。
-    mark.paintClip = mark.paintClip.translated(actual).intersected(crop().united(bounds));
+    const auto actual = motion(inkBounds(mark, m_scale), delta, m_screen);
+    if (!actual.isNull()) mark.translate(actual);
 }
 
 void Editor::drag(QPoint point, bool constrain)
@@ -483,28 +466,27 @@ void Editor::drag(QPoint point, bool constrain)
             const QPoint anchor = start ? original.end : original.start;
             const QPoint target = (start ? original.start : original.end) + delta;
             auto& moving = start ? mark.start : mark.end;
-            moving = constrain && !delta.isNull() ? snapSegment(anchor, target, crop()) : bounded(target, crop());
+            moving = constrain && !delta.isNull() ? snapSegment(anchor, target, m_screen) : bounded(target, m_screen);
         } else {
-            const auto rect = resize(original.bounds(m_scale), m_edges, delta, crop());
+            const auto rect = resize(original.bounds(m_scale), m_edges, delta, m_screen);
             mark.start = rect.topLeft();
             mark.end = rect.bottomRight();
         }
-        mark.paintClip = mark.start == original.start && mark.end == original.end
-            ? original.paintClip : crop().united(inkBounds(original, m_scale));
     } else {
         auto& mark = m_scene.marks[m_selected];
+        point = bounded(point, m_screen);
         if (constrain && mark.box()) {
-            const auto d = bounded(point, crop()) - m_origin;
+            const auto d = point - m_origin;
             const int side = qMin(qAbs(d.x()), qAbs(d.y()));
             point = m_origin + QPoint(d.x() < 0 ? -side : side, d.y() < 0 ? -side : side);
         } else if (constrain && mark.segment()) {
-            point = snapSegment(m_origin, point, crop());
+            point = snapSegment(m_origin, point, m_screen);
         }
-        mark.end = bounded(point, crop());
+        mark.end = point;
         if (!mark.points.isEmpty() && mark.points.last() != point) mark.points.append(point);
         if (mark.tool == Tool::Number) {
             mark.start = mark.end;
-            fitLabel(mark, crop(), m_scale);
+            fitLabel(mark, m_screen, m_scale);
         }
     }
 }
@@ -580,7 +562,7 @@ void Editor::previewSize(int size, Tool active)
         m_previewMarks.clear();
         return;
     }
-    // 同一次拖动复用预览列表，每一帧都从原标注计算，避免文字位置和裁剪范围累积变化。
+    // 同一次拖动复用预览列表，每一帧都从原标注计算，避免文字位置累积变化。
     if (m_previewMarks.isEmpty()) m_previewMarks = m_scene.marks;
     auto& mark = m_previewMarks[m_selected];
     mark = original;
@@ -614,14 +596,8 @@ void Editor::setStyle(Style style, Tool active)
 
 void Editor::applyStyle(Mark& mark, Style style) const
 {
-    const auto oldInk = inkBounds(mark, m_scale);
     mark.style = style;
-    if (mark.tool == Tool::Text || mark.tool == Tool::Number) {
-        fitLabel(mark, crop(), m_scale);
-        mark.paintClip = crop();
-    } else {
-        mark.paintClip &= crop().united(oldInk);
-    }
+    fitLabel(mark, m_screen, m_scale);
 }
 
 void Editor::setText(QPoint point, const QString& text, Style style, bool replace)
@@ -638,8 +614,7 @@ void Editor::setText(QPoint point, const QString& text, Style style, bool replac
         m_selected = int(marks().size());
         m_scene.marks.append(item);
     }
-    fitLabel(m_scene.marks[m_selected], crop(), m_scale);
-    m_scene.marks[m_selected].paintClip = crop();
+    fitLabel(m_scene.marks[m_selected], m_screen, m_scale);
 }
 
 void Editor::previewWatermark(const Watermark& value)

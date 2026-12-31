@@ -44,7 +44,7 @@ std::array<FrameGrip, 8> frameGrips(QRect crop, QRect screen, qreal scale)
     }};
 }
 
-FrameHit frameHit(QRect crop, QRect screen, qreal scale, QPoint point)
+FrameHit frameHit(QRect crop, QRect screen, qreal scale, QPoint point, bool expandHitArea)
 {
     const int line = selectionBorder(scale);
     const int depth = qRound(5 * scale) + line;
@@ -53,13 +53,13 @@ FrameHit frameHit(QRect crop, QRect screen, qreal scale, QPoint point)
         || (!core.isEmpty() && core.contains(point))) return {};
     const bool outside = !crop.contains(point);
     for (const auto& grip : frameGrips(crop, screen, scale)) {
-        // 只向框外扩大手柄热区。贴屏时仅手柄本身可占用内部位置。
-        const int margin = outside ? line : 0;
+        // 选择模式只向框外扩大热区。绘图时允许贴着可见的蓝线和白色手柄起笔。
+        const int margin = expandHitArea && outside ? line : 0;
         if ((!grip.horizontal.isEmpty() && grip.horizontal.adjusted(0, -margin, 0, margin).contains(point))
             || (!grip.vertical.isEmpty() && grip.vertical.adjusted(-margin, 0, margin, 0).contains(point)))
             return {grip.edges, false};
     }
-    return {{}, outside};
+    return {{}, outside && (expandHitArea || crop.adjusted(-line, -line, line, line).contains(point))};
 }
 
 } // namespace Capture

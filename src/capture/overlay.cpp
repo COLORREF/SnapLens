@@ -253,12 +253,11 @@ void SnipOverlay::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (event->button() != Qt::LeftButton || m_state != Selected || m_text || m_editor.busy()) return;
     const auto point = (event->position() * dpr()).toPoint();
-    if (!selectionPixels().contains(point)) return;
     const auto* item = m_editor.selected();
     if (item && item->tool == Capture::Tool::Text && item->hit(point, dpr())) {
         beginText(item->start, true);
     } else if (m_toolbar->editBar()->tool() == Capture::Tool::Select) {
-        confirm(m_plan.confirm);
+        if (selectionPixels().contains(point)) confirm(m_plan.confirm);
     } else {
         editPress(event);
     }
