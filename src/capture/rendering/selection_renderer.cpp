@@ -31,7 +31,7 @@ void drawOutsideMask(QPainter& p, const Editor& editor, const QRect& screen, con
     lights.setFillRule(Qt::WindingFill);
     if (opacity > 0) {
         for (const auto& mark : editor.marks()) {
-            if (mark.kind() == LayerKind::Highlight && !frame.contains(dragBounds(mark.start, mark.end)))
+            if (mark.kind() == LayerKind::Highlight && !frame.contains(mark.bounds(1.)))
                 lights.addPath(mark.highlightPath());
         }
     }

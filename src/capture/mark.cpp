@@ -1,4 +1,5 @@
 #include "mark.h"
+#include "rotation_frame.h"
 #include "text_frame.h"
 #include "rendering/selection_geometry.h"
 #include <QFontMetrics>
@@ -35,6 +36,7 @@ QFont Mark::font(qreal scale) const
 QRect Mark::bounds(qreal scale) const
 {
     if (tool == Tool::Text) return TextFrame(*this, scale).bounds();
+    if (box() && style.angle) return RotationFrame(*this, scale).bounds();
     if (tool == Tool::Number) {
         const int r = qMax(qRound(width(scale) * .78), QFontMetrics(font(scale)).horizontalAdvance(QString::number(number)) / 2 + qRound(5 * scale));
         return QRect(start - QPoint(r, r), start + QPoint(r, r));
@@ -44,19 +46,24 @@ QRect Mark::bounds(qreal scale) const
     return points.boundingRect().adjusted(-radius, -radius, radius, radius);
 }
 
-QRegion Mark::fillRegion() const
+QPainterPath Mark::boxPath() const
 {
-    const auto box = dragBounds(start, end);
-    return QRegion(box, tool == Tool::Ellipse ? QRegion::Ellipse : QRegion::Rectangle);
+    const QRectF rect = dragBounds(start, end);
+    QPainterPath path;
+    if (tool == Tool::Ellipse || (tool == Tool::Highlight && style.ellipse)) path.addEllipse(rect);
+    else path.addRect(rect);
+    return style.angle ? RotationFrame(*this).transform().map(path) : path;
 }
 
-QPainterPath Mark::highlightPath() const
+QRegion Mark::fillRegion() const
 {
-    const auto box = dragBounds(start, end);
-    QPainterPath path;
-    if (style.ellipse) path.addEllipse(QRectF(box));
-    else path.addRect(QRectF(box));
-    return path;
+    const auto type = tool == Tool::Ellipse ? QRegion::Ellipse : QRegion::Rectangle;
+    const auto rect = dragBounds(start, end);
+    if (!style.angle) return QRegion(rect, type);
+    // 旋转 90° 的整数倍后仍按轴对齐填充。其余角度先变换矢量轮廓，最后栅格化一次。
+    if (style.angle % 90 == 0)
+        return QRegion(RotationFrame(*this).transform().mapRect(QRectF(rect)).toRect(), type);
+    return QRegion(boxPath().toFillPolygon().toPolygon(), Qt::WindingFill);
 }
 
 QRectF Mark::ArrowShape::bounds(qreal width) const
@@ -101,8 +108,8 @@ QPainterPath Mark::strokePath() const
 
 bool Mark::insideOutline(QPoint point) const
 {
-    if (!isAreaShape(tool) || style.filled || !dragBounds(start, end).contains(point)) return false;
-    return tool == Tool::Rectangle || fillRegion().contains(point);
+    if (!isAreaShape(tool) || style.filled || !bounds(1.).contains(point)) return false;
+    return (tool == Tool::Rectangle && !style.angle) || fillRegion().contains(point);
 }
 
 bool Mark::hit(QPoint point, qreal scale) const
@@ -126,13 +133,13 @@ bool Mark::hit(QPoint point, qreal scale) const
     const QRect box = bounds(scale);
     if (kind() == LayerKind::Highlight)
         return box.contains(point) && highlightPath().contains(QPointF(point) + QPointF(.5, .5));
-    if (kind() == LayerKind::Fill) return box.contains(point) && fillRegion().contains(point);
-    if (tool == Tool::Mosaic || tool == Tool::Number) return box.contains(point);
+    if (kind() == LayerKind::Fill || tool == Tool::Mosaic)
+        return box.contains(point) && fillRegion().contains(point);
+    if (tool == Tool::Number) return box.contains(point);
     const int tolerance = qRound(5 * scale + width(scale) / 2.);
     if (!box.adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(point)) return false;
     QPainterPath path;
-    if (tool == Tool::Rectangle) path.addRect(box);
-    else if (tool == Tool::Ellipse) path.addEllipse(box);
+    if (isAreaShape(tool)) path = boxPath();
     else if (points.size() > 1) path = strokePath();
     else if (start == end) return true;
     else { path.moveTo(start); path.lineTo(end); }

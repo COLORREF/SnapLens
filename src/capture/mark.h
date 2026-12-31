@@ -26,7 +26,7 @@ struct Style {
     ArrowStyle arrow = ArrowStyle::Standard;
     bool filled = false;
     bool ellipse = false;
-    int angle = 0; // 文字围绕框中心顺时针旋转，单位为度
+    int angle = 0; // 文字和框形标注围绕各自中心顺时针旋转，单位为度
 };
 
 struct SizeRange { int minimum, initial, maximum; };
@@ -68,8 +68,9 @@ struct Mark {
         return isAreaShape(tool) && style.filled ? LayerKind::Fill : LayerKind::Annotation;
     }
     bool box() const { return isBoxTool(tool); }
+    QPainterPath boxPath() const; // 旋转后在屏幕物理像素坐标中的轮廓
     QRegion fillRegion() const;
-    QPainterPath highlightPath() const;
+    QPainterPath highlightPath() const { return boxPath(); }
     bool segment() const { return tool == Tool::Line || tool == Tool::Arrow; }
     int width(qreal scale) const;
     QFont font(qreal scale) const;

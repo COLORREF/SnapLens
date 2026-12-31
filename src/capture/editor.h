@@ -20,6 +20,7 @@ public:
     bool busy() const { return m_gesture != Gesture::None; }
     bool adjustingCrop() const { return m_gesture == Gesture::MoveCrop || m_gesture == Gesture::ResizeCrop; }
     bool adjustingSegment() const;
+    bool adjustingBox() const;
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
     void clear();
@@ -52,18 +53,17 @@ public:
 
 private:
     struct Scene { QRect crop; LayerStack layers; };
-    enum class Gesture { None, MoveCrop, ResizeCrop, Draw, MoveMark, ResizeMark, MoveStart, MoveEnd, RotateText };
-    struct TextControl {
+    enum class Gesture { None, MoveCrop, ResizeCrop, Draw, MoveMark, ResizeMark, MoveStart, MoveEnd, RotateMark };
+    struct Control {
         Gesture gesture = Gesture::None;
         Qt::CursorShape cursor = Qt::ArrowCursor;
         Qt::Edges edges;
     };
-    TextControl textControlAt(QPoint point) const;
+    Control controlAt(QPoint point, Tool tool) const;
     void remember(const Scene& before);
     Gesture endpointAt(QPoint point) const;
     bool movingEndpoint() const { return m_gesture == Gesture::MoveStart || m_gesture == Gesture::MoveEnd; }
     int moveTarget(QPoint point, Tool tool) const;
-    Qt::Edges markEdges(QPoint point) const;
     void moveMark(QPoint delta);
     void applyStyle(Mark& mark, Style style) const;
     LayerStack& previewLayers();

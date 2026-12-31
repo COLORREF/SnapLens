@@ -3,6 +3,7 @@
 #include "capture/editor.h"
 #include "capture/screen_capture.h"
 #include "capture/text_frame.h"
+#include "capture/rotation_frame.h"
 #include "ui/theme/theme.h"
 
 #include <QFontMetrics>
@@ -63,10 +64,10 @@ void drawMark(QPainter& p, const Mark& mark, qreal scale)
     p.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     switch (mark.tool) {
     case Tool::Rectangle:
-        p.drawRect(QRectF(mark.bounds(scale)));
-        break;
     case Tool::Ellipse:
-        p.drawEllipse(QRectF(mark.bounds(scale)));
+        if (mark.style.angle) p.drawPath(mark.boxPath());
+        else if (mark.tool == Tool::Rectangle) p.drawRect(QRectF(mark.bounds(scale)));
+        else p.drawEllipse(QRectF(mark.bounds(scale)));
         break;
     case Tool::Line:
         p.drawLine(mark.start, mark.end);
@@ -188,10 +189,15 @@ void composite(QPainter& p, const LayerStack& layers, const QRect& frame, qreal 
         case LayerKind::Mosaic: {
             Q_ASSERT(!canvas.isNull());
             const auto& mark = layers.marks().at(layer.markIndex);
-            const auto box = mark.bounds(scale).intersected(QRect(origin, canvas.size()));
-            if (box.isEmpty()) break;
-            const auto covered = layers.fillsAbove(depth, box);
+            const auto region = mark.fillRegion();
+            // 先取完整图形的外接框再裁剪，确保跨选区的预览和成图使用相同的色块网格。
+            const auto box = region.boundingRect().intersected(QRect(origin, canvas.size()));
+            if (!region.intersects(box)) break;
+            // 旋转打码范围，底图仍按原位置取样。外接矩形四角既不能被覆盖，也不能参与平均。
+            const auto covered = layers.fillsAbove(depth, box).united(QRegion(box).subtracted(region));
             const int step = mark.width(scale);
+            p.save();
+            p.setClipRegion(region, Qt::IntersectClip);
             // 框外预览只回写框外。框内区域再独立采样，和导出时的边界一致。
             if (!frame.contains(box)) {
                 p.save();
@@ -200,6 +206,7 @@ void composite(QPainter& p, const LayerStack& layers, const QRect& frame, qreal 
                 p.restore();
             }
             drawMosaic(p, canvas, origin, box.intersected(frame), step, covered);
+            p.restore();
             break;
         }
         }
@@ -233,14 +240,6 @@ void drawFrameGrips(QPainter& painter, const QRect& crop, const ScreenShot& shot
     }
 }
 
-void markGrip(QPainter& painter, QPoint point, qreal scale)
-{
-    const int r = qMax(3, qRound(3 * scale));
-    const QRect box(point - QPoint(r, r), point + QPoint(r, r));
-    painter.setPen(QPen(QColor(0, 0, 0, 135), qMax(1., scale)));
-    painter.setBrush(Qt::white);
-    painter.drawRoundedRect(box, scale * 2, scale * 2);
-}
 } // namespace
 
 void drawEditorScene(QPainter& p, const LayerStack& layers, const ScreenShot& shot, const QRect& frame)
@@ -261,9 +260,11 @@ void drawEditorScene(QPainter& p, const LayerStack& layers, const ScreenShot& sh
 void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, bool selecting)
 {
     const auto* mark = editor.selected();
-    const bool activeRegion = editor.busy() && mark && (mark->tool == Tool::Mosaic || mark->tool == Tool::Highlight);
+    const bool drawingRegion = editor.busy() && !editor.adjustingBox() && mark
+        && (mark->tool == Tool::Mosaic || mark->tool == Tool::Highlight);
     const bool text = mark && mark->tool == Tool::Text;
-    if (editor.busy() && !editor.adjustingCrop() && !editor.adjustingSegment() && !activeRegion && !text) return;
+    if (editor.busy() && !editor.adjustingCrop() && !editor.adjustingSegment()
+        && !editor.adjustingBox() && !drawingRegion && !text) return;
     p.save();
     p.scale(1. / shot.dpr(), 1. / shot.dpr());
     const auto box = editor.crop();
@@ -276,6 +277,8 @@ void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, 
         p.setClipRegion(QRegion(shot.pixmap.rect()).subtracted(outer).united(box), Qt::IntersectClip);
         if (text) {
             TextFrame(*mark, shot.dpr(), shot.pixmap.rect()).drawGrips(p);
+        } else if (mark->box()) {
+            RotationFrame(*mark, shot.dpr(), shot.pixmap.rect()).drawGrips(p, !drawingRegion, 2 * shot.dpr());
         } else if (mark->segment()) {
             const qreal radius = 4 * shot.dpr();
             p.setPen(QPen(SnapUi::OverlayColor::selection, 1.5 * shot.dpr()));
@@ -289,8 +292,6 @@ void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, 
             p.drawRect(bounds);
             p.setPen(QPen(Qt::white, shot.dpr(), Qt::DashLine));
             p.drawRect(bounds);
-            if (mark->box() && !activeRegion)
-                for (auto at : handles(bounds)) markGrip(p, at, shot.dpr());
         }
         p.restore();
     }

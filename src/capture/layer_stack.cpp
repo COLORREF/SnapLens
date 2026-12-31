@@ -105,8 +105,8 @@ void LayerStack::setHighlightOpacity(int opacity)
 bool LayerStack::hasPrivacy(const QRect& crop, qreal scale) const
 {
     for (const auto& mark : m_marks) {
-        if (mark.kind() == LayerKind::Mosaic && mark.bounds(scale).intersects(crop)) return true;
-        if (mark.kind() == LayerKind::Fill && mark.fillRegion().intersects(crop)) return true;
+        if ((mark.kind() == LayerKind::Mosaic || mark.kind() == LayerKind::Fill)
+            && mark.bounds(scale).intersects(crop) && mark.fillRegion().intersects(crop)) return true;
     }
     return false;
 }

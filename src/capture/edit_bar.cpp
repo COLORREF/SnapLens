@@ -83,7 +83,8 @@ public:
         }
         setAccessibleName(toolTip());
         if (isBoxTool(tool))
-            setToolTip(toolTip() + "\n拖动框内或虚线边缘可移动，绘制时按住空格可平移");
+            setToolTip(toolTip() + "\n拖动框内或虚线边缘移动，绘制时按住空格平移"
+                                  "\n拖动圆形手柄旋转，按住 Shift 每 15° 对齐");
         update();
     }
     void showStyle(bool target, const Style& style)

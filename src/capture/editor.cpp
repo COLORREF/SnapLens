@@ -1,5 +1,6 @@
 #include "editor.h"
 #include "rendering/selection_geometry.h"
+#include "rotation_frame.h"
 #include "text_frame.h"
 #include <cmath>
 #include <utility>
@@ -58,11 +59,10 @@ QRect inkBounds(const Mark& mark, qreal scale)
     return bounds;
 }
 
-void fitLabel(Mark& mark, QRect canvas, qreal scale)
+void fitToCanvas(Mark& mark, QRect canvas, qreal scale)
 {
-    if (mark.tool != Tool::Text && mark.tool != Tool::Number) return;
-    const auto box = mark.bounds(scale);
-    // 超出一屏的长文本仍能拖动查看另一端。
+    const auto box = inkBounds(mark, scale);
+    // 旋转后的外接矩形或长文本超过画布时，仍可拖动查看另一端。
     const auto fit = [](int pos, int start, int space) {
         return qBound(start + qMin(0, space), pos, start + qMax(0, space));
     };
@@ -172,6 +172,12 @@ bool Editor::adjustingSegment() const
     return movingEndpoint() || (m_gesture == Gesture::MoveMark && selected() && selected()->segment());
 }
 
+bool Editor::adjustingBox() const
+{
+    return (m_gesture == Gesture::MoveMark || m_gesture == Gesture::ResizeMark || m_gesture == Gesture::RotateMark)
+        && selected() && selected()->box();
+}
+
 Editor::Gesture Editor::endpointAt(QPoint point) const
 {
     const auto* mark = selected();
@@ -183,20 +189,43 @@ Editor::Gesture Editor::endpointAt(QPoint point) const
     return start < end ? Gesture::MoveStart : Gesture::MoveEnd;
 }
 
-Editor::TextControl Editor::textControlAt(QPoint point) const
+Editor::Control Editor::controlAt(QPoint point, Tool tool) const
 {
     const auto* mark = selected();
-    if (!mark || mark->tool != Tool::Text) return {};
-    const TextFrame frame(*mark, m_scale, m_screen);
-    if (frame.rotationHit(point)) return {Gesture::RotateText, Qt::OpenHandCursor};
-    if (const auto grip = frame.edges(point)) return {Gesture::ResizeMark, frame.resizeCursor(grip), grip};
-    if (frame.borderHit(point)) return {Gesture::MoveMark, Qt::SizeAllCursor};
+    const auto gripAt = [&](const RotationFrame& frame) -> Control {
+        if (frame.rotationHit(point)) return {Gesture::RotateMark, Qt::OpenHandCursor};
+        if (mark->tool != Tool::Text && !mark->style.angle) {
+            // 未旋转的图形仍以原来的整数像素手柄为准，保留小框的命中范围。
+            const auto box = mark->bounds(m_scale);
+            for (auto handle : handles(box)) {
+                if (QLineF(point, handle).length() > 6 * m_scale) continue;
+                if (const auto grip = edges(box, point, qRound(6 * m_scale)))
+                    return {Gesture::ResizeMark, resizeCursor(grip), grip};
+            }
+        } else if (const auto grip = frame.edges(point)) {
+            return {Gesture::ResizeMark, frame.resizeCursor(grip), grip};
+        }
+        if (mark->tool == Tool::Text && frame.borderHit(point)) return {Gesture::MoveMark, Qt::SizeAllCursor};
+        return {};
+    };
+
+    // 悬停与按下共用一套优先级，文字编辑时仅允许操作文本框。
+    if (mark && mark->tool == Tool::Text) {
+        const auto control = gripAt(TextFrame(*mark, m_scale, m_screen));
+        if (editingText() || control.gesture != Gesture::None) return control;
+    }
+    const auto cropHit = frameHit(crop(), m_screen, m_scale, point, tool == Tool::Select);
+    if (cropHit.resize) return {Gesture::ResizeCrop, resizeCursor(cropHit.resize), cropHit.resize};
+    if (cropHit.move) return {Gesture::MoveCrop, Qt::SizeAllCursor};
+    if (const auto endpoint = endpointAt(point); endpoint != Gesture::None)
+        return {endpoint, segmentCursor(*mark)};
+    if (mark && mark->box()) return gripAt(RotationFrame(*mark, m_scale, m_screen));
     return {};
 }
 
 bool Editor::textControlHit(QPoint point) const
 {
-    return textControlAt(point).gesture != Gesture::None;
+    return editingText() && controlAt(point, Tool::Text).gesture != Gesture::None;
 }
 
 int Editor::moveTarget(QPoint point, Tool tool) const
@@ -214,39 +243,28 @@ int Editor::moveTarget(QPoint point, Tool tool) const
         if (mark->hit(point, m_scale)) return m_selected;
     }
     // 八个缩放手柄已单独命中。虚线框其余边缘和图形内部都可拖动。
-    if (mark && mark->box() && (edges(mark->bounds(m_scale), point, qRound(3 * m_scale))
-                               || mark->insideOutline(point)))
-        return m_selected;
-    return tool == Tool::Select ? layers().hitOutlineInterior(point) : -1;
-}
-
-Qt::Edges Editor::markEdges(QPoint point) const
-{
-    const auto* mark = selected();
     if (mark && mark->box()) {
-        const auto box = mark->bounds(m_scale);
-        for (auto handle : handles(box))
-            if (QLineF(point, handle).length() <= 6 * m_scale) return edges(box, point, qRound(6 * m_scale));
+        const bool border = mark->style.angle ? RotationFrame(*mark, m_scale, m_screen).borderHit(point)
+                                             : bool(edges(mark->bounds(m_scale), point, qRound(3 * m_scale)));
+        if (border || mark->insideOutline(point)) return m_selected;
     }
-    return {};
+    return tool == Tool::Select ? layers().hitOutlineInterior(point) : -1;
 }
 
 Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
 {
     if (movingEndpoint()) return m_endpointCursor;
-    if (m_gesture == Gesture::RotateText) return Qt::ClosedHandCursor;
-    if (m_gesture == Gesture::ResizeMark && selected()->tool == Tool::Text)
-        return TextFrame(*selected(), m_scale, m_screen).resizeCursor(m_edges);
+    if (m_gesture == Gesture::RotateMark) return Qt::ClosedHandCursor;
+    if (m_gesture == Gesture::ResizeMark) {
+        if (selected()->tool == Tool::Text)
+            return TextFrame(*selected(), m_scale, m_screen).resizeCursor(m_edges);
+        return RotationFrame(*selected(), m_scale, m_screen).resizeCursor(m_edges);
+    }
     if (m_gesture == Gesture::MoveMark) return Qt::SizeAllCursor;
     if (m_gesture == Gesture::Draw) return m_movingDraft ? Qt::SizeAllCursor : Qt::CrossCursor;
     if (tool == Tool::Watermark) tool = Tool::Select;
-    if (const auto control = textControlAt(point); control.gesture != Gesture::None) return control.cursor;
+    if (const auto control = controlAt(point, tool); control.gesture != Gesture::None) return control.cursor;
     if (editingText()) return selected()->hit(point, m_scale) ? Qt::IBeamCursor : Qt::ArrowCursor;
-    const auto frame = frameHit(crop(), m_screen, m_scale, point, tool == Tool::Select);
-    if (frame.resize) return resizeCursor(frame.resize);
-    if (frame.move) return Qt::SizeAllCursor;
-    if (endpointAt(point) != Gesture::None) return segmentCursor(*selected());
-    if (auto edge = markEdges(point)) return resizeCursor(edge);
     if (moveTarget(point, tool) >= 0) return Qt::SizeAllCursor;
     if (tool == Tool::Text) return Qt::IBeamCursor;
     return tool == Tool::Select && crop().contains(point) ? Qt::ArrowCursor : Qt::CrossCursor;
@@ -259,22 +277,16 @@ bool Editor::press(QPoint point, Tool tool, Style style)
     m_previewLayers.reset();
     if (tool == Tool::Watermark) tool = Tool::Select;
     m_origin = point;
-    const auto frame = frameHit(crop(), m_screen, m_scale, point, tool == Tool::Select);
-    if (const auto control = textControlAt(point); control.gesture != Gesture::None) {
+    if (const auto control = controlAt(point, tool); control.gesture != Gesture::None) {
         m_gesture = control.gesture;
         m_edges = control.edges;
+        if (adjustingCrop()) deselect();
+        if (movingEndpoint()) {
+            m_directionOrigin = point;
+            m_endpointCursor = control.cursor;
+        }
     } else if (editingText()) {
         return false;
-    } else if (frame.resize || frame.move) {
-        deselect();
-        m_edges = frame.resize;
-        m_gesture = frame.resize ? Gesture::ResizeCrop : Gesture::MoveCrop;
-    } else if (const auto endpoint = endpointAt(point); endpoint != Gesture::None) {
-        m_gesture = endpoint;
-        m_directionOrigin = point;
-        m_endpointCursor = segmentCursor(*selected());
-    } else if ((m_edges = markEdges(point))) {
-        m_gesture = Gesture::ResizeMark;
     } else if (const int target = moveTarget(point, tool); target >= 0) {
         m_selected = target;
         m_gesture = Gesture::MoveMark;
@@ -291,6 +303,8 @@ bool Editor::press(QPoint point, Tool tool, Style style)
         m_movingDraft = false;
         m_drawOffset = {};
         Mark mark{tool, style, point, point};
+        // 图形的角度只属于当前标注，连续绘制不继承上一项的旋转。
+        if (mark.box()) mark.style.angle = 0;
         if (tool == Tool::Highlight) {
             const int opacity = highlightOpacity();
             mark.style.size = opacity < 0 ? qBound(0, style.size, 100) : opacity;
@@ -309,9 +323,9 @@ bool Editor::press(QPoint point, Tool tool, Style style)
 void Editor::moveMark(QPoint delta)
 {
     auto& mark = m_scene.layers.edit(m_selected);
-    if (mark.tool == Tool::Text) {
+    if (mark.tool == Tool::Text || (mark.box() && mark.style.angle)) {
         mark.translate(delta);
-        fitLabel(mark, m_screen, m_scale);
+        fitToCanvas(mark, m_screen, m_scale);
         return;
     }
     const auto actual = motion(inkBounds(mark, m_scale), delta, m_screen);
@@ -346,19 +360,22 @@ void Editor::drag(QPoint point, bool constrain)
     } else if (m_gesture == Gesture::MoveMark) {
         m_scene.layers.edit(m_selected) = m_before.layers.marks().at(m_selected);
         moveMark(delta);
-    } else if (m_gesture == Gesture::RotateText
-               || (m_gesture == Gesture::ResizeMark && selected()->tool == Tool::Text)) {
-        // 旋转及换行都会改变外接矩形。始终从按下时的文本框计算，保留原字号。
+    } else if (m_gesture == Gesture::RotateMark
+               || (m_gesture == Gesture::ResizeMark && (selected()->tool == Tool::Text || selected()->style.angle))) {
+        // 旋转及换行都会改变外接矩形。始终在按下时的局部坐标系计算，避免连续拖动累积误差。
         const auto& original = m_before.layers.marks().at(m_selected);
         auto& mark = m_scene.layers.edit(m_selected);
         mark = original;
         if (delta.isNull()) return;
-        const TextFrame frame(original, m_scale, m_screen);
-        if (m_gesture == Gesture::RotateText)
-            mark.style.angle = frame.angleForDrag(m_origin, point, constrain);
-        else
-            frame.resize(mark, m_edges, bounded(point, m_screen) - m_origin);
-        fitLabel(mark, m_screen, m_scale);
+        const auto transform = [&](const auto& frame) {
+            if (m_gesture == Gesture::RotateMark)
+                mark.style.angle = frame.angleForDrag(m_origin, point, constrain);
+            else
+                frame.resize(mark, m_edges, bounded(point, m_screen) - m_origin);
+        };
+        if (original.tool == Tool::Text) transform(TextFrame(original, m_scale, m_screen));
+        else transform(RotationFrame(original, m_scale, m_screen));
+        fitToCanvas(mark, m_screen, m_scale);
     } else if (m_gesture == Gesture::ResizeMark || movingEndpoint()) {
         const auto& original = m_before.layers.marks().at(m_selected);
         auto& mark = m_scene.layers.edit(m_selected);
@@ -398,7 +415,7 @@ void Editor::drag(QPoint point, bool constrain)
         if (!mark.points.isEmpty() && mark.points.last() != point) mark.points.append(point);
         if (mark.tool == Tool::Number) {
             mark.start = mark.end;
-            fitLabel(mark, m_screen, m_scale);
+            fitToCanvas(mark, m_screen, m_scale);
         }
     }
 }
@@ -515,6 +532,7 @@ void Editor::setStyle(Style style, Tool active)
         return;
     }
     if (!selected()) return;
+    if (selected()->box()) style.angle = selected()->style.angle;
     if (sameStyle(selected()->style, style)) return;
     remember(m_scene);
     applyStyle(m_scene.layers.edit(m_selected), style);
@@ -523,7 +541,7 @@ void Editor::setStyle(Style style, Tool active)
 void Editor::applyStyle(Mark& mark, Style style) const
 {
     mark.style = style;
-    fitLabel(mark, m_screen, m_scale);
+    if (mark.tool == Tool::Text || mark.tool == Tool::Number) fitToCanvas(mark, m_screen, m_scale);
 }
 
 void Editor::beginText(QPoint point, Style style, bool replace, int logicalWidth)
@@ -536,7 +554,7 @@ void Editor::beginText(QPoint point, Style style, bool replace, int logicalWidth
     Mark item{Tool::Text, style, point, point};
     item.textBox.setWidth(qBound(0, qRound(logicalWidth * m_scale), m_screen.width()));
     m_selected = m_scene.layers.append(std::move(item));
-    fitLabel(m_scene.layers.edit(m_selected), m_screen, m_scale);
+    fitToCanvas(m_scene.layers.edit(m_selected), m_screen, m_scale);
 }
 
 void Editor::updateText(const QString& text)
@@ -550,7 +568,7 @@ void Editor::updateText(const QString& text)
     const auto before = item.style.angle ? origin() : QPointF();
     item.text = text;
     if (item.style.angle) item.translate((before - origin()).toPoint());
-    fitLabel(item, m_screen, m_scale);
+    fitToCanvas(item, m_screen, m_scale);
 }
 
 void Editor::finishText(bool commit)
