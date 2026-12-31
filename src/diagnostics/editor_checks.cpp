@@ -1,5 +1,6 @@
 #include "regression_checks.h"
 #include "capture/editor.h"
+#include "capture/edit_bar.h"
 #include "capture/overlay.h"
 #include "capture/toolbar.h"
 #include "capture/rendering/annotations.h"
@@ -9,9 +10,12 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSlider>
 #include <QToolButton>
 
 namespace {
@@ -94,7 +98,7 @@ void checkEditing(QStringList& failures)
         editor.press(end, Tool::Select, {});
         editor.release(end + QPoint(20, 20), false);
         if (!editor.selected() || editor.selected()->end != end + QPoint(20, 20)) failures << "Object handle or move";
-        editor.setStyle({Qt::blue, 3});
+        editor.setStyle({Qt::blue, 8});
         if (!editor.selected() || editor.selected()->style.color != Qt::blue) failures << "Object properties";
         editor.remove();
         if (!editor.marks().isEmpty()) failures << "Object removal";
@@ -137,11 +141,11 @@ void checkDrawingLimits(QStringList& failures)
             return view;
         };
         const auto before = preview();
-        editor.press({crop.left(), 110}, Tool::Marker, {Qt::yellow, 3});
+        editor.press({crop.left(), 110}, Tool::Marker, {Qt::yellow, 32});
         editor.release({crop.left(), 305}, false);
-        editor.press({195, crop.top()}, Tool::Pen, {Qt::red, 3});
+        editor.press({195, crop.top()}, Tool::Pen, {Qt::red, 8});
         editor.release({383, crop.top()}, false);
-        editor.press({crop.right(), 210}, Tool::Rectangle, {Qt::cyan, 3});
+        editor.press({crop.right(), 210}, Tool::Rectangle, {Qt::cyan, 8});
         editor.release({290, crop.bottom()}, false);
         const auto after = preview();
         const auto output = Capture::renderImages(editor, shot, Action::Copy).output.toImage();
@@ -166,7 +170,7 @@ void checkDrawingLimits(QStringList& failures)
             failures << "Expanding the crop revealed previously clipped paint";
         editor.clearMarks();
         editor.setCrop(crop);
-        editor.press({210, 120}, Tool::Pen, {Qt::red, 3});
+        editor.press({210, 120}, Tool::Pen, {Qt::red, 8});
         editor.drag({5, 120}, false);
         editor.drag({5, 300}, false);
         editor.release({210, 300}, false);
@@ -175,10 +179,10 @@ void checkDrawingLimits(QStringList& failures)
             || stroke.pixel(crop.left(), 120) != qRgb(255, 0, 0))
             failures << "Outside mouse movement left a line on the edge";
         editor.clearMarks();
-        editor.press({240, 125}, Tool::Marker, {Qt::yellow, 0});
+        editor.press({240, 125}, Tool::Marker, {Qt::yellow, 8});
         editor.release({240, 250}, false);
         editor.nudge({-230, 0});
-        editor.setStyle({Qt::yellow, 3});
+        editor.setStyle({Qt::yellow, 32});
         if (preview().pixel(crop.left() - 12, 185) != before.pixel(crop.left() - 12, 185))
             failures << "Widening a moved stroke leaked outside the crop";
     }
@@ -201,7 +205,7 @@ void checkLayerPreview(QStringList& failures)
         Editor editor(shot.pixmap.size(), scale);
         editor.setCrop({50, 40, 412, 258});
         auto add = [&](Tool tool, QPoint start, QPoint end) {
-            editor.press(start, tool, {QColor("#ed3f50"), 2});
+            editor.press(start, tool, {QColor("#ed3f50"), tool == Tool::Marker || tool == Tool::Mosaic ? 22 : 5});
             editor.release(end, false);
         };
         add(Tool::Pen, {120, 92}, {390, 92});
@@ -261,7 +265,7 @@ void checkRedaction(QStringList& failures)
         editor.release(mask.bottomRight(), false);
         editor.press({141, 132}, Tool::Mosaic, {});
         editor.release({302, 228}, false);
-        editor.press({110, 90}, Tool::Line, {Qt::red, 3});
+        editor.press({110, 90}, Tool::Line, {Qt::red, 8});
         editor.release({380, 90}, false);
         editor.deselect();
         editor.nudge({1, 0});
@@ -325,6 +329,133 @@ ScreenShot sample()
     label(643, 253, 34, "04", ink);
     label(175, 331, 16, "联系人      team@example.com", muted);
     return shot;
+}
+
+void checkStyleMenu(QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    SnipOverlay overlay(sample(), {}, nullptr, &settings);
+    overlay.show();
+    const QRect crop(140, 86, 680, 250);
+    overlay.restoreSelection(crop);
+    auto* bar = overlay.findChild<SnipToolbar*>();
+    auto* pen = overlay.findChild<QToolButton*>("mark_pen");
+    auto* entry = overlay.findChild<QToolButton*>("captureStyle");
+    if (!bar || !pen || !entry) { failures << "Missing style button"; return; }
+    auto* edit = bar->editBar();
+    edit->select(Tool::Pen);
+    pen->click();
+    auto* menu = overlay.findChild<QWidget*>("captureStylePopup");
+    auto* slider = overlay.findChild<QSlider*>("styleSize");
+    auto* custom = overlay.findChild<QToolButton*>("styleCustom");
+    auto* hex = overlay.findChild<QLineEdit*>("styleHex");
+    auto* accept = overlay.findChild<QToolButton*>("styleAccept");
+    auto* blue = overlay.findChild<QToolButton*>("style_3297ff");
+    if (!menu || !slider || !custom || !hex || !accept || !blue || !menu->isVisible()) {
+        failures << "Cannot open style menu by clicking current tool";
+        return;
+    }
+    auto contained = [&] { return overlay.rect().contains(menu->geometry()) && !menu->geometry().intersects(bar->geometry()); };
+    auto mouse = [](QWidget* widget, QEvent::Type type, QPoint pos) {
+        QMouseEvent event(type, pos, widget->mapToGlobal(pos), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(widget, &event);
+    };
+    auto image = [&] { return overlay.images(Action::Copy).output.toImage(); };
+    if (!contained() || slider->value() != 3 || !slider->isVisible() || bar->height() > 94)
+        failures << "Initial style menu geometry or default width";
+    slider->setValue(12);
+    QApplication::processEvents();
+    overlay.grab().save("regression/style-preview.png");
+    blue->click();
+    if (edit->style().color != QColor("#3297ff") || !menu->isVisible()) failures << "Preset style";
+    custom->click();
+    if (!contained() || !hex->isVisible() || slider->isVisible()) failures << "Custom picker geometry";
+    auto typeHex = [&](const QString& text) {
+        hex->selectAll();
+        QKeyEvent key(QEvent::KeyPress, 0, Qt::NoModifier, text);
+        QApplication::sendEvent(hex, &key);
+    };
+    typeHex("12GG00");
+    if (accept->isEnabled()) failures << "Invalid custom color accepted";
+    typeHex("#16A583");
+    overlay.grab().save("regression/style-custom.png");
+    accept->click();
+    const QColor chosen("#16A583");
+    if (edit->style().color != chosen || hex->isVisible()) failures << "Custom color not committed";
+    custom->click();
+    auto* plane = overlay.findChild<QWidget*>("styleColorPlane");
+    if (!plane) { failures << "Missing color plane"; return; }
+    mouse(plane, QEvent::MouseButtonPress, {32, 106});
+    mouse(plane, QEvent::MouseButtonRelease, {32, 106});
+    mouse(plane, QEvent::MouseButtonPress, {220, 16});
+    mouse(plane, QEvent::MouseButtonRelease, {220, 16});
+    if (hex->text() == "#16A583" || !accept->isEnabled()) failures << "Color plane did not update HEX";
+    if (!overlay.escapeEdit() || !menu->isVisible() || hex->isVisible() || edit->style().color != chosen)
+        failures << "Custom color cancel changed style or closed screenshot";
+
+    mouse(&overlay, QEvent::MouseButtonPress, {240, 158});
+    mouse(&overlay, QEvent::MouseButtonRelease, {600, 158});
+    const auto line = image();
+    if (menu->isVisible() || line.pixelColor(QPoint(360, 158) - crop.topLeft()) != chosen
+        || line.pixelColor(QPoint(360, 163) - crop.topLeft()) != chosen
+        || line.pixelColor(QPoint(360, 165) - crop.topLeft()) == chosen)
+        failures << "First stroke swallowed or wrong color/width";
+
+    entry->click();
+    const auto before = menu->grab().toImage();
+    const int handleX = 10 + qRound((slider->width() - 21) * 11. / 31);
+    mouse(slider, QEvent::MouseButtonPress, {handleX, 14});
+    mouse(slider, QEvent::MouseMove, {145, 14});
+    mouse(slider, QEvent::MouseMove, {195, 14});
+    if (slider->sliderPosition() <= 12 || image() != line
+        || menu->grab().toImage().copy(12, 90, 256, 48) == before.copy(12, 90, 256, 48))
+        failures << "Slider preview did not follow drag independently";
+    mouse(slider, QEvent::MouseButtonRelease, {195, 14});
+    if (image() == line) failures << "Slider release did not update selected mark";
+    const auto thick = image();
+    mouse(slider, QEvent::MouseButtonPress, {65, 14});
+    mouse(slider, QEvent::MouseMove, {110, 14});
+    if (image() != thick) failures << "Clicking track committed before mouse release";
+    mouse(slider, QEvent::MouseButtonRelease, {110, 14});
+    if (image() == thick) failures << "Track drag not committed";
+    QKeyEvent undo(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
+    QApplication::sendEvent(&overlay, &undo);
+    if (image() != thick) failures << "Track drag needed more than one undo";
+    QApplication::sendEvent(&overlay, &undo);
+    if (image() != line) failures << "Slider drag needed more than one undo";
+    edit->select(Tool::Mosaic);
+    entry->click();
+    if (custom->isVisible() || !slider->isVisible() || slider->value() != 14) failures << "Mosaic options";
+    edit->select(Tool::Cover);
+    entry->click();
+    if (!custom->isVisible() || slider->isVisible()) failures << "Cover options";
+    edit->select(Tool::Text);
+    entry->click();
+    if (!custom->isVisible() || slider->value() != 22 || !contained()) failures << "Text options";
+    auto* arrow = bar->findChild<QPushButton*>("captureMenuArrow");
+    if (arrow) arrow->click();
+    auto* actions = overlay.findChild<QWidget*>("captureActionMenu");
+    if (!actions || !actions->isVisible() || menu->isVisible()) failures << "Competing popup menus";
+    entry->click();
+    if (!menu->isVisible() || (actions && actions->isVisible())) failures << "Style menu blocked by actions";
+    if (!overlay.escapeEdit() || menu->isVisible()) failures << "Style menu escape";
+    const auto toolPos = pen->mapTo(&overlay, QPoint());
+    edit->select(Tool::Select);
+    if (pen->mapTo(&overlay, QPoint()) != toolPos) failures << "Tool buttons shifted after changing tool";
+    edit->select(Tool::Pen);
+    for (const int x : {0, overlay.width() - bar->width()}) {
+        for (const int y : {0, overlay.height() - bar->height()}) {
+            bar->move(x, y);
+            entry->click();
+            if (!contained()) failures << "Style panel clipped at screen edge";
+            custom->click();
+            if (!contained()) failures << "Custom color panel clipped at screen edge";
+            overlay.dismissMenu();
+        }
+    }
+    overlay.hide();
 }
 
 void checkOverlay(QStringList& failures)
@@ -493,6 +624,7 @@ int checkCaptureEditor()
     checkLayerPreview(failures);
     checkRedaction(failures);
     checkSelectionRendering(failures);
+    checkStyleMenu(failures);
     checkOverlay(failures);
     QFile file("regression/editor-report.txt");
     if (file.open(QIODevice::WriteOnly)) file.write(failures.join('\n').toUtf8());
