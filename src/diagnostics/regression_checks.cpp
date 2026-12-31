@@ -793,12 +793,14 @@ int runRegressionChecks(QApplication& app)
         int finished = 0;
         QObject::connect(&session, &SnipSession::finished, &window, [&] { ++finished; });
         QPixmap copied;
-        QObject::connect(&session, &SnipSession::copyRequested, &window,
-                         [&](const QPixmap& image) { copied = image; });
+        QObject::connect(&session, &SnipSession::outputRequested, &window,
+                         [&](const QPixmap& image, Capture::Actions actions) {
+                             if (actions == Capture::Action::Copy) copied = image;
+                         });
         QPixmap picked;
         QObject::connect(&session, &SnipSession::imagePicked, &window,
                          [&](const QPixmap& image) { picked = image; });
-        check(session.start(pick ? Capture::Destination::TranslationPage : Capture::Destination::Clipboard),
+        check(session.start(pick ? Capture::Destination::TranslationPage : Capture::Destination::Standard),
               "screen capture session could not start");
         auto* overlay = qobject_cast<SnipOverlay*>(QWidget::keyboardGrabber());
         if (overlay) {

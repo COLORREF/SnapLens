@@ -20,12 +20,12 @@
 #include "platform/platform_factory.h"
 #include "log/log_manager.h"
 
-#include <QClipboard>
 #include <QDir>
 #include <QKeySequence>
 #include <QStandardPaths>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QFileDialog>
 
 // ============================================================================
 // AppController
@@ -126,11 +126,10 @@ void AppController::startSnip(ImageInput* target)
 
     auto* session = new SnipSession(_settings, this);
     _session = session;
-    const auto destination = target ? target->captureDestination() : Capture::Destination::Clipboard;
+    const auto destination = target ? target->captureDestination() : Capture::Destination::Standard;
     if (target) connect(session, &SnipSession::imagePicked, target, &ImageInput::setImage);
-    connect(session, &SnipSession::saveRequested, this, &AppController::onSave);
+    connect(session, &SnipSession::outputRequested, this, &AppController::onOutput);
     connect(session, &SnipSession::pinRequested, this, &AppController::onPin);
-    connect(session, &SnipSession::copyRequested, this, &AppController::onCopy);
     connect(session, &SnipSession::translateRequested, m_results, &CaptureResults::showTranslation);
     connect(session, &SnipSession::ocrRequested, m_results, &CaptureResults::showOcr);
     connect(session, &SnipSession::finished, this, [this, session] {
@@ -142,17 +141,34 @@ void AppController::startSnip(ImageInput* target)
         _notifyManager->notify("capture_fail", "SnapLens", "屏幕抓取失败，请重试。");
 }
 
-void AppController::onSave(const QPixmap& pixmap)
+void AppController::onOutput(const QPixmap& pixmap, Capture::Actions actions)
 {
-    QString fileName = generateFileName(_settings->save_format);
-    QDir().mkpath(QFileInfo(fileName).absolutePath());
+    const auto format = _settings->save_format;
+    const bool save = actions.testFlag(Capture::Action::Save) || actions == Capture::Action::SaveAs;
+    QString fileName = save ? generateFileName(format) : QString();
+    if (actions == Capture::Action::SaveAs) {
+        QFileDialog dialog(QApplication::activeModalWidget(), "另存截图", _settings->save_dir);
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setNameFilters({"PNG 图片 (*.png)", "JPG 图片 (*.jpg)", "BMP 图片 (*.bmp)"});
+        dialog.selectNameFilter(QString("%1 图片 (*.%2)").arg(format.toUpper(), format));
+        dialog.setDefaultSuffix(format);
+        dialog.selectFile(QFileInfo(fileName).fileName());
+        if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) return;
+        fileName = dialog.selectedFiles().first();
+    }
 
-    if (pixmap.save(fileName, _settings->save_format.toUpper().toUtf8().constData())) {
+    const bool copied = actions.testFlag(Capture::Action::Copy);
+    const bool success = Capture::writeOutput(pixmap, actions, fileName);
+    if (copied && (!save || !(success ? _settings->notify_save_success : _settings->notify_save_fail)))
+        _notifyManager->notify("copy", "SnapLens 截图", "已复制到剪贴板。");
+    if (!save) return;
+    if (success) {
         SNAP_LOG_INFO("保存成功: " + fileName);
-        _notifyManager->notify("save_success", "SnapLens 截图", "已保存：" + fileName);
+        _notifyManager->notify("save_success", "SnapLens 截图", (copied ? "已复制并保存：" : "已保存：") + fileName);
     } else {
         SNAP_LOG_ERROR("保存失败: " + fileName);
-        _notifyManager->notify("save_fail", "SnapLens 截图", "保存失败，请检查保存目录是否可写。");
+        _notifyManager->notify("save_fail", "SnapLens 截图", copied ? "已复制，保存失败，请检查文件格式和目录权限。"
+                                                                   : "保存失败，请检查文件格式和目录权限。");
     }
 }
 
@@ -164,12 +180,6 @@ void AppController::onPin(const QPixmap& pixmap)
     });
     m_pins.append(pin);
     pin->show();
-}
-
-void AppController::onCopy(const QPixmap& pixmap)
-{
-    QApplication::clipboard()->setPixmap(pixmap);
-    _notifyManager->notify("copy", "SnapLens 截图", "已复制到剪贴板。");
 }
 
 void AppController::openSettings()

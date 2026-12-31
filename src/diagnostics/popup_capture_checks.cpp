@@ -118,7 +118,10 @@ void checkPopupCapture(MainWindow& window, QStringList& failures)
         QPixmap copied;
         int finished = 0;
         SnipSession session(&settings);
-        QObject::connect(&session, &SnipSession::copyRequested, &session, [&](const QPixmap& image) { copied = image; });
+        QObject::connect(&session, &SnipSession::outputRequested, &session,
+                         [&](const QPixmap& image, Capture::Actions actions) {
+                             if (actions == Capture::Action::Copy) copied = image;
+                         });
         QObject::connect(&session, &SnipSession::finished, &session, [&] { ++finished; });
         QObject::connect(&hotkey, &IHotkeyProvider::triggered, &session,
                          [&] {

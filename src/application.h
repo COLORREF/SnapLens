@@ -9,6 +9,7 @@
 #endif
 
 #include <QApplication>
+#include "capture/capture_destination.h"
 #include <QObject>
 #include <QList>
 #include <QPixmap>
@@ -60,11 +61,9 @@ private:
     /// 显示并激活主窗口。
     void showMainWindow();
 
-    void onSave(const QPixmap &pixmap);
+    void onOutput(const QPixmap &pixmap, Capture::Actions actions);
 
     void onPin(const QPixmap &pixmap);
-
-    void onCopy(const QPixmap &pixmap);
 
     QString generateFileName(const QString &format) const;
 

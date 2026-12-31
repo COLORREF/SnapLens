@@ -33,7 +33,8 @@ public:
                 const Settings *settings,
                 QWidget *parent = nullptr);
 
-    void setDestination(Capture::Destination destination) { m_destination = destination; }
+    void setPlan(const Capture::Plan& plan) { m_plan = plan; }
+    bool dismissMenu();
     void clearSelection();
     void syncCursorPosition();
 
@@ -44,7 +45,7 @@ signals:
     void selectionStarted(SnipOverlay *overlay);
     void regionSelected(SnipOverlay *overlay, QRect rect);
     void cancelled();
-    void actionChosen(const QString &action);
+    void actionChosen(Capture::Actions actions);
     void cursorNudged();
     void copyColorRequested(const QString& text);
 
@@ -129,7 +130,7 @@ private:
     QPoint m_cursorPixel;  // 相对于本屏截图的物理像素，同一帧的所有图层共用
     QRect  m_selection;
     QRect m_hoverPixels;
-    Capture::Destination m_destination = Capture::Destination::Clipboard;
+    Capture::Plan m_plan;
     SnipToolbar     *m_toolbar = nullptr;
 
     // ---- 放大镜动画状态 ----

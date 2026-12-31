@@ -81,9 +81,10 @@ bool SnipSession::start(Capture::Destination destination)
     // 应用模态弹窗会阻止无关窗口的输入。各屏的 Qt::Tool 覆盖层共用当前弹窗作为所有者。
     auto* modal = QApplication::activeModalWidget();
     if (modal) connect(modal, &QObject::destroyed, this, &SnipSession::close);
+    const auto plan = Capture::Plan::fromSettings(destination, *m_settings);
     for (const auto &shot : m_desktop->shots) {
         auto *overlay = new SnipOverlay(shot, windows, m_cursorProvider, m_settings, modal);
-        overlay->setDestination(destination);
+        overlay->setPlan(plan);
         connect(overlay, &SnipOverlay::selectionStarted,
                 this, &SnipSession::onSelectionStarted);
         connect(overlay, &SnipOverlay::regionSelected,
@@ -106,7 +107,9 @@ bool SnipSession::start(Capture::Destination destination)
 
     // 覆盖层失焦时也能取消。若 Esc 已被占用，仍由覆盖层处理按键。
     m_cancelProvider = createHotkeyProvider(this);
-    connect(m_cancelProvider, &IHotkeyProvider::triggered, this, &SnipSession::close, Qt::QueuedConnection);
+    connect(m_cancelProvider, &IHotkeyProvider::triggered, this, [this] {
+        if (!m_activeOverlay || !m_activeOverlay->dismissMenu()) close();
+    }, Qt::QueuedConnection);
     m_cancelProvider->start("Esc");
 
     // 光标限制
@@ -159,9 +162,11 @@ void SnipSession::onRegionSelected(SnipOverlay *overlay, QRect rect)
     m_activeRect = rect;
 }
 
-void SnipSession::onAction(const QString &action)
+void SnipSession::onAction(Capture::Actions actions)
 {
-    if (action == QStringLiteral("cancel") || !m_activeOverlay) {
+    using Capture::Action;
+    if (m_closed) return;
+    if (!actions || !m_activeOverlay) {
         close();
         return;
     }
@@ -171,12 +176,11 @@ void SnipSession::onAction(const QString &action)
     close();
 
     if (pixmap.isNull()) return;
-    if (action == "save") emit saveRequested(pixmap);
-    else if (action == "pin") emit pinRequested(pixmap);
-    else if (action == "pick") emit imagePicked(pixmap);
-    else if (action == "copy") emit copyRequested(pixmap);
-    else if (action == "translate") emit translateRequested(pixmap);
-    else if (action == "ocr") emit ocrRequested(pixmap);
+    if (actions.testFlag(Action::Pick)) emit imagePicked(pixmap);
+    if (actions & (Action::Copy | Action::Save | Action::SaveAs)) emit outputRequested(pixmap, actions);
+    if (actions == Action::Pin) emit pinRequested(pixmap);
+    if (actions == Action::Translate) emit translateRequested(pixmap);
+    if (actions == Action::Ocr) emit ocrRequested(pixmap);
 }
 
 // ============================================================================

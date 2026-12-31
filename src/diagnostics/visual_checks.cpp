@@ -282,21 +282,86 @@ int checkCaptureMenu()
     if (ocr.captureDestination() != Destination::ReplaceOcr) return 1;
     for (auto* input : {&ocr, &translation}) {
         input->setBusy(true);
-        if (input->captureDestination() != Destination::Clipboard) return 1;
+        if (input->captureDestination() != Destination::Standard) return 1;
     }
-    const QList<QPair<Destination, QString>> cases{
-        {Destination::OcrPage, "本页识别"}, {Destination::ReplaceOcr, "替换并识别"},
-        {Destination::TranslationPage, "插入翻译页"}, {Destination::Clipboard, "复制截图"}};
-    for (const auto& [destination, label] : cases) {
-        const bool page = destination != Destination::Clipboard;
+    using Capture::Action;
+    using Capture::Actions;
+    const auto both = Action::Copy | Action::Save;
+    QTemporaryDir files;
+    if (!files.isValid()) return 1;
+    auto* clipboard = QGuiApplication::clipboard();
+    const auto source = shot.pixmap.toImage().convertToFormat(QImage::Format_RGB32);
+    const QList<Actions> outputs{Action::Pick, Action::Copy, Action::Save, Action::SaveAs,
+                                 both, Action::Pick | both};
+    for (auto actions : outputs) {
+        const QString path = files.filePath(QString("截图/%1.png").arg(actions.toInt()));
+        clipboard->setText("keep");
+        if (!Capture::writeOutput(shot.pixmap, actions, path)) return 1;
+        const bool saved = actions.testFlag(Action::Save) || actions == Action::SaveAs;
+        if (QFileInfo::exists(path) != saved
+            || (saved && QImage(path).convertToFormat(QImage::Format_RGB32) != source)) return 1;
+        if (actions.testFlag(Action::Copy)) {
+            if (clipboard->image().convertToFormat(QImage::Format_RGB32) != source) return 1;
+        } else if (clipboard->text() != "keep") return 1;
+    }
+    clipboard->setText("keep");
+    if (Capture::writeOutput(shot.pixmap, both, files.filePath("invalid.xyz"))
+        || clipboard->image().convertToFormat(QImage::Format_RGB32) != source) return 1;
+    if (settings.capture_output != "copy" || settings.ocr_capture_output != "none"
+        || settings.translation_capture_output != "none") return 1;
+    QDir().mkpath("regression");
+    {
+        SettingsView view(&settings, nullptr);
+        view.resize(1080, 790);
+        view.show();
+        view.selectCategory("screenshot");
+        settle(&view, 250);
+        auto* standard = view.findChild<QComboBox*>("captureOutput");
+        auto* ocrSetting = view.findChild<QComboBox*>("ocrCaptureOutput");
+        auto* translationSetting = view.findChild<QComboBox*>("translationCaptureOutput");
+        if (!standard || !ocrSetting || !translationSetting || !standard->isVisible()) return 1;
+        standard->setCurrentIndex(standard->findData("both"));
+        ocrSetting->setCurrentIndex(ocrSetting->findData("inherit"));
+        translationSetting->setCurrentIndex(translationSetting->findData("none"));
+        settle(&view, 100);
+        view.grab().save("regression/capture-settings.png");
+        if (settings.capture_output != "copy" || !QMetaObject::invokeMethod(&view, "onSave")) return 1;
+        const Settings saved(settings.toDict());
+        if (saved.capture_output != "both" || saved.ocr_capture_output != "inherit"
+            || saved.translation_capture_output != "none") return 1;
+        standard->setCurrentIndex(0);
+        if (!QMetaObject::invokeMethod(&view, "onRevert") || standard->currentData() != "both") return 1;
+    }
+    struct Case {
+        Destination destination;
+        QString preference;
+        Actions expected;
+        QString name;
+    };
+    const QList<Case> cases{
+        {Destination::Standard, "copy", Action::Copy, "copy"},
+        {Destination::Standard, "save", Action::Save, "save"},
+        {Destination::Standard, "both", both, "both"},
+        {Destination::OcrPage, "none", Action::Pick, "ocr"},
+        {Destination::ReplaceOcr, "inherit", Action::Pick | both, "replace"},
+        {Destination::TranslationPage, "copy", Action::Pick | Action::Copy, "translate-copy"},
+        {Destination::TranslationPage, "save", Action::Pick | Action::Save, "translate-save"},
+        {Destination::TranslationPage, "none", Action::Pick, "translate"}};
+    for (const auto& [destination, preference, confirm, name] : cases) {
+        if (destination == Destination::Standard) settings.capture_output = preference;
+        else if (destination == Destination::TranslationPage) settings.translation_capture_output = preference;
+        else settings.ocr_capture_output = preference;
+        const auto plan = Capture::Plan::fromSettings(destination, settings);
+        if (plan.confirm != confirm) return 1;
         SnipOverlay overlay(shot, {}, nullptr, &settings);
-        overlay.setDestination(destination);
-        QStringList actions;
+        overlay.setPlan(plan);
+        QList<Actions> actions;
+        int colors = 0;
         QObject::connect(&overlay, &SnipOverlay::actionChosen, &overlay,
-                         [&](const QString& action) { actions << action; });
+                         [&](Actions action) { actions << action; });
         QObject::connect(&overlay, &SnipOverlay::copyColorRequested, &overlay,
-                         [&](const QString&) { actions << "color"; });
-        QObject::connect(&overlay, &SnipOverlay::cancelled, &overlay, [&] { actions << "cancel"; });
+                         [&](const QString&) { ++colors; });
+        QObject::connect(&overlay, &SnipOverlay::cancelled, &overlay, [&] { actions << Action::Cancel; });
         auto mouse = [&](QEvent::Type type, QPoint pos) {
             QMouseEvent event(type, pos, pos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
             QApplication::sendEvent(&overlay, &event);
@@ -307,33 +372,65 @@ int checkCaptureMenu()
         };
         overlay.show();
         key(Qt::Key_C, Qt::ControlModifier);
-        mouse(QEvent::MouseButtonPress, {8, 305});
-        mouse(QEvent::MouseButtonRelease, {110, 354});
+        const bool top = destination == Destination::Standard || destination == Destination::OcrPage;
+        const QRect region = top ? QRect(520, 8, 110, 48) : QRect(8, 305, 103, 50);
+        mouse(QEvent::MouseButtonPress, region.topLeft());
+        mouse(QEvent::MouseButtonRelease, region.bottomRight());
         auto* toolbar = overlay.findChild<SnipToolbar*>();
         if (!toolbar || !toolbar->isVisible() || !overlay.rect().contains(toolbar->geometry())) {
             qCritical("Capture toolbar missing or clipped for a small selection near the edge");
             return 1;
         }
         auto* primary = toolbar->findChild<QPushButton*>("confirmCapture");
-        if (!primary || primary->text() != label || primary->accessibleName() != label) return 1;
-        QDir().mkpath("regression");
-        settle(toolbar, 120);
-        toolbar->grab().save(QString("regression/toolbar-%1.png").arg(int(destination)));
-        for (auto* button : toolbar->findChildren<QPushButton*>()) {
+        auto* arrow = toolbar->findChild<QPushButton*>("captureMenuArrow");
+        if (!primary || !arrow || primary->accessibleName() != plan.description()) return 1;
+        primary->click();
+        arrow->click();
+        auto* menu = overlay.findChild<QWidget*>("captureActionMenu");
+        if (!menu || !menu->isVisible() || !overlay.rect().contains(menu->geometry())
+            || toolbar->geometry().intersects(menu->geometry()) || actions != QList<Actions>{confirm}) return 1;
+        settle(toolbar, 100);
+        const auto bounds = menu->geometry().united(toolbar->geometry());
+        overlay.grab(bounds).save("regression/capture-" + name + ".png");
+        key(Qt::Key_Escape);
+        if (menu->isVisible() || actions.size() != 1) return 1;
+        arrow->click();
+        const QPoint outside = top ? QPoint(10, 10) : QPoint(600, 20);
+        mouse(QEvent::MouseButtonPress, outside);
+        mouse(QEvent::MouseButtonRelease, outside);
+        if (menu->isVisible() || !toolbar->isVisible() || actions.size() != 1) return 1;
+        QList<Actions> expected{confirm};
+        if (!confirm.testFlag(Action::Copy)) expected << Action::Copy;
+        if (!confirm.testFlag(Action::Save)) expected << Action::Save;
+        expected << Action::Pin << Action::Translate << Action::Ocr << Action::Cancel;
+        for (auto* button : toolbar->findChildren<ElaIconButton*>()) {
             if (!button->isVisible() || !button->isEnabled() || button->toolTip().isEmpty()) return 1;
             button->click();
         }
+        QList<Actions> once{confirm};
+        if (confirm.testFlag(Action::Pick) && confirm != Action::Pick) once << Action::Pick;
+        if (confirm != Action::Copy) once << Action::Copy;
+        if (confirm != Action::Save) once << Action::Save;
+        once << Action::SaveAs;
+        for (auto* item : menu->findChildren<QPushButton*>()) {
+            arrow->click();
+            item->click();
+            if (menu->isVisible()) return 1;
+        }
+        expected.append(once);
+        key(Qt::Key_Down, Qt::AltModifier);
+        key(Qt::Key_Down);
+        key(Qt::Key_Return);
+        expected << once[1];
         key(Qt::Key_C, Qt::ControlModifier);
         key(Qt::Key_S, Qt::ControlModifier);
+        key(Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
         key(Qt::Key_Return);
         key(Qt::Key_Enter, Qt::KeypadModifier);
-        mouse(QEvent::MouseButtonDblClick, {45, 326});
+        mouse(QEvent::MouseButtonDblClick, region.center());
         key(Qt::Key_Escape);
-        const QString confirm = page ? "pick" : "copy";
-        QStringList expected{"color", "save", "pin", "translate", "ocr"};
-        if (page) expected << "copy";
-        expected << "cancel" << confirm << "copy" << "save" << confirm << confirm << confirm << "cancel";
-        if (actions != expected) {
+        expected << Action::Copy << Action::Save << Action::SaveAs << confirm << confirm << confirm << Action::Cancel;
+        if (actions != expected || colors != 1) {
             qCritical() << "Unexpected capture actions" << actions << "expected" << expected;
             return 1;
         }

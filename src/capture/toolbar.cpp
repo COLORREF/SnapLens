@@ -5,117 +5,252 @@
 #include "ui/theme/metrics.h"
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QVBoxLayout>
+#include <functional>
+
+using Capture::Action;
+using Capture::Actions;
 
 namespace {
-QString confirmTip(Capture::Destination destination)
-{
-    using Capture::Destination;
-    switch (destination) {
-    case Destination::Clipboard: return QStringLiteral("复制到剪贴板（Enter 或 Ctrl+C）");
-    case Destination::OcrPage: return QStringLiteral("在当前 OCR 页自动识别，保留剪贴板内容（Enter）");
-    case Destination::ReplaceOcr: return QStringLiteral("替换本页图片并重新识别，保留剪贴板内容（Enter）");
-    case Destination::TranslationPage: return QStringLiteral("插入翻译草稿的光标处，不自动发送或复制（Enter）");
-    }
-    Q_UNREACHABLE();
-}
 
-// 直接显示对勾的作用，避免需要悬停才能分辨复制、替换和插入。
-class ConfirmButton final : public QPushButton
+// 两块独立的命中区域共用圆角外轮廓。拖出主按钮松开时不会误触发菜单。
+class SplitButton final : public QPushButton
 {
 public:
-    ConfirmButton(Capture::Destination destination, QWidget* parent)
-        : QPushButton(Capture::confirmLabel(destination), parent)
+    SplitButton(const QString& label, bool arrow, QWidget* parent)
+        : QPushButton(label, parent), m_arrow(arrow)
     {
-        setObjectName("confirmCapture");
-        setToolTip(confirmTip(destination));
-        setAccessibleName(text());
         setFocusPolicy(Qt::NoFocus);
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover);
-        auto labelFont = font();
-        labelFont.setPixelSize(14);
-        labelFont.setWeight(QFont::Medium);
-        setFont(labelFont);
-        setFixedSize(30 + fontMetrics().horizontalAdvance(text()) + 11, SnapUi::Dim::ToolbarButton);
+        auto f = font();
+        f.setPixelSize(14);
+        f.setWeight(QFont::Medium);
+        setFont(f);
+        setFixedSize(arrow ? 32 : fontMetrics().horizontalAdvance(label) + 26, SnapUi::Dim::ToolbarButton);
+        setCheckable(arrow);
     }
 
 protected:
     void paintEvent(QPaintEvent*) override
     {
-        const auto accent = SnapUi::OverlayColor::accent;
-        const auto fill = isDown() ? accent.darker(115) : underMouse() ? accent.lighter(112) : accent;
         QPainter painter(this);
-        SnapUi::paintPanel(painter, rect(), 6, fill, fill);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(Qt::white, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        const qreal y = height() / 2.0;
-        const QPointF check[] = {{10, y}, {14.5, y + 4.5}, {23, y - 4.5}};
-        painter.drawPolyline(check, 3);
-        painter.drawText(rect().adjusted(30, 0, -8, 0), Qt::AlignLeft | Qt::AlignVCenter, text());
+        const QColor fill = isDown() || isChecked() ? QColor(97, 190, 237)
+                          : underMouse() ? QColor(157, 223, 255) : QColor(131, 211, 252);
+        painter.setBrush(fill);
+        painter.setPen(Qt::NoPen);
+        painter.drawRoundedRect(rect().adjusted(m_arrow ? -6 : 0, 0, m_arrow ? 0 : 6, 0), 5, 5);
+        if (!m_arrow) {
+            painter.setPen(QColor(12, 40, 55));
+            painter.drawText(rect(), Qt::AlignCenter, text());
+            return;
+        }
+        painter.fillRect(0, 7, 1, height() - 14, QColor(0, 45, 73, 62));
+        painter.translate(width() / 2.0, height() / 2.0);
+        if (isChecked()) painter.rotate(180);
+        painter.setPen(QPen(QColor(12, 40, 55), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        const QPointF chevron[] = {{-4, -2}, {0, 2}, {4, -2}};
+        painter.drawPolyline(chevron, 3);
+    }
+private:
+    bool m_arrow;
+};
+
+// 菜单作为覆盖层的子控件，不另开原生弹窗或抢占截图会话的键盘。
+class MenuPanel final : public QWidget
+{
+public:
+    using QWidget::QWidget;
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        SnapUi::paintPanel(painter, rect(), 8, QColor(40, 40, 40, 254), SnapUi::OverlayColor::border);
     }
 };
-}
 
-SnipToolbar::SnipToolbar(double opacity, QWidget *parent, Capture::Destination destination)
-    : QWidget(parent)
+class MenuItem final : public QPushButton
+{
+public:
+    MenuItem(ElaIconType::IconName icon, const QString& label, const QString& keys, QWidget* parent)
+        : QPushButton(label, parent), m_icon(icon), m_keys(keys)
+    {
+        auto f = font();
+        f.setPixelSize(14);
+        setFont(f);
+        setFixedHeight(36);
+        setMinimumWidth(70 + fontMetrics().horizontalAdvance(label) + fontMetrics().horizontalAdvance(keys));
+        setAccessibleName(label);
+        setAccessibleDescription(keys);
+        setCheckable(true);
+        setFocusPolicy(Qt::NoFocus);
+        setMouseTracking(true);
+        setCursor(Qt::PointingHandCursor);
+    }
+    std::function<void()> hovered;
+protected:
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (hovered) hovered();
+        QPushButton::mouseMoveEvent(event);
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        if (isChecked() || isDown())
+            SnapUi::paintPanel(painter, rect(), 5, SnapUi::OverlayColor::hover, Qt::transparent);
+        painter.setPen(Qt::white);
+        QFont iconFont("ElaAwesome");
+        iconFont.setPixelSize(16);
+        painter.setFont(iconFont);
+        painter.drawText(QRect(5, 0, 28, height()), Qt::AlignCenter, QChar(ushort(m_icon)));
+        painter.setFont(font());
+        painter.drawText(rect().adjusted(39, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, text());
+        painter.setPen(QColor(196, 196, 196));
+        painter.drawText(rect().adjusted(0, 0, -12, 0), Qt::AlignRight | Qt::AlignVCenter, m_keys);
+    }
+private:
+    ElaIconType::IconName m_icon;
+    QString m_keys;
+};
+
+} // namespace
+
+SnipToolbar::SnipToolbar(double opacity, QWidget* parent, Capture::Plan plan)
+    : QWidget(parent), m_plan(plan)
 {
     setAttribute(Qt::WA_TranslucentBackground);
-    setAttribute(Qt::WA_StyledBackground, false);
-
     if (opacity < 1.0) {
-        auto *effect = new QGraphicsOpacityEffect(this);
+        auto* effect = new QGraphicsOpacityEffect(this);
         effect->setOpacity(qBound(0.1, opacity, 1.0));
         setGraphicsEffect(effect);
     }
 
-    auto *layout = new QHBoxLayout(this);
+    auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(6, 5, 6, 5);
     layout->setSpacing(2);
-
-    layout->addWidget(makeButton(ElaIconType::FloppyDisk,
-                                 QStringLiteral("save"),
-                                 QStringLiteral("保存到文件（Ctrl+S）")));
-    layout->addWidget(makeButton(ElaIconType::Thumbtack,
-                                 QStringLiteral("pin"),
-                                 QStringLiteral("钉图置顶")));
-    layout->addWidget(makeButton(ElaIconType::Language,
-                                 QStringLiteral("translate"),
-                                 QStringLiteral("在独立窗口翻译截图")));
-    layout->addWidget(makeButton(ElaIconType::Text,
-                                 QStringLiteral("ocr"),
-                                 QStringLiteral("在独立窗口识别文字（OCR）")));
-    // 页面截图的对勾用于回填，因此单独提供复制按钮。
-    if (destination != Capture::Destination::Clipboard) {
-        layout->addWidget(makeButton(ElaIconType::Copy,
-                                     QStringLiteral("copy"),
-                                     QStringLiteral("复制到剪贴板（Ctrl+C）")));
-    }
+    auto* split = new QHBoxLayout;
+    split->setSpacing(0);
+    auto* confirm = new SplitButton(plan.description(" + "), false, this);
+    confirm->setObjectName("confirmCapture");
+    confirm->setAccessibleName(plan.description());
+    confirm->setToolTip(plan.description() + "（Enter 或双击）");
+    connect(confirm, &QPushButton::clicked, this, [this] { choose(m_plan.confirm); });
+    split->addWidget(confirm);
+    m_arrow = new SplitButton({}, true, this);
+    m_arrow->setObjectName("captureMenuArrow");
+    m_arrow->setAccessibleName("更多截图操作");
+    m_arrow->setToolTip("仅本次使用其他操作（Alt+↓）");
+    connect(m_arrow, &QPushButton::clicked, this, &SnipToolbar::toggleMenu);
+    split->addWidget(m_arrow);
+    layout->addLayout(split);
     layout->addWidget(makeSeparator());
-    layout->addWidget(makeButton(ElaIconType::Xmark,
-                                 QStringLiteral("cancel"),
-                                 QStringLiteral("取消截图（Esc）")));
-    auto* confirm = new ConfirmButton(destination, this);
-    connect(confirm, &QPushButton::clicked, this, [this, destination] {
-        emit actionChosen(Capture::confirmAction(destination));
-    });
-    layout->addWidget(confirm);
+
+    if (!plan.confirm.testFlag(Action::Copy))
+        layout->addWidget(makeButton(ElaIconType::Copy, Action::Copy, "仅复制到剪贴板（Ctrl+C）"));
+    if (!plan.confirm.testFlag(Action::Save))
+        layout->addWidget(makeButton(ElaIconType::FloppyDisk, Action::Save, "仅保存到默认目录（Ctrl+S）"));
+    layout->addWidget(makeButton(ElaIconType::Thumbtack, Action::Pin, "钉图置顶"));
+    layout->addWidget(makeButton(ElaIconType::Language, Action::Translate, "在独立窗口翻译截图"));
+    layout->addWidget(makeButton(ElaIconType::Text, Action::Ocr, "在独立窗口识别文字（OCR）"));
+    layout->addWidget(makeSeparator());
+    layout->addWidget(makeButton(ElaIconType::Xmark, Action::Cancel, "取消截图（Esc）"));
 }
 
-void SnipToolbar::paintEvent(QPaintEvent *event)
+void SnipToolbar::choose(Actions actions)
 {
-    Q_UNUSED(event)
+    dismissMenu();
+    emit actionChosen(actions);
+}
+
+void SnipToolbar::toggleMenu()
+{
+    if (dismissMenu() || !parentWidget()) return;
+    if (!m_menu) {
+        m_menu = new MenuPanel(parentWidget());
+        m_menu->setObjectName("captureActionMenu");
+        connect(this, &QObject::destroyed, m_menu, &QObject::deleteLater);
+        auto* list = new QVBoxLayout(m_menu);
+        list->setContentsMargins(5, 5, 5, 5);
+        list->setSpacing(2);
+        auto add = [&](ElaIconType::IconName icon, const QString& label, const QString& keys, Actions actions) {
+            auto* item = new MenuItem(icon, label, keys, m_menu);
+            item->hovered = [this, index = int(m_items.size())] { selectItem(index); };
+            connect(item, &QPushButton::clicked, this, [this, actions] { choose(actions); });
+            list->addWidget(item);
+            m_items.append(item);
+        };
+        const auto main = m_plan.confirm;
+        const auto keys = main == Action::Copy ? "Enter / Ctrl+C" : main == Action::Save ? "Enter / Ctrl+S" : "Enter";
+        add(ElaIconType::CameraViewfinder, m_plan.description(), keys, main);
+        if (main.testFlag(Action::Pick) && main != Action::Pick)
+            add(ElaIconType::ArrowTurnDownLeft, "仅" + m_plan.pageLabel(), {}, Action::Pick);
+        if (main != Action::Copy) add(ElaIconType::Copy, "仅复制", "Ctrl+C", Action::Copy);
+        if (main != Action::Save) add(ElaIconType::FloppyDisk, "仅保存到默认目录", "Ctrl+S", Action::Save);
+        add(ElaIconType::FloppyDiskPen, "另存为…", "Ctrl+Shift+S", Action::SaveAs);
+        m_menu->adjustSize();
+    }
+    const QRect area = parentWidget()->rect().adjusted(4, 4, -4, -4);
+    const int x = qBound(area.left(), this->x(), qMax(area.left(), area.right() + 1 - m_menu->width()));
+    const int below = y() + height() + 4;
+    const int top = below + m_menu->height() <= area.bottom() + 1 ? below : y() - m_menu->height() - 4;
+    m_menu->move(x, qMax(area.top(), top));
+    m_menu->show();
+    m_menu->raise();
+    m_arrow->setChecked(true);
+    selectItem(0);
+}
+
+void SnipToolbar::selectItem(int index)
+{
+    if (m_current >= 0) m_items[m_current]->setChecked(false);
+    m_current = index;
+    m_items[index]->setChecked(true);
+}
+
+bool SnipToolbar::dismissMenu()
+{
+    if (!m_menu || !m_menu->isVisible()) return false;
+    m_menu->hide();
+    m_arrow->setChecked(false);
+    return true;
+}
+
+bool SnipToolbar::handleMenuKey(QKeyEvent* event)
+{
+    const auto key = event->key();
+    if (key == Qt::Key_Down && event->modifiers() == Qt::AltModifier) {
+        if (!event->isAutoRepeat()) toggleMenu();
+        return true;
+    }
+    if (!m_menu || !m_menu->isVisible()) return false;
+    if (key == Qt::Key_Escape) return dismissMenu();
+    if (key == Qt::Key_Up || key == Qt::Key_Down) {
+        const int count = int(m_items.size());
+        selectItem((m_current + count + (key == Qt::Key_Down ? 1 : -1)) % count);
+        return true;
+    }
+    if (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space) {
+        m_items[m_current]->click();
+        return true;
+    }
+    return false;
+}
+
+void SnipToolbar::paintEvent(QPaintEvent*)
+{
     QPainter painter(this);
     SnapUi::paintPanel(painter, rect(), SnapUi::Dim::ToolbarRadius,
                        SnapUi::OverlayColor::panel, SnapUi::OverlayColor::border);
 }
 
-ElaIconButton *SnipToolbar::makeButton(ElaIconType::IconName icon,
-                                     const QString &action,
-                                     const QString &tooltip)
+ElaIconButton* SnipToolbar::makeButton(ElaIconType::IconName icon, Action action, const QString& tooltip)
 {
-    auto *btn = new ElaIconButton(icon, SnapUi::Dim::ToolbarIcon, SnapUi::Dim::ToolbarButton, SnapUi::Dim::ToolbarButton, this);
+    auto* btn = new ElaIconButton(icon, SnapUi::Dim::ToolbarIcon, SnapUi::Dim::ToolbarButton, SnapUi::Dim::ToolbarButton, this);
     btn->setBorderRadius(6);
     btn->setLightIconColor(Qt::white);
     btn->setDarkIconColor(Qt::white);
@@ -127,19 +262,16 @@ ElaIconButton *SnipToolbar::makeButton(ElaIconType::IconName icon,
     btn->setAccessibleName(tooltip);
     btn->setFocusPolicy(Qt::NoFocus);
     btn->setCursor(Qt::PointingHandCursor);
-
-    connect(btn, &QPushButton::clicked, this, [this, action]() {
-        emit actionChosen(action);
-    });
+    connect(btn, &QPushButton::clicked, this, [this, action] { choose(action); });
     return btn;
 }
 
-QWidget *SnipToolbar::makeSeparator()
+QWidget* SnipToolbar::makeSeparator()
 {
     auto* line = new SnapUi::Separator(Qt::Vertical, this, SnapUi::OverlayColor::separator);
     line->setFixedHeight(22);
-    auto *host = new QWidget(this);
-    auto *layout = new QHBoxLayout(host);
+    auto* host = new QWidget(this);
+    auto* layout = new QHBoxLayout(host);
     layout->setContentsMargins(5, 0, 5, 0);
     layout->setSpacing(0);
     layout->addWidget(line);

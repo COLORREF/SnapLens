@@ -1,26 +1,33 @@
 #pragma once
 
+#include <QFlags>
 #include <QString>
+
+class Settings;
+class QPixmap;
 
 namespace Capture {
 
-// 启动截图时确定默认去向。对勾、双击和回车共用它，工具栏的其他动作始终独立。
-enum class Destination { Clipboard, OcrPage, ReplaceOcr, TranslationPage };
+enum class Destination { Standard, OcrPage, ReplaceOcr, TranslationPage };
+enum class Action {
+    Cancel = 0, Copy = 1, Save = 2, Pick = 4, SaveAs = 8,
+    Pin = 16, Translate = 32, Ocr = 64
+};
+Q_DECLARE_FLAGS(Actions, Action)
+Q_DECLARE_OPERATORS_FOR_FLAGS(Actions)
 
-inline QString confirmAction(Destination destination)
-{
-    return destination == Destination::Clipboard ? QStringLiteral("copy") : QStringLiteral("pick");
-}
+// 启动截图时一次性确定主按钮、回车和双击的行为，其他操作直接指定本次动作。
+struct Plan {
+    Destination destination = Destination::Standard;
+    Actions confirm = Action::Copy;
 
-inline QString confirmLabel(Destination destination)
-{
-    switch (destination) {
-    case Destination::Clipboard: return QStringLiteral("复制截图");
-    case Destination::OcrPage: return QStringLiteral("本页识别");
-    case Destination::ReplaceOcr: return QStringLiteral("替换并识别");
-    case Destination::TranslationPage: return QStringLiteral("插入翻译页");
-    }
-    Q_UNREACHABLE();
-}
+    static Plan fromSettings(Destination destination, const Settings& settings);
+    QString pageLabel() const;
+    QString label() const;
+    QString description(const QString& separator = QStringLiteral("，同时")) const;
+};
+
+/// 同一张原图可同时复制和保存。写入失败不撤销已经完成的复制。
+bool writeOutput(const QPixmap& image, Actions actions, const QString& fileName);
 
 } // namespace Capture
