@@ -13,6 +13,20 @@ QPoint bounded(QPoint point, QRect area)
     return {qBound(area.left(), point.x(), area.right()), qBound(area.top(), point.y(), area.bottom())};
 }
 
+QPoint snapSegment(QPoint anchor, QPoint point, QRect crop)
+{
+    QLineF line(anchor, point);
+    line.setAngle(qRound(line.angle() / 45.) * 45.);
+    const auto snapped = line.p2().toPoint();
+    const auto delta = bounded(snapped, crop) - anchor;
+    // 斜线抵达画布边缘时，两轴一起收短，避免单独裁剪一轴改变角度。
+    if (crop.contains(anchor) && snapped.x() != anchor.x() && snapped.y() != anchor.y()) {
+        const int side = qMin(qAbs(delta.x()), qAbs(delta.y()));
+        return anchor + QPoint(delta.x() < 0 ? -side : side, delta.y() < 0 ? -side : side);
+    }
+    return anchor + delta;
+}
+
 QPoint motion(QRect box, QPoint delta, QRect area)
 {
     const auto range = [](int a, int b, int value) { return qBound(qMin(a, 0), value, qMax(b, 0)); };
@@ -27,6 +41,7 @@ QRect inkBounds(const Mark& mark, qreal scale)
         const int r = (mark.width(scale) + 1) / 2;
         bounds = bounds.adjusted(-r, -r, r, r);
     }
+    if (mark.tool == Tool::Arrow) bounds |= mark.arrowShape(scale).head.boundingRect().toAlignedRect();
     return bounds.intersected(mark.paintClip);
 }
 
@@ -119,6 +134,17 @@ QRect Mark::bounds(qreal scale) const
     return points.boundingRect().adjusted(-radius, -radius, radius, radius).intersected(paintClip);
 }
 
+Mark::ArrowShape Mark::arrowShape(qreal scale) const
+{
+    const QLineF line(start, end);
+    if (line.isNull()) return {};
+    const QPointF unit = (line.p2() - line.p1()) / line.length();
+    const qreal length = qMin(line.length(), qMax(12 * scale, width(scale) * 4.5));
+    const QPointF base = line.p2() - length * unit;
+    const QPointF wing = QPointF(-unit.y(), unit.x()) * length * .48;
+    return {base + unit * length * .28, {line.p2(), base + wing, base + unit * length * .22, base - wing}};
+}
+
 QPainterPath Mark::strokePath() const
 {
     QPainterPath path(start);
@@ -136,6 +162,7 @@ QPainterPath Mark::strokePath() const
 bool Mark::hit(QPoint point, qreal scale) const
 {
     if (!paintClip.contains(point)) return false;
+    if (tool == Tool::Arrow && arrowShape(scale).head.containsPoint(point, Qt::OddEvenFill)) return true;
     const QRect box = bounds(scale);
     if (privacy() || tool == Tool::Text || tool == Tool::Number) return box.contains(point);
     const int tolerance = qRound(5 * scale + width(scale) / 2.);
@@ -211,14 +238,35 @@ int Editor::hit(QPoint point) const
     return -1;
 }
 
+bool Editor::adjustingSegment() const
+{
+    return movingEndpoint() || (m_gesture == Gesture::MoveMark && selected() && selected()->segment());
+}
+
+Editor::Gesture Editor::endpointAt(QPoint point) const
+{
+    const auto* mark = selected();
+    if (!mark || !mark->segment() || !crop().contains(point)) return Gesture::None;
+    const qreal radius = 7 * m_scale;
+    const auto distance = [&](QPoint end) {
+        return crop().contains(end) ? QLineF(point, end).length() : radius + 1;
+    };
+    const qreal start = distance(mark->start), end = distance(mark->end);
+    if (qMin(start, end) > radius) return Gesture::None;
+    // 短箭头的两个热区可能重叠，优先拖动离鼠标更近的端点。
+    return start < end ? Gesture::MoveStart : Gesture::MoveEnd;
+}
+
+bool Editor::onSelectedSegment(QPoint point, Tool tool) const
+{
+    const auto* mark = selected();
+    return mark && mark->segment() && mark->tool == tool && hit(point) == m_selected;
+}
+
 Qt::Edges Editor::markEdges(QPoint point) const
 {
     const auto* mark = selected();
     if (!mark || !crop().contains(point)) return {};
-    if (mark->segment()) {
-        if (QLineF(point, mark->start).length() <= 6 * m_scale) return Qt::LeftEdge;
-        if (QLineF(point, mark->end).length() <= 6 * m_scale) return Qt::RightEdge;
-    }
     if (mark->box()) {
         const auto box = mark->bounds(m_scale);
         for (auto handle : handles(box))
@@ -229,13 +277,16 @@ Qt::Edges Editor::markEdges(QPoint point) const
 
 Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
 {
+    if (movingEndpoint()) return Qt::ClosedHandCursor;
     const auto frame = frameHit(crop(), m_screen, m_scale, point);
     if (frame.resize) return resizeCursor(frame.resize);
     if (frame.move) return Qt::SizeAllCursor;
-    if (auto edge = markEdges(point)) return selected()->segment() ? Qt::CrossCursor : resizeCursor(edge);
+    if (endpointAt(point) != Gesture::None) return Qt::OpenHandCursor;
+    if (auto edge = markEdges(point)) return resizeCursor(edge);
     if (!crop().contains(point)) return Qt::CrossCursor;
     if (tool == Tool::Text) return Qt::IBeamCursor;
     if (tool == Tool::Select) return hit(point) >= 0 ? Qt::SizeAllCursor : Qt::ArrowCursor;
+    if (onSelectedSegment(point, tool)) return Qt::SizeAllCursor;
     return Qt::CrossCursor;
 }
 
@@ -248,12 +299,14 @@ bool Editor::press(QPoint point, Tool tool, Style style)
         deselect();
         m_edges = frame.resize;
         m_gesture = frame.resize ? Gesture::ResizeCrop : Gesture::MoveCrop;
+    } else if (const auto endpoint = endpointAt(point); endpoint != Gesture::None) {
+        m_gesture = endpoint;
     } else if ((m_edges = markEdges(point))) {
         m_gesture = Gesture::ResizeMark;
     } else if (!crop().contains(point)) {
         return false;
-    } else if (tool == Tool::Select) {
-        m_selected = hit(point);
+    } else if (tool == Tool::Select || onSelectedSegment(point, tool)) {
+        if (tool == Tool::Select) m_selected = hit(point);
         // 空白处只取消标注选择，等待可能的双击，不建立拖动手势。
         if (!selected()) return true;
         m_gesture = Gesture::MoveMark;
@@ -307,12 +360,15 @@ void Editor::drag(QPoint point, bool constrain)
     } else if (m_gesture == Gesture::MoveMark) {
         m_scene.marks[m_selected] = m_before.marks.at(m_selected);
         moveMark(delta);
-    } else if (m_gesture == Gesture::ResizeMark) {
+    } else if (m_gesture == Gesture::ResizeMark || movingEndpoint()) {
         const auto& original = m_before.marks.at(m_selected);
         auto& mark = m_scene.marks[m_selected];
-        if (mark.segment()) {
-            if (m_edges == Qt::LeftEdge) mark.start = bounded(original.start + delta, crop());
-            else mark.end = bounded(original.end + delta, crop());
+        if (movingEndpoint()) {
+            const bool start = m_gesture == Gesture::MoveStart;
+            const QPoint anchor = start ? original.end : original.start;
+            const QPoint target = (start ? original.start : original.end) + delta;
+            auto& moving = start ? mark.start : mark.end;
+            moving = constrain && !delta.isNull() ? snapSegment(anchor, target, crop()) : bounded(target, crop());
         } else {
             const auto rect = resize(original.bounds(m_scale), m_edges, delta, crop());
             mark.start = rect.topLeft();
@@ -327,9 +383,7 @@ void Editor::drag(QPoint point, bool constrain)
             const int side = qMin(qAbs(d.x()), qAbs(d.y()));
             point = m_origin + QPoint(d.x() < 0 ? -side : side, d.y() < 0 ? -side : side);
         } else if (constrain && mark.segment()) {
-            QLineF line(m_origin, point);
-            line.setAngle(qRound(line.angle() / 45.) * 45.);
-            point = line.p2().toPoint();
+            point = snapSegment(m_origin, point, crop());
         }
         mark.end = bounded(point, crop());
         if (!mark.points.isEmpty() && mark.points.last() != point) mark.points.append(point);
@@ -352,6 +406,8 @@ void Editor::release(QPoint point, bool constrain)
             return;
         }
         changed = true;
+    } else if (movingEndpoint() && selected()->start == selected()->end) {
+        m_scene = m_before;
     } else if (selected()) {
         const auto& old = m_before.marks.at(m_selected);
         changed = old.start != selected()->start || old.end != selected()->end;

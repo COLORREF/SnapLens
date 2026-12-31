@@ -18,10 +18,12 @@ void SnipOverlay::showToolbar()
     auto* tools = m_toolbar->editBar();
     connect(m_toolbar, &SnipToolbar::actionChosen, this, &SnipOverlay::confirm);
     connect(tools, &Capture::EditBar::layoutChanged, this, &SnipOverlay::positionToolbar);
-    connect(tools, &Capture::EditBar::toolChanged, this, [this] {
+    connect(tools, &Capture::EditBar::toolChanged, this, [this, tools] {
         dismissMenu();
         finishText(true);
-        m_editor.deselect();
+        const auto* mark = m_editor.selected();
+        if (tools->tool() != Tool::Select || !tools->expanded() || !mark || !mark->segment())
+            m_editor.deselect();
         syncEditor();
     });
     connect(tools, &Capture::EditBar::styleChanged, this, [this](Capture::Style style) {
@@ -98,8 +100,12 @@ bool SnipOverlay::editPress(QMouseEvent* event)
         beginText(m_cursorPixel, false);
         return true;
     }
-    if (m_editor.busy()) update();
-    else syncEditor();
+    if (m_editor.busy()) {
+        if (m_editor.adjustingSegment()) updateEditCursor();
+        update();
+    } else {
+        syncEditor();
+    }
     return true;
 }
 
@@ -173,6 +179,7 @@ bool SnipOverlay::escapeEdit()
     if (m_state != Selected) return false;
     auto* tools = m_toolbar->editBar();
     if (tools->tool() != Tool::Select || m_editor.selected()) {
+        m_editor.deselect();
         tools->select(Tool::Select);
         return true;
     }

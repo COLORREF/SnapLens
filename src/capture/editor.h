@@ -34,6 +34,8 @@ struct Mark {
     int width(qreal scale) const;
     QFont font(qreal scale) const;
     QRect bounds(qreal scale) const;
+    struct ArrowShape { QPointF shaftEnd; QPolygonF head; };
+    ArrowShape arrowShape(qreal scale) const;
     QPainterPath strokePath() const;
     bool hit(QPoint point, qreal scale) const;
     void translate(QPoint delta);
@@ -50,6 +52,7 @@ public:
     bool hasPrivacy() const;
     bool busy() const { return m_gesture != Gesture::None; }
     bool adjustingCrop() const { return m_gesture == Gesture::MoveCrop || m_gesture == Gesture::ResizeCrop; }
+    bool adjustingSegment() const;
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
     void clear();
@@ -70,9 +73,12 @@ public:
 
 private:
     struct Scene { QRect crop; QList<Mark> marks; };
-    enum class Gesture { None, MoveCrop, ResizeCrop, Draw, MoveMark, ResizeMark };
+    enum class Gesture { None, MoveCrop, ResizeCrop, Draw, MoveMark, ResizeMark, MoveStart, MoveEnd };
     void remember(const Scene& before);
     int hit(QPoint point) const;
+    Gesture endpointAt(QPoint point) const;
+    bool movingEndpoint() const { return m_gesture == Gesture::MoveStart || m_gesture == Gesture::MoveEnd; }
+    bool onSelectedSegment(QPoint point, Tool tool) const;
     Qt::Edges markEdges(QPoint point) const;
     void moveMark(QPoint delta);
 

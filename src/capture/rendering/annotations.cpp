@@ -2,6 +2,7 @@
 #include "selection_geometry.h"
 #include "capture/editor.h"
 #include "capture/screen_capture.h"
+#include "ui/theme/theme.h"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -30,16 +31,12 @@ void drawMark(QPainter& p, const Mark& mark, qreal scale)
         p.drawLine(mark.start, mark.end);
         break;
     case Tool::Arrow: {
-        const QLineF line(mark.start, mark.end);
-        if (line.length() < 1) break;
-        const QPointF unit = (line.p2() - line.p1()) / line.length();
-        const qreal length = qMin(line.length(), qMax(12 * scale, width * 4.5));
-        const QPointF base = line.p2() - length * unit;
-        const QPointF wing = QPointF(-unit.y(), unit.x()) * length * .48;
-        p.drawLine(line.p1(), base + unit * length * .28);
+        const auto arrow = mark.arrowShape(scale);
+        if (arrow.head.isEmpty()) break;
+        p.drawLine(QPointF(mark.start), arrow.shaftEnd);
         p.setBrush(color);
         p.setPen(Qt::NoPen);
-        p.drawPolygon(QPolygonF{line.p2(), base + wing, base + unit * length * .22, base - wing});
+        p.drawPolygon(arrow.head);
         break;
     }
     case Tool::Pen:
@@ -157,18 +154,22 @@ void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, 
     p.setRenderHint(QPainter::Antialiasing);
     if (const auto* mark = editor.selected(); mark && (selecting || mark->points.isEmpty())) {
         p.save();
-        const auto bounds = mark->bounds(shot.dpr());
         p.setClipRect(box, Qt::IntersectClip);
-        p.setPen(QPen(QColor(20, 20, 20, 190), shot.dpr()));
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(bounds);
-        p.setPen(QPen(Qt::white, shot.dpr(), Qt::DashLine));
-        p.drawRect(bounds);
-        if (mark->box()) {
-            for (auto at : handles(bounds)) markGrip(p, at, shot.dpr());
-        } else if (mark->segment()) {
-            markGrip(p, mark->start, shot.dpr());
-            markGrip(p, mark->end, shot.dpr());
+        if (mark->segment()) {
+            const qreal radius = 4 * shot.dpr();
+            p.setPen(QPen(SnapUi::OverlayColor::selection, 1.5 * shot.dpr()));
+            p.setBrush(Qt::white);
+            for (const auto point : {mark->start, mark->end})
+                if (box.contains(point)) p.drawEllipse(QPointF(point), radius, radius);
+        } else {
+            const auto bounds = mark->bounds(shot.dpr());
+            p.setPen(QPen(QColor(20, 20, 20, 190), shot.dpr()));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(bounds);
+            p.setPen(QPen(Qt::white, shot.dpr(), Qt::DashLine));
+            p.drawRect(bounds);
+            if (mark->box())
+                for (auto at : handles(bounds)) markGrip(p, at, shot.dpr());
         }
         p.restore();
     }
