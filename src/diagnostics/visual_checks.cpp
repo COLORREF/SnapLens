@@ -1,5 +1,6 @@
 #include "ui/dialogs/close_dialog.h"
 #include "visual_checks.h"
+#include "regression_checks.h"
 #include "settings.h"
 #include "notify/notify_manager.h"
 #include "ui/main_window.h"
@@ -571,6 +572,13 @@ int checkCaptureResults()
     results.closeAll();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     if (ocrB || a || newest || !results.windows().isEmpty()) return fail("Shutdown leaked a result window");
+    settings.ai_confirm_before_translate = false;
+    results.showTranslation(first, true);
+    if (results.windows().size() != 1 || !results.windows().first()->windowTitle().contains("已保留遮挡")
+        || !waitFor([&] { return server.hasPendingConnections() || !results.isBusy(); }) || server.hasPendingConnections())
+        return fail("Redacted translation skipped manual review");
+    results.closeAll();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     return 0;
 }
 
@@ -634,6 +642,7 @@ int checkTranslationPaste()
 
 std::optional<int> runUiChecks(QApplication& app)
 {
+    if (app.arguments().contains("--ui-smoke-capture-editor")) return checkCaptureEditor();
     if (app.arguments().contains("--ui-smoke-capture-menu")) return checkCaptureMenu();
     if (app.arguments().contains("--ui-smoke-capture-results")) return checkCaptureResults();
     if (app.arguments().contains("--ui-smoke-ocr-paste")) return checkOcrPaste();

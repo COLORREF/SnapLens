@@ -547,6 +547,7 @@ int runRegressionChecks(QApplication& app)
         mouse(QEvent::MouseButtonRelease, {40, 35});
         check(selected == QRect(20, 20, 200, 100), "click without mouse move missed the window on a left screen");
         for (const auto& start : {QPoint(110, 110), QPoint(60, 60), QPoint(110, 60), QPoint(60, 110)}) {
+            overlay.clearSelection();
             selected = {};
             mouse(QEvent::MouseButtonPress, start);
             mouse(QEvent::MouseButtonRelease, QPoint(170, 170) - start);

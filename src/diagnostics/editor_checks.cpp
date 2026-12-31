@@ -1,0 +1,280 @@
+#include "regression_checks.h"
+#include "capture/editor.h"
+#include "capture/overlay.h"
+#include "capture/toolbar.h"
+#include "capture/rendering/annotations.h"
+#include "settings.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QToolButton>
+
+namespace {
+using Capture::Editor;
+using Capture::Tool;
+using Capture::Action;
+
+void checkEditing(QStringList& failures)
+{
+    const QRect crop(40, 50, 301, 201);
+    Editor editor({500, 400}, 1.5);
+    editor.setCrop(crop);
+    for (const auto& grip : Capture::handles(crop)) {
+        editor.press(grip, Tool::Select, {});
+        editor.release(grip + QPoint(7, 9), false);
+        const auto expected = crop.adjusted(grip.x() == crop.left() ? 7 : 0, grip.y() == crop.top() ? 9 : 0,
+                                            grip.x() == crop.right() ? 7 : 0, grip.y() == crop.bottom() ? 9 : 0);
+        if (editor.crop() != expected) failures << "Wrong resize grip";
+        editor.undo();
+        if (editor.crop() != crop) failures << "Resize undo failed";
+    }
+    editor.nudge({1, 0});
+    editor.nudge({0, 10});
+    if (editor.crop() != crop.translated(1, 10) || editor.canRedo()) failures << "Physical nudge at 150%";
+    editor.setCrop(crop);
+    editor.press(crop.center(), Tool::Select, {});
+    editor.drag({0, 0}, false);
+    if (editor.crop().topLeft() != QPoint()) failures << "Move escaped screen";
+    editor.cancel();
+    if (editor.crop() != crop) failures << "Cancel did not restore selection";
+
+    for (auto tool : {Tool::Rectangle, Tool::Ellipse, Tool::Arrow, Tool::Line, Tool::Pen, Tool::Marker}) {
+        editor.press({80, 80}, tool, {});
+        editor.drag({100, 110}, false);
+        editor.release({180, 140}, true);
+        if (!editor.selected() || editor.selected()->tool != tool) {
+            failures << "Drawing failed";
+            continue;
+        }
+        if (editor.selected()->box() && editor.selected()->end != QPoint(140, 140)) failures << "Shift aspect ratio";
+        const auto end = editor.selected()->end;
+        editor.press(end, Tool::Select, {});
+        editor.release(end + QPoint(20, 20), false);
+        if (!editor.selected() || editor.selected()->end != end + QPoint(20, 20)) failures << "Object handle or move";
+        editor.setStyle({Qt::blue, 3});
+        if (!editor.selected() || editor.selected()->style.color != Qt::blue) failures << "Object properties";
+        editor.remove();
+        if (!editor.marks().isEmpty()) failures << "Object removal";
+        editor.clearMarks();
+    }
+    editor.setText(crop.bottomRight(), "abc", {}, false);
+    if (!editor.selected() || !crop.contains(editor.selected()->bounds(1.5))) failures << "Text overflow";
+    editor.setText({}, "line 1\nline 2", {}, true);
+    if (editor.marks().size() != 1 || !editor.marks().first().text.contains('\n')) failures << "Text replacement";
+    for (int n = 1; n <= 3; ++n) {
+        const QPoint point(80 + n * 50, 125);
+        editor.press(point, Tool::Number, {});
+        editor.release(point, false);
+        if (!editor.selected() || editor.selected()->number != n) failures << "Number sequence";
+    }
+    editor.clearMarks();
+    editor.undo();
+    if (editor.marks().size() != 4) failures << "Clear undo";
+    editor.redo();
+    if (!editor.marks().isEmpty()) failures << "Clear redo";
+}
+
+void checkRedaction(QStringList& failures)
+{
+    for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) {
+        ScreenShot shot;
+        shot.screen = QGuiApplication::primaryScreen();
+        shot.pixmap = QPixmap(630, 430);
+        shot.pixmap.fill(Qt::white);
+        shot.devicePixelRatio = scale;
+        shot.pixmap.setDevicePixelRatio(scale);
+        Editor editor(shot.pixmap.size(), scale);
+        const QRect crop(67, 41, 380, 280);
+        const QRect mask(170, 165, 67, 49);
+        editor.setCrop(crop);
+        editor.press(mask.topLeft(), Tool::Cover, {QColor(0, 0, 0, 5), 1});
+        editor.release(mask.bottomRight(), false);
+        editor.press({141, 132}, Tool::Mosaic, {});
+        editor.release({302, 228}, false);
+        editor.press({110, 90}, Tool::Line, {Qt::red, 3});
+        editor.release({380, 90}, false);
+        editor.deselect();
+        editor.nudge({1, 0});
+        const auto images = Capture::renderImages(editor, shot, Action::Pick | Action::Copy | Action::Save);
+        const auto& clean = images.recognition;
+        const auto& edited = images.output;
+        const auto image = clean.toImage();
+        if (!editor.hasPrivacy() || clean.size() != crop.size() || clean.devicePixelRatio() != scale
+            || image.pixelColor(mask.topLeft() - editor.crop().topLeft()) != Qt::black
+            || image.pixelColor(mask.bottomRight() - editor.crop().topLeft()) != Qt::black
+            || image.pixelColor(QPoint(240, 90) - editor.crop().topLeft()) != Qt::white
+            || edited.toImage().pixelColor(QPoint(240, 90) - editor.crop().topLeft()) != Qt::red)
+            failures << "Incorrect mask or annotation layers";
+        auto secret = shot.pixmap.toImage();
+        secret.setDevicePixelRatio(1);
+        QPainter paint(&secret);
+        paint.fillRect(mask, Qt::magenta);
+        paint.end();
+        shot.pixmap = QPixmap::fromImage(secret);
+        shot.pixmap.setDevicePixelRatio(scale);
+        if (Capture::renderImages(editor, shot, Action::Translate).recognition.toImage() != image
+            || Capture::renderImages(editor, shot, Action::Ocr).recognition.toImage() != image
+            || Capture::renderImages(editor, shot, Action::Pin).output.toImage() != edited.toImage()
+            || Capture::renderImages(editor, shot, Action::SaveAs).output.toImage() != edited.toImage())
+            failures << "Covered pixels leaked through mosaic";
+        const CaptureArea area{shot.screen, shot.pixmap.size(), scale, editor.crop()};
+        if (!area.matches(shot)) failures << "Same screen cannot repeat";
+        shot.devicePixelRatio += .25;
+        if (area.matches(shot)) failures << "Reused area after DPI change";
+    }
+}
+
+ScreenShot sample()
+{
+    ScreenShot shot;
+    shot.geometry = QRect(0, 0, 960, 650);
+    shot.pixmap = QPixmap(shot.geometry.size());
+    shot.pixmap.fill(QColor("#e4edf8"));
+    QPainter p(&shot.pixmap);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(Qt::white);
+    p.drawRoundedRect(QRect(130, 78, 700, 296), 16, 16);
+    auto label = [&](int x, int y, int size, const QString& text, const QColor& color) {
+        QFont font("Microsoft YaHei UI");
+        font.setPixelSize(size);
+        font.setBold(size > 21);
+        p.setFont(font);
+        p.setPen(color);
+        p.drawText(x, y, text);
+    };
+    const QColor ink("#162b46"), muted("#60738b");
+    label(172, 130, 24, "项目周报", ink);
+    label(640, 128, 16, "产品研发组   /   12 月", muted);
+    p.fillRect(QRect(172, 154, 616, 1), QColor("#e2e8f0"));
+    label(176, 201, 16, "已完成任务", muted);
+    label(176, 253, 34, "48 / 52", ink);
+    label(410, 201, 16, "通过率", muted);
+    label(410, 253, 34, "92.3%", QColor("#087b64"));
+    label(643, 201, 16, "待复核", muted);
+    label(643, 253, 34, "04", ink);
+    label(175, 331, 16, "联系人      team@example.com", muted);
+    return shot;
+}
+
+void checkOverlay(QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    const auto shot = sample();
+    SnipOverlay overlay(shot, {}, nullptr, &settings);
+    overlay.show();
+    auto mouse = [&](QEvent::Type type, QPoint pos) {
+        QMouseEvent event(type, pos, pos, type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&overlay, &event);
+    };
+    auto drag = [&](QPoint a, QPoint b) {
+        mouse(QEvent::MouseButtonPress, a);
+        mouse(QEvent::MouseMove, b);
+        mouse(QEvent::MouseButtonRelease, b);
+    };
+    auto key = [&](int code, Qt::KeyboardModifiers modifiers = {}) {
+        QKeyEvent event(QEvent::KeyPress, code, modifiers);
+        QApplication::sendEvent(&overlay, &event);
+    };
+    const QRect crop(92, 50, 776, 350);
+    overlay.setCanRepeat(true);
+    QObject::connect(&overlay, &SnipOverlay::repeatRequested, &overlay, [&] { overlay.restoreSelection(crop); });
+    key(Qt::Key_R, Qt::ControlModifier);
+    if (overlay.selectionPixels() != crop) { failures << "Repeat shortcut"; return; }
+    drag(crop.center(), crop.center() + QPoint(20, 10));
+    key(Qt::Key_Right);
+    key(Qt::Key_Up, Qt::ShiftModifier);
+    if (overlay.selectionPixels() != crop.translated(21, 0)) failures << "Move or keys";
+    drag({50, 25}, {225, 210});
+    if (overlay.selectionPixels() != QRect(50, 25, 176, 186)) failures << "Redraw outside";
+    for (int i = 0; i < 4; ++i) key(Qt::Key_Z, Qt::ControlModifier);
+    if (overlay.selectionPixels() != crop) failures << "Undo reframe";
+    auto* toggle = overlay.findChild<QToolButton*>("editCapture");
+    auto* rectangle = overlay.findChild<QToolButton*>("mark_rectangle");
+    if (!toggle || !rectangle) { failures << "Missing toolbar"; return; }
+    toggle->click();
+    rectangle->click();
+    drag({392, 175}, {541, 269});
+    const auto original = shot.pixmap.copy(crop).toImage();
+    auto output = [&] { return overlay.images(Action::Copy).output; };
+    if (output().toImage() == original || overlay.images(Action::Ocr).recognition.toImage() != original)
+        failures << "Rectangle in recognition image or missing from output";
+    key(Qt::Key_Delete);
+    if (output().toImage() != original) failures << "Delete shortcut";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    key(Qt::Key_Y, Qt::ControlModifier);
+    if (output().toImage() != original) failures << "Redo shortcut";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    key(Qt::Key_N);
+    drag({151, 229}, {151, 229});
+    drag({385, 175}, {385, 175});
+    key(Qt::Key_A);
+    drag({628, 308}, {538, 254});
+    key(Qt::Key_T);
+    mouse(QEvent::MouseButtonPress, {638, 296});
+    mouse(QEvent::MouseButtonRelease, {638, 296});
+    auto* edit = overlay.findChild<QPlainTextEdit*>("captureText");
+    if (!edit) { failures << "Text input"; return; }
+    edit->setPlainText("已达标");
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(edit, &enter);
+    if (edit->isVisible()) failures << "Text commit";
+    const auto withText = output().toImage();
+    const auto textPoint = QPoint(645, 309);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    key(Qt::Key_V);
+    drag(textPoint, textPoint);
+    mouse(QEvent::MouseButtonDblClick, textPoint);
+    auto* replacement = overlay.findChild<QPlainTextEdit*>("captureText");
+    if (!replacement || replacement->toPlainText() != "已达标") {
+        failures << "Double click did not reopen the original label";
+        return;
+    }
+    replacement->setPlainText("discard");
+    if (!overlay.escapeEdit() || output().toImage() != withText) failures << "Escape committed the replacement";
+    key(Qt::Key_P);
+    mouse(QEvent::MouseButtonPress, {447, 302});
+    mouse(QEvent::MouseMove, {580, 302});
+    key(Qt::Key_Escape);
+    mouse(QEvent::MouseButtonRelease, {580, 302});
+    if (output().toImage() != withText) failures << "Escape committed the unfinished stroke";
+    key(Qt::Key_B);
+    drag({245, 311}, {420, 338});
+    const auto translation = overlay.images(Action::Translate);
+    if (!translation.redacted || !translation.output.isNull()
+        || translation.recognition.toImage().pixelColor(QPoint(262, 320) - crop.topLeft()) != Qt::black)
+        failures << "Cover shortcut";
+    key(Qt::Key_A);
+    QApplication::processEvents();
+    auto* bar = overlay.findChild<SnipToolbar*>();
+    if (!bar || !bar->isVisible() || !overlay.rect().contains(bar->geometry())) failures << "Toolbar does not fit";
+    overlay.grab().save("regression/editor-preview.png");
+    output().save("regression/editor-output.png");
+    key(Qt::Key_V);
+    int confirmed = 0;
+    QObject::connect(&overlay, &SnipOverlay::actionChosen, &overlay, [&] { ++confirmed; });
+    drag(crop.center(), crop.center());
+    mouse(QEvent::MouseButtonDblClick, crop.center());
+    if (confirmed != 1 || overlay.selectionPixels() != crop) failures << "Double click changed crop";
+    overlay.hide();
+}
+} // namespace
+
+int checkCaptureEditor()
+{
+    QDir().mkpath("regression");
+    QStringList failures;
+    checkEditing(failures);
+    checkRedaction(failures);
+    checkSelectionRendering(failures);
+    checkOverlay(failures);
+    QFile file("regression/editor-report.txt");
+    if (file.open(QIODevice::WriteOnly)) file.write(failures.join('\n').toUtf8());
+    return failures.isEmpty() ? 0 : 1;
+}
