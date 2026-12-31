@@ -692,8 +692,8 @@ void checkEscape(QStringList& failures)
     const auto shot = sample();
     const QRect crop(140, 86, 680, 250);
     // 每个场景单独开始一次模拟截图，按键发给实际接收输入的控件。
-    enum Stage { Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color, Watermark, WatermarkColor, WatermarkNumber };
-    for (const auto stage : {Idle, Selecting, Selected, Expanded, Drawing, Text, Style, Slider, Color,
+    enum Stage { Idle, Selecting, Selected, Collapsed, Drawing, Text, Style, Slider, Color, Watermark, WatermarkColor, WatermarkNumber };
+    for (const auto stage : {Idle, Selecting, Selected, Collapsed, Drawing, Text, Style, Slider, Color,
                              Watermark, WatermarkColor, WatermarkNumber}) {
         SnipOverlay overlay(shot, {}, nullptr, &settings);
         SnipSession session(&settings);
@@ -710,9 +710,9 @@ void checkEscape(QStringList& failures)
         };
         if (stage == Selecting) press(&overlay, crop.topLeft());
         if (stage >= Selected) overlay.restoreSelection(crop);
-        if (stage >= Expanded) {
+        if (stage >= Collapsed) {
             auto* tools = overlay.findChild<SnipToolbar*>()->editBar();
-            if (stage == Expanded) tools->toggle();
+            if (stage == Collapsed) tools->toggle();
             else tools->select(stage == Text ? Tool::Text : Tool::Pen);
             if (stage == Drawing || stage == Text) press(&overlay, crop.center());
             if (stage == Text) {
@@ -774,7 +774,6 @@ void checkStyleMenu(QStringList& failures)
     if (!bar || !pen || !mosaic || !rectangle || !ellipse || !textTool) { failures << "Missing drawing tool"; return; }
     if (overlay.findChild<QToolButton*>("captureStyle")) failures << "Separate style button still present";
     auto* edit = bar->editBar();
-    edit->toggle();
     pen->click();
     auto* menu = overlay.findChild<QWidget*>("captureStylePopup");
     auto* slider = overlay.findChild<QSlider*>("styleSize");
@@ -1003,7 +1002,6 @@ void checkEffectMenu(QStringList& failures)
                           type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent(target, &event);
     };
-    key(Qt::Key_E);
     main->click();
     auto* panel = overlay.findChild<QWidget*>("captureStylePopup");
     if (edit->tool() != Tool::Mosaic || !panel || !panel->isVisible()) {
@@ -1113,7 +1111,6 @@ void checkArrowMenu(QStringList& failures)
     auto* bar = overlay.findChild<SnipToolbar*>();
     if (!arrow || !pen || !bar) { failures << "Missing arrow or pen tool"; return; }
     auto* edit = bar->editBar();
-    edit->toggle();
     arrow->click();
     auto* menu = overlay.findChild<QWidget*>("captureStylePopup");
     auto* standard = overlay.findChild<QToolButton*>("styleArrowStandard");
@@ -1377,6 +1374,17 @@ void checkOverlay(QStringList& failures)
     QObject::connect(&overlay, &SnipOverlay::repeatRequested, &overlay, [&] { overlay.restoreSelection(crop); });
     key(Qt::Key_R, Qt::ControlModifier);
     if (overlay.selectionPixels() != crop) { failures << "Repeat shortcut"; return; }
+    auto* toggle = overlay.findChild<QToolButton*>("editCapture");
+    auto* rectangle = overlay.findChild<QToolButton*>("mark_rectangle");
+    if (!toggle || !rectangle) { failures << "Missing toolbar"; return; }
+    auto checkTools = [&](bool expanded) {
+        const QString hint = expanded ? "收起标注" : "展开标注";
+        if (!toggle->isVisible() || !toggle->text().isEmpty() || toggle->isChecked() != expanded
+            || !toggle->accessibleName().contains(hint) || !toggle->toolTip().contains(hint)
+            || rectangle->isVisible() != expanded)
+            failures << "Annotation toolbar toggle state: " + hint;
+    };
+    checkTools(true);
     auto hover = [&](QPoint at, Qt::CursorShape expected) {
         QMouseEvent event(QEvent::MouseMove, at, at, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent(&overlay, &event);
@@ -1397,10 +1405,8 @@ void checkOverlay(QStringList& failures)
     if (overlay.selectionPixels() != QRect(50, 25, 176, 186)) failures << "Redraw outside";
     for (int i = 0; i < 4; ++i) key(Qt::Key_Z, Qt::ControlModifier);
     if (overlay.selectionPixels() != crop) failures << "Undo reframe";
-    auto* toggle = overlay.findChild<QToolButton*>("editCapture");
-    auto* rectangle = overlay.findChild<QToolButton*>("mark_rectangle");
-    if (!toggle || !rectangle) { failures << "Missing toolbar"; return; }
-    toggle->click();
+    key(Qt::Key_E);
+    checkTools(false);
     auto checkMosaicFrame = [&](const QRect& area) {
         const auto preview = overlay.grab().toImage();
         const auto output = overlay.image().toImage();
@@ -1418,6 +1424,7 @@ void checkOverlay(QStringList& failures)
             failures << "Mosaic guide must follow the four edges during editing and stay out of the export";
     };
     key(Qt::Key_M);
+    checkTools(true);
     QRect mosaic(QPoint(164, 182), QPoint(298, 267));
     mouse(QEvent::MouseButtonPress, mosaic.topLeft());
     mouse(QEvent::MouseMove, mosaic.bottomRight());
@@ -1447,6 +1454,15 @@ void checkOverlay(QStringList& failures)
     key(Qt::Key_Y, Qt::ControlModifier);
     if (output().toImage() != original) failures << "Redo shortcut";
     key(Qt::Key_Z, Qt::ControlModifier);
+    const auto marked = output().toImage();
+    toggle->click();
+    checkTools(false);
+    overlay.grab().save("regression/toolbar-collapsed.png");
+    if (output().toImage() != marked) failures << "Collapsing toolbar changed annotations";
+    toggle->click();
+    checkTools(true);
+    overlay.grab().save("regression/toolbar-expanded.png");
+    if (output().toImage() != marked) failures << "Expanding toolbar changed annotations";
     key(Qt::Key_N);
     drag({151, 229}, {151, 229});
     drag({385, 175}, {385, 175});
