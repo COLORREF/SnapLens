@@ -123,6 +123,69 @@ void checkDrag(const ScreenShot& shot, Settings& settings, QStringList& failures
         failures << "released selection painted over a captured pixel";
 }
 
+void checkColorSwatch(const ScreenShot& shot, QStringList& failures)
+{
+    Settings settings(Settings::defaultsDict());
+    settings.crosshair_enabled = settings.coord_label_enabled = false;
+    settings.color_label_enabled = settings.color_swatch_enabled = true;
+    settings.color_label_bg_alpha = 100;
+    settings.color_label_text_color = "#f0f7ff";
+    settings.copy_color_key.clear();
+    settings.color_format_key.clear();
+    settings.magnifier_wheel_zoom = true;
+    settings.magnifier_size = 7;
+    const auto scale = shot.dpr();
+    const int width = qMax(1, qRound(scale));
+    int side = 0;
+    for (int zoom : {0, 6, 8, 10}) {
+        settings.magnifier_enabled = zoom != 0;
+        settings.magnifier_zoom = zoom;
+        settings.color_label_text_alpha = zoom == 10 ? 50 : 100;
+        QColor ink(settings.color_label_text_color);
+        ink.setAlphaF(settings.color_label_text_alpha / 100.);
+        QImage reference(1, 1, QImage::Format_RGB32);
+        reference.fill(background);
+        QPainter(&reference).fillRect(reference.rect(), ink);
+        const QRgb border = reference.pixel(0, 0);
+        SnipOverlay overlay(shot, {}, nullptr, &settings);
+        mouse(overlay, QEvent::MouseButtonPress, {12, 15});
+        for (int step = 0; step < 4; ++step) {
+            mouse(overlay, QEvent::MouseMove, QPointF(72, 56) + QPointF(step, -step) / scale);
+            const auto image = render(overlay);
+            // 色块是标签中最靠左的前景色。直接在成图中找左上角，不依赖标签定位逻辑。
+            QPoint origin(image.width(), 0);
+            for (int y = 0; y < image.height(); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                for (int x = 0; x < origin.x(); ++x) {
+                    if (row[x] == border) { origin = {x, y}; break; }
+                }
+            }
+            if (origin.x() == image.width()) {
+                failures << QString("Missing color swatch at DPR %1, zoom %2").arg(scale).arg(zoom);
+                return;
+            }
+            if (!side)
+                while (origin.y() + side < image.height() && image.pixel(origin.x(), origin.y() + side) == border) ++side;
+            if (scale == 1.5 && !zoom && !step)
+                image.copy(QRect(origin - QPoint(8, 5), QSize(260, side + 10))).save("regression/swatch-preview.png");
+            if (side <= 2 * width || !image.rect().contains(QRect(origin, QSize(side, side)).adjusted(-1, -1, 1, 1))) {
+                failures << "Invalid color swatch bounds";
+                return;
+            }
+            for (int y = -1; y <= side; ++y) {
+                for (int x = -1; x <= side; ++x) {
+                    const int edge = qMin(qMin(x, y), qMin(side - x - 1, side - y - 1));
+                    const auto expected = edge < 0 ? qRgb(0, 0, 0) : edge < width ? border : background.rgb();
+                    if (image.pixel(origin + QPoint(x, y)) == expected) continue;
+                    failures << QString("Uneven swatch at %1,%2 (DPR %3, zoom %4, step %5)")
+                        .arg(x).arg(y).arg(scale).arg(zoom).arg(step);
+                    return;
+                }
+            }
+        }
+    }
+}
+
 void checkGuideModes(const ScreenShot& shot, QStringList& failures)
 {
     Settings settings(Settings::defaultsDict());
@@ -175,6 +238,7 @@ void checkSelectionRendering(QStringList& failures)
         settings.crosshair_alpha = 50;
         checkDrag(shot, settings, failures);
         checkGuideModes(shot, failures);
+        checkColorSwatch(shot, failures);
     }
 
     ScreenShot tiny;
