@@ -19,6 +19,7 @@
 #include "ui/setup_wizard.h"
 #include "ui/snapkit.h"
 #include "capture/toolbar.h"
+#include "capture/overlay.h"
 #include "capture/snip_session.h"
 #include "ui/ela_widgets.h"
 
@@ -260,6 +261,86 @@ int checkOcrPaste()
     return 0;
 }
 
+// 在合成屏幕上走实际的选区、按钮和快捷键路径，不注册全局热键或读取桌面。
+int checkCaptureMenu()
+{
+    if (QGuiApplication::platformName() != "offscreen") return 1;
+    Settings settings(Settings::defaultsDict());
+    settings.setPersistenceEnabled(false);
+    settings.copy_color_key = "Ctrl+C";
+    ScreenShot shot;
+    shot.geometry = QRect(0, 0, 640, 360);
+    shot.pixmap = QPixmap(shot.geometry.size());
+    shot.pixmap.fill(Qt::darkGray);
+    using Capture::Destination;
+    QWidget host;
+    ImageInput ocr(&host, ImageInput::Mode::Single);
+    ImageInput translation(&host, ImageInput::Mode::Multiple);
+    if (ocr.captureDestination() != Destination::OcrPage
+        || translation.captureDestination() != Destination::TranslationPage) return 1;
+    ocr.setImage(shot.pixmap);
+    if (ocr.captureDestination() != Destination::ReplaceOcr) return 1;
+    for (auto* input : {&ocr, &translation}) {
+        input->setBusy(true);
+        if (input->captureDestination() != Destination::Clipboard) return 1;
+    }
+    const QList<QPair<Destination, QString>> cases{
+        {Destination::OcrPage, "本页识别"}, {Destination::ReplaceOcr, "替换并识别"},
+        {Destination::TranslationPage, "插入翻译页"}, {Destination::Clipboard, "复制截图"}};
+    for (const auto& [destination, label] : cases) {
+        const bool page = destination != Destination::Clipboard;
+        SnipOverlay overlay(shot, {}, nullptr, &settings);
+        overlay.setDestination(destination);
+        QStringList actions;
+        QObject::connect(&overlay, &SnipOverlay::actionChosen, &overlay,
+                         [&](const QString& action) { actions << action; });
+        QObject::connect(&overlay, &SnipOverlay::copyColorRequested, &overlay,
+                         [&](const QString&) { actions << "color"; });
+        QObject::connect(&overlay, &SnipOverlay::cancelled, &overlay, [&] { actions << "cancel"; });
+        auto mouse = [&](QEvent::Type type, QPoint pos) {
+            QMouseEvent event(type, pos, pos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(&overlay, &event);
+        };
+        auto key = [&](Qt::Key code, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            QKeyEvent event(QEvent::KeyPress, code, modifiers);
+            QApplication::sendEvent(&overlay, &event);
+        };
+        overlay.show();
+        key(Qt::Key_C, Qt::ControlModifier);
+        mouse(QEvent::MouseButtonPress, {8, 305});
+        mouse(QEvent::MouseButtonRelease, {110, 354});
+        auto* toolbar = overlay.findChild<SnipToolbar*>();
+        if (!toolbar || !toolbar->isVisible() || !overlay.rect().contains(toolbar->geometry())) {
+            qCritical("Capture toolbar missing or clipped for a small selection near the edge");
+            return 1;
+        }
+        auto* primary = toolbar->findChild<QPushButton*>("confirmCapture");
+        if (!primary || primary->text() != label || primary->accessibleName() != label) return 1;
+        QDir().mkpath("regression");
+        settle(toolbar, 120);
+        toolbar->grab().save(QString("regression/toolbar-%1.png").arg(int(destination)));
+        for (auto* button : toolbar->findChildren<QPushButton*>()) {
+            if (!button->isVisible() || !button->isEnabled() || button->toolTip().isEmpty()) return 1;
+            button->click();
+        }
+        key(Qt::Key_C, Qt::ControlModifier);
+        key(Qt::Key_S, Qt::ControlModifier);
+        key(Qt::Key_Return);
+        key(Qt::Key_Enter, Qt::KeypadModifier);
+        mouse(QEvent::MouseButtonDblClick, {45, 326});
+        key(Qt::Key_Escape);
+        const QString confirm = page ? "pick" : "copy";
+        QStringList expected{"color", "save", "pin", "translate", "ocr"};
+        if (page) expected << "copy";
+        expected << "cancel" << confirm << "copy" << "save" << confirm << confirm << confirm << "cancel";
+        if (actions != expected) {
+            qCritical() << "Unexpected capture actions" << actions << "expected" << expected;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // 通过截图工具栏所用的入口创建结果，使用本机模拟服务控制翻译完成的顺序。
 int checkCaptureResults()
 {
@@ -456,6 +537,7 @@ int checkTranslationPaste()
 
 std::optional<int> runUiChecks(QApplication& app)
 {
+    if (app.arguments().contains("--ui-smoke-capture-menu")) return checkCaptureMenu();
     if (app.arguments().contains("--ui-smoke-capture-results")) return checkCaptureResults();
     if (app.arguments().contains("--ui-smoke-ocr-paste")) return checkOcrPaste();
     if (app.arguments().contains("--ui-smoke-translation-paste")) return checkTranslationPaste();
