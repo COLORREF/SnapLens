@@ -4,11 +4,13 @@
 #include <QPointer>
 #include <QWidget>
 #include <array>
+#include <optional>
 
 class QHBoxLayout;
 class QToolButton;
 
 namespace Capture {
+class Editor;
 class WatermarkPopup;
 enum class Command { Undo, Redo, Delete, Clear };
 void drawEffectIcon(QPainter& painter, Tool tool, QPointF center, QColor ink);

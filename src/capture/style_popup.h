@@ -1,6 +1,6 @@
 #pragma once
 
-#include "editor.h"
+#include "mark.h"
 #include <QWidget>
 
 class QSlider;

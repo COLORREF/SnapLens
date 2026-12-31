@@ -42,26 +42,13 @@ void drawNumber(QPainter& p, const Mark& mark, qreal scale)
 
 namespace {
 
-void drawHighlight(QPainter& p, const Editor& editor, const QRect& frame)
+void drawHighlight(QPainter& p, const HighlightMask& mask, const QRect& frame)
 {
-    const int opacity = editor.highlightOpacity();
-    if (frame.isEmpty() || opacity <= 0) return;
-
-    // 先合并亮区，再给当前选区铺一次遮罩。全部移出选区时不压暗整张图。
-    QPainterPath lights;
-    lights.setFillRule(Qt::WindingFill);
-    for (const auto& mark : editor.marks()) {
-        if (mark.layer() != Layer::Highlight) continue;
-        const auto light = mark.highlightPath();
-        // 仅贴着选区外沿没有可导出的亮区像素，不能因此压暗整张截图。
-        if (light.boundingRect().intersects(frame) && light.intersects(QRectF(frame))) lights.addPath(light);
-    }
-    if (lights.isEmpty()) return;
     QPainterPath area;
     area.addRect(QRectF(frame));
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
-    p.fillPath(area.subtracted(lights), QColor(0, 0, 0, qRound(opacity * 255. / 100)));
+    p.fillPath(area.subtracted(mask.lights), QColor(0, 0, 0, qRound(mask.opacity * 255. / 100)));
     p.restore();
 }
 
@@ -157,59 +144,82 @@ void drawFill(QPainter& p, const Mark& mark)
     p.restore();
 }
 
-void drawMosaic(QPainter& p, const Editor& editor, const ScreenShot& shot, QRect box, int step)
+void drawMosaic(QPainter& p, const QImage& canvas, QPoint origin, const QRect& box, int step,
+                const QRegion& covered)
 {
     if (box.isEmpty()) return;
-    const QSize cells(qMax(1, box.width() / step), qMax(1, box.height() / step));
-    auto source = shot.pixmap.copy(box).toImage();
-    source.setDevicePixelRatio(1);
-    // 采样前应用填充，避免覆盖区域的原始像素混入相邻区块。
-    {
+    // 复制当前图层下方已经合成的像素。连续打码时不能从原始截图重新取样。
+    auto source = canvas.copy(box.translated(-origin));
+    const bool masked = covered.intersects(box);
+    if (masked) {
+        // 让上层实心遮挡下的像素在缩小时权重为零，既不泄露底图，也不引入后画的填充色。
+        source.convertTo(QImage::Format_ARGB32_Premultiplied);
         QPainter mask(&source);
-        mask.translate(-box.topLeft());
-        for (const auto& mark : editor.marks())
-            if (mark.layer() == Layer::Fill && mark.bounds(shot.dpr()).intersects(box)) drawFill(mask, mark);
+        mask.setCompositionMode(QPainter::CompositionMode_Clear);
+        mask.setClipRegion(covered.translated(-box.topLeft()));
+        mask.fillRect(source.rect(), Qt::transparent);
     }
-    const auto blocks = source.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const QSize cells(qMax(1, box.width() / step), qMax(1, box.height() / step));
+    auto blocks = source.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    // 将剩余样本的平均色恢复为不透明色块，不能透出未打码的内容。
+    if (masked) blocks.convertTo(QImage::Format_RGB32);
     p.drawImage(box, blocks, blocks.rect());
 }
 
-enum class LayerUse { Preview, Output };
-
-void composite(QPainter& p, const Editor& editor, const ScreenShot& shot, const QRect& frame, LayerUse use)
+void composite(QPainter& p, const LayerStack& layers, const QRect& frame, qreal scale,
+               const QImage& canvas = {}, QPoint origin = {})
 {
-    const auto* watermark = editor.watermark();
-    if (editor.marks().isEmpty() && !watermark) return;
-    p.save();
-    // 预览绘制整个屏幕的标注，框外统一由选区蒙层压暗。只有成图按当前选区裁剪。
-    if (use == LayerUse::Output) p.setClipRect(frame, Qt::IntersectClip);
-    // 高亮只压暗截图底图，普通标注和隐私遮挡仍按原有顺序覆盖其上。
-    drawHighlight(p, editor, frame);
-    for (const auto& mark : editor.marks()) {
-        if (mark.layer() != Layer::Annotation) continue;
-        p.save();
-        drawMark(p, mark, shot.dpr());
-        p.restore();
-    }
-    if (watermark) drawWatermark(p, *watermark, frame, shot.dpr());
-    p.setRenderHint(QPainter::Antialiasing, false);
-    p.setRenderHint(QPainter::SmoothPixmapTransform, false);
-    for (const auto& mark : editor.marks()) {
-        if (mark.layer() != Layer::Mosaic) continue;
-        const auto box = mark.bounds(shot.dpr()).intersected(shot.pixmap.rect());
-        const int step = mark.width(shot.dpr());
-        // 预览保留框外马赛克。框内按导出范围独立采样，避免框外颜色混入结果。
-        if (use == LayerUse::Preview && !frame.contains(box)) {
+    const auto mask = layers.highlightMask(frame);
+    for (int depth = 0; depth < layers.count(); ++depth) {
+        const auto layer = layers.at(depth);
+        switch (layer.kind) {
+        case LayerKind::Annotation:
             p.save();
-            p.setClipRegion(QRegion(box).subtracted(frame), Qt::IntersectClip);
-            drawMosaic(p, editor, shot, box, step);
+            drawMark(p, layers.marks().at(layer.markIndex), scale);
             p.restore();
+            break;
+        case LayerKind::Fill:
+            drawFill(p, layers.marks().at(layer.markIndex));
+            break;
+        case LayerKind::Highlight:
+            if (depth == mask.depth) drawHighlight(p, mask, frame);
+            break;
+        case LayerKind::Watermark:
+            drawWatermark(p, *layers.watermark(), frame, scale);
+            break;
+        case LayerKind::Mosaic: {
+            Q_ASSERT(!canvas.isNull());
+            const auto& mark = layers.marks().at(layer.markIndex);
+            const auto box = mark.bounds(scale).intersected(QRect(origin, canvas.size()));
+            if (box.isEmpty()) break;
+            const auto covered = layers.fillsAbove(depth, box);
+            const int step = mark.width(scale);
+            // 框外预览只回写框外。框内区域再独立采样，和导出时的边界一致。
+            if (!frame.contains(box)) {
+                p.save();
+                p.setClipRegion(QRegion(box).subtracted(frame), Qt::IntersectClip);
+                drawMosaic(p, canvas, origin, box, step, covered);
+                p.restore();
+            }
+            drawMosaic(p, canvas, origin, box.intersected(frame), step, covered);
+            break;
         }
-        drawMosaic(p, editor, shot, box.intersected(frame), step);
+        }
     }
-    for (const auto& mark : editor.marks())
-        if (mark.layer() == Layer::Fill) drawFill(p, mark);
-    p.restore();
+}
+
+QImage renderLayers(const LayerStack& layers, const ScreenShot& shot, const QRect& frame, const QRect& bounds)
+{
+    auto canvas = shot.pixmap.toImage();
+    if (bounds != canvas.rect()) canvas = canvas.copy(bounds);
+    if (canvas.isNull()) return {};
+    canvas.setDevicePixelRatio(1);
+    QPainter painter(&canvas);
+    painter.translate(-bounds.topLeft());
+
+    composite(painter, layers, frame, shot.dpr(), canvas, bounds.topLeft());
+    painter.end();
+    return canvas;
 }
 
 void drawFrameGrips(QPainter& painter, const QRect& crop, const ScreenShot& shot)
@@ -235,9 +245,19 @@ void markGrip(QPainter& painter, QPoint point, qreal scale)
 }
 } // namespace
 
-void drawAnnotationLayer(QPainter& p, const Editor& editor, const ScreenShot& shot, const QRect& frame)
+void drawEditorScene(QPainter& p, const LayerStack& layers, const ScreenShot& shot, const QRect& frame)
 {
-    composite(p, editor, shot, frame, LayerUse::Preview);
+    const auto screen = shot.pixmap.rect();
+    // 普通绘制直接写入窗口。只有需要读取下层像素的马赛克才分配工作画布。
+    for (const auto& mark : layers.marks()) {
+        if (mark.kind() == LayerKind::Mosaic) {
+            const auto scene = renderLayers(layers, shot, frame, screen);
+            p.drawImage(screen, scene, scene.rect());
+            return;
+        }
+    }
+    p.drawPixmap(screen, shot.pixmap, screen);
+    composite(p, layers, frame, shot.dpr());
 }
 
 void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, bool selecting)
@@ -281,13 +301,8 @@ QPixmap renderImage(const Editor& editor, const ScreenShot& shot)
 {
     const auto crop = editor.crop().intersected(shot.pixmap.rect());
     if (crop.isEmpty()) return {};
-    QPixmap result = shot.pixmap.copy(crop);
-    if (!editor.marks().isEmpty() || editor.watermark()) {
-        result.setDevicePixelRatio(1);
-        QPainter painter(&result);
-        painter.translate(-crop.topLeft());
-        composite(painter, editor, shot, crop, LayerUse::Output);
-    }
+    auto result = editor.layers().count() == 0 ? shot.pixmap.copy(crop)
+        : QPixmap::fromImage(renderLayers(editor.layers(), shot, crop, crop));
     result.setDevicePixelRatio(shot.dpr());
     return result;
 }

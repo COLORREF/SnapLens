@@ -1,4 +1,5 @@
 #include "edit_bar.h"
+#include "editor.h"
 #include "watermark_popup.h"
 #include "ui/ela_widgets.h"
 #include "ui/theme/theme.h"

@@ -31,7 +31,7 @@ void drawOutsideMask(QPainter& p, const Editor& editor, const QRect& screen, con
     lights.setFillRule(Qt::WindingFill);
     if (opacity > 0) {
         for (const auto& mark : editor.marks()) {
-            if (mark.layer() == Layer::Highlight && !frame.contains(dragBounds(mark.start, mark.end)))
+            if (mark.kind() == LayerKind::Highlight && !frame.contains(dragBounds(mark.start, mark.end)))
                 lights.addPath(mark.highlightPath());
         }
     }
@@ -84,8 +84,7 @@ void drawSelection(QPainter& painter, const ScreenShot& shot, const Editor& edit
     painter.save();
     painter.scale(1.0 / shot.dpr(), 1.0 / shot.dpr());
     const QRect screen = shot.pixmap.rect();
-    painter.drawPixmap(screen, shot.pixmap, screen);
-    drawAnnotationLayer(painter, editor, shot, frame);
+    drawEditorScene(painter, editor.layers(), shot, frame);
     drawOutsideMask(painter, editor, screen, frame);
     drawCrosshair(painter, screen, cross, style);
     // frame 就是输出的像素矩形。描边只画在它外面，贴屏部分由绘图设备裁掉。
