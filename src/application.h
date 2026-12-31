@@ -10,6 +10,7 @@
 
 #include <QApplication>
 #include "capture/capture_destination.h"
+#include "capture/screen_capture.h"
 #include <QObject>
 #include <QList>
 #include <QPixmap>
@@ -50,7 +51,7 @@ private slots:
 
 private:
     void initAfterSettings();
-    void startSnip(ImageInput* target = nullptr);
+    void startSnip(ImageInput* target = nullptr, bool repeat = false);
 
     /** @brief 幂等退出：关闭工具窗口、请求取消任务、释放热键后退出事件循环。 */
     void shutdown();
@@ -74,6 +75,7 @@ private:
     NotifyManager *_notifyManager = nullptr;
     CaptureOptions *m_captureOptions = nullptr;
     TrayIcon *m_tray = nullptr;
+    CaptureArea m_previousArea;
     IHotkeyProvider *m_hotkey = nullptr;
     MainWindow *m_mainWindow = nullptr;
 

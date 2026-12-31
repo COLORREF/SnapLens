@@ -25,6 +25,9 @@ TrayIcon::TrayIcon(CaptureOptions* options, QObject* parent)
 
     auto* snip = fluentMenu->addElaIconAction(ElaIconType::CameraViewfinder, "截图");
     connect(snip, &QAction::triggered, this, &TrayIcon::snipRequested);
+    m_repeatAction = fluentMenu->addElaIconAction(ElaIconType::CropSimple, "重新截取上次区域");
+    setRepeatAvailable(false);
+    connect(m_repeatAction, &QAction::triggered, this, &TrayIcon::repeatRequested);
     m_menu->addAction(options->hideAction());
     auto refresh = [this, options, snip] {
         snip->setText("截图\t" + options->shortcut());

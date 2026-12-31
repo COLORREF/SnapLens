@@ -94,6 +94,7 @@ void AppController::initAfterSettings()
     _notifyManager->setTray(m_tray);
 
     connect(m_tray, &TrayIcon::snipRequested, this, [this] { startSnip(); });
+    connect(m_tray, &TrayIcon::repeatRequested, this, [this] { startSnip(nullptr, true); });
     connect(m_tray, &TrayIcon::settingsRequested, this, &AppController::openSettings);
     connect(m_tray, &TrayIcon::quitRequested, this, &AppController::quitApp);
     connect(m_tray, &TrayIcon::modeSwitchRequested, this, &AppController::switchMode);
@@ -115,7 +116,7 @@ void AppController::initAfterSettings()
     }
 }
 
-void AppController::startSnip(ImageInput* target)
+void AppController::startSnip(ImageInput* target, bool repeat)
 {
     if (_session || m_shuttingDown) {
         SNAP_LOG_DEBUG("startSnip: session already active, ignoring");
@@ -128,6 +129,10 @@ void AppController::startSnip(ImageInput* target)
     _session = session;
     const auto destination = target ? target->captureDestination() : Capture::Destination::Standard;
     if (target) connect(session, &SnipSession::imagePicked, target, &ImageInput::setImage);
+    connect(session, &SnipSession::regionConfirmed, this, [this](const CaptureArea& area) {
+        m_previousArea = area;
+        m_tray->setRepeatAvailable(true);
+    });
     connect(session, &SnipSession::outputRequested, this, &AppController::onOutput);
     connect(session, &SnipSession::pinRequested, this, &AppController::onPin);
     connect(session, &SnipSession::translateRequested, m_results, &CaptureResults::showTranslation);
@@ -137,7 +142,7 @@ void AppController::startSnip(ImageInput* target)
         session->deleteLater();
     });
     session->prepareWindows(m_mainWindow, m_results->windows());
-    if (!session->start(destination))
+    if (!session->start(destination, m_previousArea, repeat))
         _notifyManager->notify("capture_fail", "SnapLens", "屏幕抓取失败，请重试。");
 }
 

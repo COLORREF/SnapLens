@@ -36,9 +36,9 @@ void CaptureResults::showOcr(const QPixmap& image)
     open({Tool::Ocr, image, ++m_sequence});
 }
 
-void CaptureResults::showTranslation(const QPixmap& image)
+void CaptureResults::showTranslation(const QPixmap& image, bool redacted)
 {
-    open({Tool::Translation, image, ++m_sequence});
+    open({Tool::Translation, image, ++m_sequence, redacted});
 }
 
 void CaptureResults::open(const Capture& capture, bool resumed)
@@ -63,8 +63,10 @@ void CaptureResults::open(const Capture& capture, bool resumed)
         showWindow(new OcrWindow(capture.image, m_settings, m_notify), capture.number);
     } else {
         // 补齐配置后只恢复草稿，避免将积压的截图自动发送给新配置的服务。
-        const bool automatic = !resumed && !m_settings->ai_confirm_before_translate;
+        const bool automatic = !resumed && !capture.redacted && !m_settings->ai_confirm_before_translate;
         auto* window = new TranslateWindow(capture.image, m_settings, automatic, m_notify);
+        if (capture.redacted)
+            window->setWindowTitle(window->windowTitle() + " · 已保留遮挡，请核对后翻译");
         connect(window, &TranslateWindow::settingsRequested, this, &CaptureResults::settingsRequested);
         showWindow(window, capture.number);
     }

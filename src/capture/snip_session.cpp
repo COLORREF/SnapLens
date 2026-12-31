@@ -58,7 +58,7 @@ void SnipSession::prepareWindows(QWidget* toolbox, const QList<QWidget*>& result
         DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
 }
 
-bool SnipSession::start(Capture::Destination destination)
+bool SnipSession::start(Capture::Destination destination, const CaptureArea& previous, bool repeat)
 {
     if (m_closed || m_desktop) return false;
     m_desktop = std::make_unique<CapturedDesktop>();
@@ -82,8 +82,10 @@ bool SnipSession::start(Capture::Destination destination)
     auto* modal = QApplication::activeModalWidget();
     if (modal) connect(modal, &QObject::destroyed, this, &SnipSession::close);
     const auto plan = Capture::Plan::fromSettings(destination, *m_settings);
+    SnipOverlay* last = nullptr;
     for (const auto &shot : m_desktop->shots) {
         auto *overlay = new SnipOverlay(shot, windows, m_cursorProvider, m_settings, modal);
+        if (previous.matches(shot)) last = overlay;
         overlay->setPlan(plan);
         connect(overlay, &SnipOverlay::selectionStarted,
                 this, &SnipSession::onSelectionStarted);
@@ -102,13 +104,24 @@ bool SnipSession::start(Capture::Destination destination)
         });
     }
 
-    for (auto *overlay : m_overlays)
+    const auto restore = [this, last, pixels = previous.pixels] {
+        if (m_closed || !last || m_activeOverlay) return;
+        last->raise();
+        last->activateWindow();
+        last->setFocus();
+        last->grabKeyboard();
+        last->restoreSelection(pixels);
+    };
+    for (auto *overlay : m_overlays) {
+        overlay->setCanRepeat(last != nullptr);
+        connect(overlay, &SnipOverlay::repeatRequested, this, restore);
         overlay->show();
+    }
 
     // 覆盖层失焦时也能取消。若 Esc 已被占用，仍由覆盖层处理按键。
     m_cancelProvider = createHotkeyProvider(this);
     connect(m_cancelProvider, &IHotkeyProvider::triggered, this, [this] {
-        if (!m_activeOverlay || !m_activeOverlay->dismissMenu()) close();
+        if (!m_activeOverlay || !m_activeOverlay->escapeEdit()) close();
     }, Qt::QueuedConnection);
     m_cancelProvider->start("Esc");
 
@@ -123,10 +136,14 @@ bool SnipSession::start(Capture::Destination destination)
         if (QRect(item->m_shot.geometry.topLeft(), item->m_shot.pixmap.size()).contains(x, y))
             active = item;
     }
-    active->raise();
-    active->activateWindow();
-    active->setFocus();
-    active->grabKeyboard();
+    if (repeat && last) {
+        restore();
+    } else {
+        active->raise();
+        active->activateWindow();
+        active->setFocus();
+        active->grabKeyboard();
+    }
 
     SNAP_LOG_DEBUG(QStringLiteral("SnipSession started with %1 overlay(s)").arg(m_overlays.size()));
     return true;
@@ -149,7 +166,7 @@ void SnipSession::onSelectionStarted(SnipOverlay *overlay)
     }
 }
 
-void SnipSession::onRegionSelected(SnipOverlay *overlay, QRect rect)
+void SnipSession::onRegionSelected(SnipOverlay *overlay, QRect)
 {
     for (auto *other : m_overlays) {
         if (other != overlay) {
@@ -159,7 +176,6 @@ void SnipSession::onRegionSelected(SnipOverlay *overlay, QRect rect)
     }
     m_clipProvider->release();
     m_activeOverlay = overlay;
-    m_activeRect = rect;
 }
 
 void SnipSession::onAction(Capture::Actions actions)
@@ -171,16 +187,22 @@ void SnipSession::onAction(Capture::Actions actions)
         return;
     }
 
-    // 先裁剪，再关闭覆盖层，最后执行动作
-    QPixmap pixmap = m_desktop->crop(m_activeOverlay->m_shot, m_activeRect);
+    // 一次确认可以同时送入功能页和导出。两份图都已在像素上应用遮挡。
+    const auto images = m_activeOverlay->images(actions);
+    const auto& shot = m_activeOverlay->m_shot;
+    if (!images.recognition.isNull() || !images.output.isNull())
+        emit regionConfirmed({shot.screen, shot.pixmap.size(), shot.dpr(), m_activeOverlay->selectionPixels()});
     close();
 
-    if (pixmap.isNull()) return;
-    if (actions.testFlag(Action::Pick)) emit imagePicked(pixmap);
-    if (actions & (Action::Copy | Action::Save | Action::SaveAs)) emit outputRequested(pixmap, actions);
-    if (actions == Action::Pin) emit pinRequested(pixmap);
-    if (actions == Action::Translate) emit translateRequested(pixmap);
-    if (actions == Action::Ocr) emit ocrRequested(pixmap);
+    if (!images.recognition.isNull()) {
+        if (actions.testFlag(Action::Pick)) emit imagePicked(images.recognition);
+        if (actions == Action::Translate) emit translateRequested(images.recognition, images.redacted);
+        if (actions == Action::Ocr) emit ocrRequested(images.recognition);
+    }
+    if (!images.output.isNull()) {
+        if (actions == Action::Pin) emit pinRequested(images.output);
+        else emit outputRequested(images.output, actions);
+    }
 }
 
 // ============================================================================

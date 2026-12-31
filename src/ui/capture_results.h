@@ -25,7 +25,7 @@ public:
     ~CaptureResults() override;
 
     void showOcr(const QPixmap& image);
-    void showTranslation(const QPixmap& image);
+    void showTranslation(const QPixmap& image, bool redacted = false);
     void refreshSettings();
     bool isBusy() const;
     QList<QWidget*> windows() const;
@@ -40,6 +40,7 @@ private:
         Tool tool;
         QPixmap image;
         quint64 number;
+        bool redacted = false;
     };
     void open(const Capture& capture, bool resumed = false);
     void showWindow(CaptureResultWindow* window, quint64 number);

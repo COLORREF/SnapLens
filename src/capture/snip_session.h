@@ -2,6 +2,7 @@
 #define SNAPLENS_CAPTURE_SNIP_SESSION_H
 
 #include "capture_destination.h"
+#include "screen_capture.h"
 
 #include <QObject>
 #include <QRect>
@@ -9,7 +10,6 @@
 #include <QVector>
 #include <memory>
 
-class CapturedDesktop;
 class SnipOverlay;
 class IHotkeyProvider;
 class IClipCursorProvider;
@@ -31,7 +31,8 @@ public:
     /// 抓屏前按偏好临时隐藏工具窗口，结束会话时自动恢复。
     void prepareWindows(QWidget* toolbox, const QList<QWidget*>& results = {});
     /** @brief 抓取桌面并显示覆盖层；失败时结束会话并返回 false。 */
-    bool start(Capture::Destination destination = Capture::Destination::Standard);
+    bool start(Capture::Destination destination = Capture::Destination::Standard,
+               const CaptureArea& previous = {}, bool repeat = false);
     /** @brief 幂等释放覆盖层和系统输入约束，并发送 finished。 */
     void close();
 
@@ -40,7 +41,8 @@ signals:
     void outputRequested(const QPixmap& image, Capture::Actions actions);
     void pinRequested(const QPixmap& image);
     void imagePicked(const QPixmap& image);
-    void translateRequested(const QPixmap& image);
+    void translateRequested(const QPixmap& image, bool redacted);
+    void regionConfirmed(const CaptureArea& area);
     void ocrRequested(const QPixmap& image);
 
 private slots:
@@ -54,7 +56,6 @@ private:
     std::unique_ptr<CapturedDesktop> m_desktop;
     QVector<SnipOverlay *>   m_overlays;
     SnipOverlay             *m_activeOverlay = nullptr;
-    QRect                    m_activeRect;
     bool                     m_closed = false;
 
     IHotkeyProvider         *m_cancelProvider = nullptr;
