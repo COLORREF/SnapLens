@@ -382,7 +382,8 @@ private:
         p.setPen(Qt::white);
         p.drawText(QRect(margin, y, inner, 21), Qt::AlignVCenter, sizeTitle(m_tool));
         p.setPen(accent);
-        p.drawText(QRect(margin, y, inner, 21), Qt::AlignRight | Qt::AlignVCenter, QString("%1 px").arg(size));
+        const auto value = m_tool == Tool::Mosaic && size == 1 ? QString("1 · 轻微") : QString("%1 px").arg(size);
+        p.drawText(QRect(margin, y, inner, 21), Qt::AlignRight | Qt::AlignVCenter, value);
         const QRect area(margin, y + 23, inner, m_slider->y() - y - 24);
         p.setClipRect(area);
         if (m_tool == Tool::Mosaic) {

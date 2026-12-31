@@ -104,7 +104,7 @@ SizeRange sizeRange(Tool tool)
     switch (tool) {
     case Tool::Text: case Tool::Number: return {10, 22, 64};
     case Tool::Marker: return {4, 22, 48};
-    case Tool::Mosaic: return {4, 14, 48};
+    case Tool::Mosaic: return {1, 14, 48};
     default: return {1, 3, 32};
     }
 }

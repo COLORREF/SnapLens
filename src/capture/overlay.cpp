@@ -407,7 +407,7 @@ void SnipOverlay::paintEvent(QPaintEvent * /*event*/)
                        m_state == Selected ? selectionPixels() : dragPixels();
 
     Capture::drawSelection(painter, m_shot, m_editor, crop, cross, m_crosshair);
-    if (m_state == Selected && !m_text && (!m_editor.busy() || m_editor.adjustingCrop() || m_editor.adjustingSegment()))
+    if (m_state == Selected && !m_text)
         Capture::drawEditorGrips(painter, m_editor, m_shot, m_toolbar->editBar()->tool() == Capture::Tool::Select);
     if (m_state != Idle && !crop.isEmpty())
         drawSizeLabel(painter, crop, cross);
