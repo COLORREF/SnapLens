@@ -1,5 +1,6 @@
 #pragma once
 
+#include "wheel_steps.h"
 #include <QSlider>
 
 namespace SnapUi {
@@ -15,7 +16,7 @@ protected:
     void hideEvent(QHideEvent* event) override;
 
 private:
-    int m_wheelRemainder = 0;
+    WheelSteps m_wheel;
 };
 
 } // namespace SnapUi
