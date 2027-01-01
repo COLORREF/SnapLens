@@ -2,6 +2,7 @@
 #include "settings.h"
 #include <QClipboard>
 #include <QDir>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QPixmap>
@@ -51,6 +52,27 @@ QString Plan::description(const QString& separator) const
     return label();
 }
 
+QString suggestFileName(const QString& directory, const QString& format)
+{
+    const QDir dir(directory);
+    const QString name = QDateTime::currentDateTime().toString("'SnapLens_'yyyyMMdd_HHmmss");
+    QString path = dir.filePath(name + "." + format);
+    for (int n = 2; QFileInfo::exists(path); ++n)
+        path = dir.filePath(QString("%1_%2.%3").arg(name).arg(n).arg(format));
+    return path;
+}
+
+bool saveImage(const QPixmap& image, const QString& fileName)
+{
+    const QFileInfo info(fileName);
+    const QString format = info.suffix().toLower();
+    if (image.isNull() || format.isEmpty()) return false;
+    if (!QDir().mkpath(info.absolutePath())) return false;
+    QSaveFile file(fileName);
+    return file.open(QIODevice::WriteOnly)
+        && image.save(&file, format.toLatin1().constData()) && file.commit();
+}
+
 bool writeOutput(const QPixmap& image, Actions actions, const QString& fileName)
 {
     if (image.isNull()) return false;
@@ -59,10 +81,7 @@ bool writeOutput(const QPixmap& image, Actions actions, const QString& fileName)
     const QFileInfo info(fileName);
     const QString format = info.suffix().toLower();
     if (!QStringList{"png", "jpg", "jpeg", "bmp"}.contains(format)) return false;
-    if (!QDir().mkpath(info.absolutePath())) return false;
-    QSaveFile file(fileName);
-    return file.open(QIODevice::WriteOnly)
-        && image.save(&file, format.toLatin1().constData()) && file.commit();
+    return saveImage(image, fileName);
 }
 
 } // namespace Capture

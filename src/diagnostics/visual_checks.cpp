@@ -292,6 +292,12 @@ int checkCaptureMenu()
     if (!files.isValid()) return 1;
     auto* clipboard = QGuiApplication::clipboard();
     const auto source = shot.pixmap.toImage().convertToFormat(QImage::Format_RGB32);
+    const auto suggested = Capture::suggestFileName(files.path(), "png");
+    if (!QFileInfo(suggested).fileName().startsWith("SnapLens_")
+        || !Capture::saveImage(shot.pixmap, suggested)
+        || QImage(suggested).convertToFormat(QImage::Format_RGB32) != source
+        || Capture::suggestFileName(files.path(), "png") == suggested
+        || Capture::saveImage(shot.pixmap, files.filePath("bad.unknown"))) return 1;
     const QList<Actions> outputs{Action::Pick, Action::Copy, Action::Save, Action::SaveAs,
                                  both, Action::Pick | both};
     for (auto actions : outputs) {

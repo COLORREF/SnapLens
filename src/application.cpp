@@ -20,10 +20,7 @@
 #include "platform/platform_factory.h"
 #include "log/log_manager.h"
 
-#include <QDir>
 #include <QKeySequence>
-#include <QStandardPaths>
-#include <QDateTime>
 #include <QFileInfo>
 #include <QFileDialog>
 
@@ -150,7 +147,7 @@ void AppController::onOutput(const QPixmap& pixmap, Capture::Actions actions)
 {
     const auto format = _settings->save_format;
     const bool save = actions.testFlag(Capture::Action::Save) || actions == Capture::Action::SaveAs;
-    QString fileName = save ? generateFileName(format) : QString();
+    QString fileName = save ? Capture::suggestFileName(_settings->save_dir, format) : QString();
     if (actions == Capture::Action::SaveAs) {
         QFileDialog dialog(QApplication::activeModalWidget(), "另存截图", _settings->save_dir);
         dialog.setAcceptMode(QFileDialog::AcceptSave);
@@ -281,21 +278,4 @@ void AppController::shutdown()
 
 
     _app->quit();
-}
-
-QString AppController::generateFileName(const QString& format) const
-{
-    QString dir = _settings->save_dir;
-    QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
-    QString baseName = QString("SnapLens_%1").arg(timestamp);
-
-    QString path = QDir(dir).filePath(baseName + "." + format);
-    if (!QFileInfo::exists(path)) return path;
-
-    // Avoid overwriting: append _2, _3, ...
-    for (int i = 2; i < 1000; ++i) {
-        path = QDir(dir).filePath(QString("%1_%2.%3").arg(baseName).arg(i).arg(format));
-        if (!QFileInfo::exists(path)) return path;
-    }
-    return path;
 }

@@ -13,8 +13,7 @@
 #include <QFileDialog>
 #include <QClipboard>
 #include <QApplication>
-#include <QDateTime>
-#include <QDir>
+#include "capture/capture_destination.h"
 #include "widgets/pin_close_button.h"
 #include <QGuiApplication>
 #include <QScreen>
@@ -172,11 +171,9 @@ void PinWindow::keyPressEvent(QKeyEvent* event)
 
 void PinWindow::saveAs()
 {
-    QString defaultPath = QDir(m_saveDir).filePath(
-        "SnapLens_" + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss") + ".png");
-    QString path = QFileDialog::getSaveFileName(
+    const auto defaultPath = Capture::suggestFileName(m_saveDir, "png");
+    const auto path = QFileDialog::getSaveFileName(
         this, "另存为", defaultPath, "PNG 图片 (*.png);;JPEG 图片 (*.jpg)");
-    if (!path.isEmpty()) {
-        m_pixmap.save(path);
-    }
+    if (!path.isEmpty() && !Capture::saveImage(m_pixmap, path))
+        SNAP_LOG_ERROR("钉图保存失败: " + path);
 }

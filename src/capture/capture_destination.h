@@ -27,6 +27,9 @@ struct Plan {
     QString description(const QString& separator = QStringLiteral("，同时")) const;
 };
 
+QString suggestFileName(const QString& directory, const QString& format);
+bool saveImage(const QPixmap& image, const QString& path);
+
 /// 同一张原图可同时复制和保存。写入失败不撤销已经完成的复制。
 bool writeOutput(const QPixmap& image, Actions actions, const QString& fileName);
 

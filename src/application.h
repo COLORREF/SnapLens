@@ -66,8 +66,6 @@ private:
 
     void onPin(const QPixmap &pixmap);
 
-    QString generateFileName(const QString &format) const;
-
 private:
     QApplication *_app;
     SnipSession *_session = nullptr; // 进行中的截图会话（同时只允许有一个）
