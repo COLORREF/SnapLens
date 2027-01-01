@@ -109,6 +109,8 @@ int runRegressionChecks(QApplication& app)
         else qInfo() << "AI provider checks passed";
         return failures.isEmpty() ? 0 : 1;
     }
+    // 桌面回归仍默认执行。离屏任务只跳过真实抓屏、窗口枚举和全局热键。
+    const bool desktop = !app.arguments().contains("--no-desktop");
     Settings settings(Settings::defaultsDict());
     settings.setPersistenceEnabled(false);
     NotifyManager notify;
@@ -200,7 +202,7 @@ int runRegressionChecks(QApplication& app)
     check(tray.toolTip().contains(settings.hotkey) &&
           tray.contextMenu()->actions().first()->text().contains(settings.hotkey), "tray shortcut stale");
     settings.hotkey = originalKey;
-    {
+    if (desktop) {
         SnipSession session(&settings);
         session.prepareWindows(&window);
         check(session.start(Capture::Destination::OcrPage), "main window capture did not start");
@@ -217,7 +219,7 @@ int runRegressionChecks(QApplication& app)
     settle(400);
     window.grab().save(output + "/settings.png");
     check(window.settingsView()->pageCount() == 8, "settings categories missing");
-    checkPopupCapture(window, failures);
+    if (desktop) checkPopupCapture(window, failures);
     checkSelectionRendering(failures);
     window.settingsView()->selectCategory("general");
 
@@ -497,7 +499,7 @@ int runRegressionChecks(QApplication& app)
     check(!disk.save(), "failed settings save reported success");
 
     // 使用未绑定的功能键测试热键注册、冲突、注销和重新注册。
-    {
+    if (desktop) {
         Win32HotkeyProvider first, second;
         check(!first.start("Ctrl+X, Ctrl+Y"), "multi-stroke global shortcut accepted");
         const QString key = "Ctrl+Alt+Shift+F23";
@@ -734,7 +736,7 @@ int runRegressionChecks(QApplication& app)
         }
     }
 
-    {
+    if (desktop) {
         // 比较实际抓屏像素，半透明的退场动画也会令检查失败。
         CaptureTestPanel background(QColor(0x1f, 0x57, 0xdd));
         CaptureTestPanel cover(QColor(0xdd, 0x57, 0x1f));
@@ -789,39 +791,41 @@ int runRegressionChecks(QApplication& app)
         settle();
     }
 
-    for (bool pick : {false, true}) {
-        SnipSession session(&settings);
-        int finished = 0;
-        QObject::connect(&session, &SnipSession::finished, &window, [&] { ++finished; });
-        QPixmap copied;
-        QObject::connect(&session, &SnipSession::outputRequested, &window,
-                         [&](const QPixmap& image, Capture::Actions actions) {
-                             if (actions == Capture::Action::Copy) copied = image;
-                         });
-        QPixmap picked;
-        QObject::connect(&session, &SnipSession::imagePicked, &window,
-                         [&](const QPixmap& image) { picked = image; });
-        check(session.start(pick ? Capture::Destination::TranslationPage : Capture::Destination::Standard),
-              "screen capture session could not start");
-        auto* overlay = qobject_cast<SnipOverlay*>(QWidget::keyboardGrabber());
-        if (overlay) {
-            const QRect region(30, 40, 120, 80);
-            const auto expected = overlay->shot().pixelRect(region).size();
-            QMouseEvent press(QEvent::MouseButtonPress, region.topLeft(), region.topLeft(),
-                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-            QMouseEvent release(QEvent::MouseButtonRelease, region.bottomRight(), region.bottomRight(),
-                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-            QKeyEvent copy(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
-            QApplication::sendEvent(overlay, &press);
-            QApplication::sendEvent(overlay, &release);
-            QApplication::sendEvent(overlay, &copy);
-            check((pick ? picked : copied).size() == expected, "desktop action cropped wrong pixels");
-            check((pick ? copied : picked).isNull(), "page capture and clipboard actions overlapped");
+    if (desktop) {
+        for (bool pick : {false, true}) {
+            SnipSession session(&settings);
+            int finished = 0;
+            QObject::connect(&session, &SnipSession::finished, &window, [&] { ++finished; });
+            QPixmap copied;
+            QObject::connect(&session, &SnipSession::outputRequested, &window,
+                             [&](const QPixmap& image, Capture::Actions actions) {
+                                 if (actions == Capture::Action::Copy) copied = image;
+                             });
+            QPixmap picked;
+            QObject::connect(&session, &SnipSession::imagePicked, &window,
+                             [&](const QPixmap& image) { picked = image; });
+            check(session.start(pick ? Capture::Destination::TranslationPage : Capture::Destination::Standard),
+                  "screen capture session could not start");
+            auto* overlay = qobject_cast<SnipOverlay*>(QWidget::keyboardGrabber());
+            if (overlay) {
+                const QRect region(30, 40, 120, 80);
+                const auto expected = overlay->shot().pixelRect(region).size();
+                QMouseEvent press(QEvent::MouseButtonPress, region.topLeft(), region.topLeft(),
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent release(QEvent::MouseButtonRelease, region.bottomRight(), region.bottomRight(),
+                                    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QKeyEvent copy(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QApplication::sendEvent(overlay, &press);
+                QApplication::sendEvent(overlay, &release);
+                QApplication::sendEvent(overlay, &copy);
+                check((pick ? picked : copied).size() == expected, "desktop action cropped wrong pixels");
+                check((pick ? copied : picked).isNull(), "page capture and clipboard actions overlapped");
+            }
+            check(!(pick ? picked : copied).isNull() && finished == 1, "capture did not finish session");
+            session.close();
+            session.close();
+            check(finished == 1, "capture close must finish exactly once");
         }
-        check(!(pick ? picked : copied).isNull() && finished == 1, "capture did not finish session");
-        session.close();
-        session.close();
-        check(finished == 1, "capture close must finish exactly once");
     }
 
     // Exercise both encoder and decoder with the OCR SDK linked into this process.
