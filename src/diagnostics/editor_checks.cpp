@@ -18,6 +18,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QSlider>
 #include <QSpinBox>
@@ -1085,10 +1086,10 @@ void checkRedaction(QStringList& failures)
     }
 }
 
-ScreenShot sample()
+ScreenShot sample(int height = 650)
 {
     ScreenShot shot;
-    shot.geometry = QRect(0, 0, 960, 650);
+    shot.geometry = QRect(0, 0, 960, height);
     shot.pixmap = QPixmap(shot.geometry.size());
     shot.pixmap.fill(QColor("#e4edf8"));
     QPainter p(&shot.pixmap);
@@ -1792,6 +1793,219 @@ void checkEffectMenu(QStringList& failures)
     overlay.hide();
 }
 
+void checkFilterBrush(Tool tool, QStringList& failures)
+{
+    // 每种效果单独开一个画布，避免高亮图层和前一次工具的样式影响像素比较。
+    const bool blur = tool == Tool::Blur;
+    const QString name = blur ? "blur" : "mosaic";
+    const int strength = blur ? 12 : 14;
+    auto shot = sample(780);
+    {
+        // 在笔画两侧保留清晰的条形图，宽度变化不依赖本机字形。
+        QPainter p(&shot.pixmap);
+        p.fillRect(398, 208, 214, 72, Qt::white);
+        for (int i = 0; i < 24; ++i) {
+            const int h = 62 - (i * 5) % 12;
+            p.fillRect(410 + i * 8, 274 - h, 5, h, i % 3 ? QColor("#087b64") : QColor("#3297ff"));
+        }
+    }
+    const QRect crop(113, 64, 734, 325);
+    SnipOverlay overlay(shot, {}, nullptr, nullptr);
+    overlay.show();
+    overlay.restoreSelection(crop);
+    auto image = [&] { return overlay.image().toImage(); };
+    auto key = [&](Qt::Key k, Qt::KeyboardModifiers mods = {}) {
+        QKeyEvent event(QEvent::KeyPress, k, mods);
+        QApplication::sendEvent(&overlay, &event);
+    };
+    auto mouse = [](QWidget* target, QEvent::Type type, QPoint pos) {
+        QMouseEvent event(type, pos, target->mapToGlobal(pos), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(target, &event);
+    };
+    auto draw = [&](QPoint from, QPoint to) {
+        mouse(&overlay, QEvent::MouseButtonPress, from);
+        mouse(&overlay, QEvent::MouseMove, to);
+        mouse(&overlay, QEvent::MouseButtonRelease, to);
+    };
+    auto save = [&](const QString& stage, QWidget* widget = nullptr) {
+        (widget ? widget : &overlay)->grab().save("regression/" + name + "-" + stage + ".png");
+    };
+    key(blur ? Qt::Key_B : Qt::Key_M);
+    auto* bar = overlay.findChild<SnipToolbar*>();
+    auto* main = overlay.findChild<QToolButton*>("mark_" + name);
+    if (!bar || !main) { failures << name + " toolbar missing"; return; }
+    auto* edit = bar->editBar();
+    main->click();
+    auto* panel = overlay.findChild<QWidget*>("captureStylePopup");
+    auto* box = overlay.findChild<QToolButton*>("styleFilterBox");
+    auto* brush = overlay.findChild<QToolButton*>("styleFilterBrush");
+    auto* size = overlay.findChild<QSlider*>("styleSize");
+    auto* width = overlay.findChild<QSlider*>("styleBrushWidth");
+    auto* preview = overlay.findChild<QWidget*>("styleFilterPreview");
+    if (!panel || !box || !brush || !size || !width || !preview) {
+        failures << name + " filter controls missing";
+        return;
+    }
+    auto panelFits = [&] {
+        return panel->isVisible() && overlay.rect().contains(panel->geometry())
+            && !bar->geometry().intersects(panel->geometry()) && preview->isVisible()
+            && preview->geometry().bottom() < size->y() && size->isVisible();
+    };
+    if (!panelFits() || !box->isVisible() || !brush->isVisible() || !box->isChecked() || brush->isChecked()
+        || width->isVisible() || edit->style().brush
+        || size->minimum() != 1 || size->value() != strength || size->maximum() != 48)
+        failures << name + " box mode defaults or placement";
+    auto example = [&] { return preview->grab().toImage(); };
+    auto half = [](const QImage& img, bool right) {
+        const int w = img.width() / 2;
+        return img.copy(right ? w : 0, 0, w, img.height());
+    };
+    // 框选只更新右半边，保留两档图样用于核对切换模式后的状态。
+    save("box-panel", panel);
+    const auto defaultBox = example();
+    const QPoint track(size->width() * 2 / 3, size->height() / 2);
+    mouse(size, QEvent::MouseButtonPress, track);
+    const auto strongerBox = example();
+    mouse(size, QEvent::MouseButtonRelease, track);
+    if (half(strongerBox, false) != half(defaultBox, false) || half(strongerBox, true) == half(defaultBox, true)
+        || example() != strongerBox)
+        failures << name + " box preview did not preserve the source and update the filtered half";
+    size->setValue(strength);
+    const auto original = image();
+    const QRect area(164, 211, 172, 58);
+    draw(area.topLeft(), area.bottomRight());
+    const auto boxed = image();
+    if (panel->isVisible() || boxed == original || !overlay.hasPrivacy()) failures << name + " first box swallowed";
+    main->click();
+    save("box-style");
+    brush->click();
+    if (!panelFits() || !brush->isChecked() || box->isChecked() || !edit->style().brush || image() != boxed
+        || !width->isVisible() || width->minimum() != 4 || width->maximum() != 160 || width->value() != 32
+        || size->geometry().intersects(width->geometry()) || !panel->rect().contains(width->geometry()))
+        failures << name + " switching to brush changed a box or lost controls";
+    const auto defaultBrush = example();
+    width->setValue(width->minimum());
+    const auto thin = example();
+    save("thin-panel", panel);
+    // 细笔的左下和右上都在 S 形笔迹外，须保留清晰的字形边缘，不能用纯色底替代原图。
+    size->setValue(size->maximum());
+    const auto strongerThin = example();
+    size->setValue(strength);
+    const int w = thin.width(), h = thin.height();
+    auto clearPattern = [&](const QRect& region) {
+        if (thin.copy(region) != strongerThin.copy(region)) return false;
+        for (int y = region.top(); y <= region.bottom(); ++y)
+            for (int x = region.left() + 1; x <= region.right(); ++x)
+                if (qAbs(qGray(thin.pixel(x, y)) - qGray(thin.pixel(x - 1, y))) > 96) return true;
+        return false;
+    };
+    if (thin == strongerThin || !clearPattern({w / 16, h * 3 / 5, w * 3 / 8, h / 5})
+        || !clearPattern({w * 9 / 16, h / 5, w * 3 / 8, h / 5}))
+        failures << name + " brush preview lost the sharp background outside the stroke";
+    width->setValue(width->maximum());
+    const auto thick = example();
+    save("wide-panel", panel);
+    width->setValue(32);
+    if (defaultBrush == defaultBox || defaultBrush == thin || defaultBrush == thick || example() != defaultBrush
+        || half(thin, false) == half(thick, false) || half(thin, true) == half(thick, true) || image() != boxed)
+        failures << name + " brush preview did not update across its full width or restore the default stroke";
+
+    auto hover = [&](QPoint at) {
+        QMouseEvent event(QEvent::MouseMove, at, overlay.mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&overlay, &event);
+        return overlay.cursor().shape();
+    };
+    const auto grip = Capture::frameGrips(crop, shot.pixmap.rect(), shot.dpr()).front().horizontal.center();
+    const auto resizeCursor = hover(grip);
+    if (hover({410, 263}) != Qt::BitmapCursor || resizeCursor != Qt::SizeFDiagCursor)
+        failures << name + " brush cursor did not yield to the resize grip and return";
+
+    // 默认笔宽连续涂抹一条弧线。弧顶应改变，下方连接两端的直线中部应保持原样。
+    QPainterPath arc(QPointF(410, 263));
+    arc.quadTo({504, 177}, {598, 263});
+    mouse(&overlay, QEvent::MouseButtonPress, arc.pointAtPercent(0).toPoint());
+    for (int i = 1; i < 24; ++i)
+        mouse(&overlay, QEvent::MouseMove, arc.pointAtPercent(i / 24.).toPoint());
+    mouse(&overlay, QEvent::MouseButtonRelease, arc.pointAtPercent(1).toPoint());
+    const auto curved = image();
+    const auto crown = QRect(475, 220, 58, 8).translated(-crop.topLeft());
+    const auto chord = QRect(475, 256, 58, 8).translated(-crop.topLeft());
+    if (curved.copy(crown) == boxed.copy(crown) || curved.copy(chord) != boxed.copy(chord))
+        failures << name + " freehand stroke lost its curve or filtered the space inside it";
+    main->click();
+    if (!panelFits() || !brush->isChecked() || width->value() != 32)
+        failures << name + " freehand stroke did not retain the default brush controls";
+    save("freehand");
+    save("panel", panel);
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (image() != boxed) failures << name + " one undo did not remove the entire freehand stroke";
+
+    draw({410, 246}, {586, 246});
+    const auto narrow = image();
+    const QRect chartBand(440, 218, 128, 7);
+    const auto band = chartBand.translated(-crop.topLeft());
+    const auto previous = area.translated(-crop.topLeft());
+    if (narrow == boxed || narrow.copy(previous) != boxed.copy(previous) || narrow.copy(band) != boxed.copy(band))
+        failures << name + " brush stroke exceeded its bounds or affected an existing box";
+    main->click();
+    const QPoint start(width->width() / 3, width->height() / 2);
+    const QPoint end(width->width() * 2 / 3, width->height() / 2);
+    mouse(width, QEvent::MouseButtonPress, start);
+    const auto middle = image();
+    const auto middleBrush = example();
+    mouse(width, QEvent::MouseMove, end);
+    const auto wide = image();
+    const auto wideBrush = example();
+    const auto canvas = overlay.grab();
+    canvas.save("regression/" + name + "-brush-preview.png");
+    if (middle == narrow || wide == middle || wide.copy(band) == narrow.copy(band)
+        || canvas.copy(chartBand).toImage().convertToFormat(wide.format()) != wide.copy(band)
+        || wide.copy(previous) != boxed.copy(previous) || middleBrush == defaultBrush || wideBrush == middleBrush)
+        failures << name + " brush width did not preview independently of strength";
+    mouse(width, QEvent::MouseButtonRelease, end);
+    const int committed = width->value();
+    if (image() != wide || example() != wideBrush || edit->style().brushWidth != committed || edit->style().size != strength)
+        failures << name + " brush width changed on release or modified strength";
+    mouse(width, QEvent::MouseButtonPress, start);
+    const auto pending = image();
+    const bool dismissed = overlay.dismissMenu();
+    mouse(width, QEvent::MouseButtonRelease, start);
+    main->click();
+    if (!dismissed || pending == wide || image() != wide || example() != wideBrush)
+        failures << name + " cancelling a brush width drag lost the previous stroke";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (image() != narrow) failures << name + " brush width drag needed more than one undo";
+    key(Qt::Key_Y, Qt::ControlModifier);
+    if (image() != wide) failures << name + " redo lost brush width";
+
+    // 重新命中旧笔画，只修改强度。切换到框选只影响下一次落笔，不改变已有几何或撤销栈。
+    key(Qt::Key_V);
+    draw({498, 246}, {498, 246});
+    main->click();
+    if (edit->tool() != Tool::Select || !brush->isChecked() || !width->isVisible() || width->value() != committed)
+        failures << name + " selecting a brush stroke lost its width or mode";
+    mouse(size, QEvent::MouseButtonPress, track);
+    const auto adjusted = image();
+    const auto changed = example();
+    mouse(size, QEvent::MouseButtonRelease, track);
+    if (adjusted == wide || adjusted.copy(previous) != boxed.copy(previous)
+        || changed == wideBrush || example() != changed || image() != adjusted || width->value() != committed)
+        failures << name + " strength did not preview on the sample and the selected stroke";
+    save("brush-style");
+    box->click();
+    if (!panelFits() || edit->tool() != tool || !box->isChecked() || width->isVisible()
+        || image() != adjusted || example() != strongerBox)
+        failures << name + " switching to box mode changed an existing stroke or retained the brush preview";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (image() != wide) failures << name + " strength undo lost the previous width";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (image() != boxed) failures << name + " brush undo did not restore the original box";
+    key(Qt::Key_Z, Qt::ControlModifier);
+    if (image() != original || overlay.hasPrivacy()) failures << name + " mode toggle added an undo step";
+}
+
 void checkArrowMenu(QStringList& failures)
 {
     Settings settings(Settings::defaultsDict());
@@ -2470,6 +2684,8 @@ int checkCaptureEditor()
     checkEscape(failures);
     checkStyleMenu(failures);
     checkEffectMenu(failures);
+    checkFilterBrush(Tool::Mosaic, failures);
+    checkFilterBrush(Tool::Blur, failures);
     checkWatermarkMenu(failures);
     checkArrowMenu(failures);
     checkOverlay(failures);
