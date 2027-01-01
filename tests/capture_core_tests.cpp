@@ -134,6 +134,92 @@ void checkSharedPreview()
     editor.undo();
     check(editor.layers().sharesContentWith(before), "One undo should restore shape and opacity");
 }
+
+void checkFilterBrush(Tool tool, qreal scale)
+{
+    const QRect crop(20, 20, 580, 340);
+    const QPoint start(140, 100), middle(220, 100), inside(220, 170), delta(16, 12);
+    Editor editor({640, 400}, scale);
+    editor.setCrop(crop);
+    Style style{Qt::black, 7};
+    style.brush = true;
+    style.brushWidth = 20;
+    const int diameter = qRound(style.brushWidth * scale);
+    editor.press(start, tool, style);
+    check(!editor.setDrawingMove(true, start), "A filter brush must not enter box translation mode");
+    editor.release(start, false);
+    check(editor.selected() && editor.selected()->brush() && !editor.selected()->box()
+          && editor.selected()->kind() == (tool == Tool::Blur ? LayerKind::Blur : LayerKind::Mosaic),
+          "A click should create one filter dab without resize grips");
+    if (!editor.selected()) return;
+    const auto dot = *editor.selected();
+    const auto dotBox = dot.bounds(scale);
+    check(dotBox.size() == QSize(diameter, diameter) && dot.hit(start, scale)
+          && !dot.hit(dotBox.topLeft(), scale) && !editor.layers().hasPrivacy({dotBox.topLeft(), QSize(1, 1)}, scale),
+          "The dab should cover a round disk, not its bounding box");
+    check(dot.width(scale) == qRound(7 * scale) && dot.strokeWidth(scale) == diameter,
+          "Filter strength and stroke diameter should scale independently");
+
+    // 在同一点继续起笔，回到起点时保留整条闭合笔迹。环内的空白不能被选中或触发遮挡确认。
+    editor.press(start, tool, style);
+    editor.drag({300, 100}, false);
+    editor.drag({300, 240}, false);
+    editor.drag({140, 240}, false);
+    editor.release(start, false);
+    check(editor.marks().size() == 2 && editor.selected() && editor.selected()->points.size() == 5,
+          "A second stroke starting on the first dab should create a new mark");
+    if (editor.marks().size() != 2) return;
+    const auto loop = editor.marks().last();
+    const auto footprint = loop.fillRegion(scale);
+    for (const auto& point : loop.points)
+        check(footprint.contains(point), "The filter must cover every sampled corner");
+    const auto nearEdge = middle + QPoint(0, diameter / 2 - 2);
+    check(loop.hit(nearEdge, scale) && editor.layers().hasPrivacy({nearEdge, QSize(1, 1)}, scale)
+          && !loop.hit(inside, scale) && !editor.layers().hasPrivacy({inside, QSize(1, 1)}, scale),
+          "Hit testing and privacy checks should follow the same scaled stroke");
+    check(editor.emptyCropHit(inside) && editor.cursor(middle, tool) == Qt::CrossCursor
+          && editor.cursor(middle, Tool::Select) == Qt::SizeAllCursor,
+          "Only the selection tool should move a painted filter stroke");
+
+    editor.press(middle, Tool::Select, {});
+    editor.release(middle + delta, false);
+    check(editor.selection() == 1 && editor.selected()->points == loop.points.translated(delta)
+          && editor.marks().first().start == start, "Moving a loop should translate only that stroke");
+    editor.previewBrushWidth(40);
+    check(editor.selected() && editor.selected()->strokeWidth(scale) == qRound(40 * scale)
+          && editor.selected()->width(scale) == loop.width(scale), "Width preview changed the effect strength");
+    style.brushWidth = 40;
+    editor.setStyle(style);
+    style.brush = false;
+    editor.setStyle(style);
+    check(editor.selected() && editor.selected()->brush(), "Changing tool mode reshaped an existing stroke");
+    editor.undo();
+    check(editor.marks().last().strokeWidth(scale) == diameter && editor.marks().last().start == start + delta,
+          "Stroke width changes should require only one undo");
+    editor.undo();
+    check(editor.marks().last().fillRegion(scale) == footprint, "Undoing a move changed the brush footprint");
+    editor.undo();
+    check(editor.marks().size() == 1 && editor.marks().first().points.size() == 1,
+          "A closed stroke should be one undo step");
+    editor.redo();
+    check(editor.marks().size() == 2 && editor.marks().last().fillRegion(scale) == footprint,
+          "Redo should restore the complete loop");
+}
+
+void checkFilterBox(Tool tool)
+{
+    Editor editor({640, 400}, 1.);
+    editor.setCrop({20, 20, 580, 340});
+    editor.press({100, 100}, tool, {});
+    editor.release({260, 160}, false);
+    Style brush;
+    brush.brush = true;
+    editor.setStyle(brush);
+    check(editor.selected() && editor.selected()->box() && !editor.selected()->brush() && editor.hasPrivacy(),
+          "A filter box must keep its shape after switching brush mode");
+    editor.undo();
+    check(editor.marks().isEmpty(), "Switching shape should not add an empty undo step");
+}
 } // namespace
 
 // 仅测试物理像素、图层与编辑历史，不创建窗口或加载平台插件。
@@ -144,5 +230,9 @@ int main()
     checkRotatedRegion();
     checkLayerOrder();
     checkSharedPreview();
+    for (const auto tool : {Tool::Mosaic, Tool::Blur}) {
+        checkFilterBox(tool);
+        for (qreal scale : {1., 1.25, 1.5, 1.75, 2.}) checkFilterBrush(tool, scale);
+    }
     return failures ? 1 : 0;
 }

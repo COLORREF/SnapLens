@@ -11,14 +11,19 @@
 
 namespace Capture {
 
-enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic, Highlight, Watermark };
+enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic, Highlight, Watermark, Blur };
 enum class ArrowStyle { Standard, Tapered };
 // 图层类型只决定如何绘制。叠放位置由 LayerStack 统一管理。
-enum class LayerKind { Annotation, Mosaic, Fill, Highlight, Watermark };
+enum class LayerKind { Annotation, Mosaic, Blur, Fill, Highlight, Watermark };
 
 constexpr bool isAreaShape(Tool tool) { return tool == Tool::Rectangle || tool == Tool::Ellipse; }
-constexpr bool isBoxTool(Tool tool) { return isAreaShape(tool) || tool == Tool::Mosaic || tool == Tool::Highlight; }
+constexpr bool isFilterTool(Tool tool) { return tool == Tool::Mosaic || tool == Tool::Blur; }
+constexpr bool isBoxTool(Tool tool) { return isAreaShape(tool) || isFilterTool(tool) || tool == Tool::Highlight; }
 constexpr bool canFill(Tool tool) { return isAreaShape(tool) || tool == Tool::Number; }
+
+struct SizeRange { int minimum, initial, maximum; };
+SizeRange sizeRange(Tool tool);
+inline constexpr SizeRange BrushWidthRange{4, 32, 160};
 
 struct Style {
     QColor color{239, 68, 68};
@@ -27,10 +32,9 @@ struct Style {
     bool filled = false;
     bool ellipse = false;
     int angle = 0; // 文字和框形标注围绕各自中心顺时针旋转，单位为度
+    bool brush = false;
+    int brushWidth = BrushWidthRange.initial; // 滤镜画笔直径，逻辑像素。size 单独控制效果强度
 };
-
-struct SizeRange { int minimum, initial, maximum; };
-SizeRange sizeRange(Tool tool);
 
 // 水印随选区平铺，不参与普通标注的命中测试。字号和间距使用逻辑像素。
 struct Watermark {
@@ -65,14 +69,17 @@ struct Mark {
     LayerKind kind() const {
         if (tool == Tool::Highlight) return LayerKind::Highlight;
         if (tool == Tool::Mosaic) return LayerKind::Mosaic;
+        if (tool == Tool::Blur) return LayerKind::Blur;
         return isAreaShape(tool) && style.filled ? LayerKind::Fill : LayerKind::Annotation;
     }
-    bool box() const { return isBoxTool(tool); }
+    bool brush() const { return isFilterTool(tool) && style.brush; }
+    bool box() const { return isBoxTool(tool) && !brush(); }
     QPainterPath boxPath() const; // 旋转后在屏幕物理像素坐标中的轮廓
-    QRegion fillRegion() const;
+    QRegion fillRegion(qreal scale = 1.) const;
     QPainterPath highlightPath() const { return boxPath(); }
     bool segment() const { return tool == Tool::Line || tool == Tool::Arrow; }
     int width(qreal scale) const;
+    int strokeWidth(qreal scale) const;
     QFont font(qreal scale) const;
     QRect bounds(qreal scale) const;
     struct ArrowShape {

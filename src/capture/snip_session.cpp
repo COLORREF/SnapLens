@@ -173,7 +173,7 @@ void SnipSession::onAction(Capture::Actions actions)
         return;
     }
 
-    // 所有去向共享同一份最终截图，包括普通标注、马赛克和填充。
+    // 所有去向共享同一份最终截图，包括普通标注、马赛克、模糊和填充。
     const auto image = m_activeOverlay->image();
     const bool redacted = m_activeOverlay->hasPrivacy();
     const auto& shot = m_activeOverlay->shot();

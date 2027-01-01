@@ -18,6 +18,10 @@ public:
     bool hasPrivacy() const { return layers().hasPrivacy(crop(), m_scale); }
     int highlightOpacity() const { return layers().highlightOpacity(); }
     bool busy() const { return m_active.has_value(); }
+    // 新滤镜总是最上层，绘制过程中底下的图层保持不变。
+    const LayerStack* filterUnderlay() const {
+        return gesture() == Gesture::Draw && isFilterTool(selected()->tool) ? &m_active->before.layers : nullptr;
+    }
     bool adjustingCrop() const { return gesture() == Gesture::MoveCrop || gesture() == Gesture::ResizeCrop; }
     bool adjustingSegment() const;
     bool adjustingBox() const;
@@ -35,6 +39,7 @@ public:
     void cancel();
     void nudge(QPoint delta);
     void previewSize(int size, Tool active = Tool::Select);
+    void previewBrushWidth(int width, Tool active = Tool::Select);
     void previewAngle(int angle);
     void setStyle(Style style, Tool active = Tool::Select);
     bool editingText() const { return m_textBefore.has_value(); }

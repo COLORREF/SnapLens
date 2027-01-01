@@ -1,4 +1,5 @@
 #include "annotations.h"
+#include "image_filter.h"
 #include "selection_geometry.h"
 #include "capture/editor.h"
 #include "capture/screen_capture.h"
@@ -136,7 +137,7 @@ void drawWatermark(QPainter& p, const Watermark& watermark, const QRect& frame, 
 
 void drawFill(QPainter& p, const Mark& mark)
 {
-    // 预览、导出和马赛克采样共用同一批不透明像素，椭圆外接框的四角保留原图。
+    // 预览、导出和滤镜采样共用同一批不透明像素，椭圆外接框的四角保留原图。
     const auto region = mark.fillRegion();
     p.save();
     p.setClipRegion(region, Qt::IntersectClip);
@@ -144,26 +145,35 @@ void drawFill(QPainter& p, const Mark& mark)
     p.restore();
 }
 
-void drawMosaic(QPainter& p, const QImage& canvas, QPoint origin, const QRect& box, int step,
-                const QRegion& covered)
+void drawFilterLayer(QPainter& p, const QImage& canvas, QPoint origin, const QRect& frame,
+                     const LayerStack& layers, int depth, const Mark& mark, qreal scale)
 {
-    if (box.isEmpty()) return;
-    // 复制当前图层下方已经合成的像素。连续打码时不能从原始截图重新取样。
-    auto source = canvas.copy(box.translated(-origin));
-    const bool masked = covered.intersects(box);
-    if (masked) {
-        // 让上层实心遮挡下的像素在缩小时权重为零，既不泄露底图，也不引入后画的填充色。
-        source.convertTo(QImage::Format_ARGB32_Premultiplied);
-        QPainter mask(&source);
-        mask.setCompositionMode(QPainter::CompositionMode_Clear);
-        mask.setClipRegion(covered.translated(-box.topLeft()));
-        mask.fillRect(source.rect(), Qt::transparent);
-    }
-    const QSize cells(qMax(1, box.width() / step), qMax(1, box.height() / step));
-    auto blocks = source.scaled(cells, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    // 将剩余样本的平均色恢复为不透明色块，不能透出未打码的内容。
-    if (masked) blocks.convertTo(QImage::Format_RGB32);
-    p.drawImage(box, blocks, blocks.rect());
+    Q_ASSERT(!canvas.isNull());
+    const auto region = mark.fillRegion(scale);
+    const auto box = region.boundingRect().intersected(QRect(origin, canvas.size()));
+    if (!region.intersects(box)) return;
+    // 旋转框和笔迹外部、上层实心遮挡下的像素均不参与滤镜，也不引入后画的填充色。
+    const auto visible = region.intersected(box).subtracted(layers.fillsAbove(depth, box));
+    const auto draw = [&](const QRect& target, const QRegion& clip) {
+        if (clip.isEmpty()) return;
+        // 连续施加滤镜时只读取当前图层下方已经合成的像素。
+        auto source = canvas.copy(target.translated(-origin));
+        const auto excluded = QRegion(target).subtracted(visible);
+        if (!excluded.isEmpty()) {
+            source.convertTo(QImage::Format_ARGB32_Premultiplied);
+            QPainter mask(&source);
+            mask.setCompositionMode(QPainter::CompositionMode_Clear);
+            mask.setClipRegion(excluded.translated(-target.topLeft()));
+            mask.fillRect(source.rect(), Qt::transparent);
+        }
+        p.save();
+        p.setClipRegion(clip, Qt::IntersectClip);
+        drawImageFilter(p, source, target, mark.tool, mark.width(scale));
+        p.restore();
+    };
+    // 框外预览只回写框外。框内独立取样，保持编辑和导出时的滤镜边界一致。
+    if (!frame.contains(box)) draw(box, visible.subtracted(frame));
+    draw(box.intersected(frame), visible.intersected(frame));
 }
 
 void composite(QPainter& p, const LayerStack& layers, const QRect& frame, qreal scale,
@@ -187,29 +197,10 @@ void composite(QPainter& p, const LayerStack& layers, const QRect& frame, qreal 
         case LayerKind::Watermark:
             drawWatermark(p, *layers.watermark(), frame, scale);
             break;
-        case LayerKind::Mosaic: {
-            Q_ASSERT(!canvas.isNull());
-            const auto& mark = layers.marks().at(layer.markIndex);
-            const auto region = mark.fillRegion();
-            // 先取完整图形的外接框再裁剪，确保跨选区的预览和成图使用相同的色块网格。
-            const auto box = region.boundingRect().intersected(QRect(origin, canvas.size()));
-            if (!region.intersects(box)) break;
-            // 旋转打码范围，底图仍按原位置取样。外接矩形四角既不能被覆盖，也不能参与平均。
-            const auto covered = layers.fillsAbove(depth, box).united(QRegion(box).subtracted(region));
-            const int step = mark.width(scale);
-            p.save();
-            p.setClipRegion(region, Qt::IntersectClip);
-            // 框外预览只回写框外。框内区域再独立采样，和导出时的边界一致。
-            if (!frame.contains(box)) {
-                p.save();
-                p.setClipRegion(QRegion(box).subtracted(frame), Qt::IntersectClip);
-                drawMosaic(p, canvas, origin, box, step, covered);
-                p.restore();
-            }
-            drawMosaic(p, canvas, origin, box.intersected(frame), step, covered);
-            p.restore();
+        case LayerKind::Mosaic:
+        case LayerKind::Blur:
+            drawFilterLayer(p, canvas, origin, frame, layers, depth, layers.marks().at(layer.markIndex), scale);
             break;
-        }
         }
     }
 }
@@ -220,6 +211,7 @@ QImage renderLayers(const LayerStack& layers, const ScreenShot& shot, const QRec
     if (bounds != canvas.rect()) canvas = canvas.copy(bounds);
     if (canvas.isNull()) return {};
     canvas.setDevicePixelRatio(1);
+    if (!layers.count()) return canvas;
     QPainter painter(&canvas);
     painter.translate(-bounds.topLeft());
 
@@ -243,46 +235,47 @@ void drawFrameGrips(QPainter& painter, const QRect& crop, const ScreenShot& shot
 
 } // namespace
 
-bool SceneCache::prepareMosaic(const LayerStack& layers, const ScreenShot& shot, const QRect& frame)
+void SceneCache::prepare(const LayerStack& layers, const ScreenShot& shot, const QRect& frame)
 {
-    if (!m_image.isNull()) {
-        if (m_sourceKey == shot.pixmap.cacheKey() && m_scale == shot.dpr() && m_frame == frame
-            && m_layers.sharesContentWith(layers)) return true;
-        // 先释放旧画布，避免拖动时同时持有两张整屏合成图。
-        *this = {};
-    }
-    const auto& marks = layers.marks();
-    if (std::none_of(marks.cbegin(), marks.cend(), [](const Mark& m) { return m.kind() == LayerKind::Mosaic; }))
-        return false;
+    if (!m_image.isNull() && m_sourceKey == shot.pixmap.cacheKey() && m_scale == shot.dpr()
+        && m_frame == frame && m_layers.sharesContentWith(layers)) return;
 
+    m_image = {};
     m_sourceKey = shot.pixmap.cacheKey();
     m_scale = shot.dpr();
     m_frame = frame;
     m_layers = layers;
     m_image = renderLayers(layers, shot, frame, shot.pixmap.rect());
-    return true;
 }
 
-void drawEditorScene(QPainter& p, const LayerStack& layers, const ScreenShot& shot, const QRect& frame,
+void drawEditorScene(QPainter& p, const Editor& editor, const ScreenShot& shot, const QRect& frame,
                      SceneCache* cache)
 {
     const auto screen = shot.pixmap.rect();
-    SceneCache temporary;
-    auto& preview = cache ? *cache : temporary;
-    if (preview.prepareMosaic(layers, shot, frame)) {
-        p.drawImage(screen, preview.image(), preview.image().rect());
+    const auto& layers = editor.layers();
+    const auto& marks = layers.marks();
+    if (std::none_of(marks.cbegin(), marks.cend(), [](const Mark& m) { return isFilterTool(m.tool); })) {
+        if (cache && !cache->image().isNull()) *cache = {};
+        p.drawPixmap(screen, shot.pixmap, screen);
+        composite(p, layers, frame, shot.dpr());
         return;
     }
-    // 普通绘制直接写入窗口，不保留整屏工作画布。
-    p.drawPixmap(screen, shot.pixmap, screen);
-    composite(p, layers, frame, shot.dpr());
+
+    // 连续涂抹时只重新处理正在画的这一笔。它不能写回缓存，否则下一帧会重复模糊。
+    SceneCache temporary;
+    auto& preview = cache ? *cache : temporary;
+    const auto* base = cache ? editor.filterUnderlay() : nullptr;
+    preview.prepare(base ? *base : layers, shot, frame);
+    p.drawImage(screen, preview.image(), screen);
+    if (base) drawFilterLayer(p, preview.image(), {}, frame, layers, layers.count() - 1,
+                              *editor.selected(), shot.dpr());
 }
 
 void drawEditorGrips(QPainter& p, const Editor& editor, const ScreenShot& shot, bool selecting)
 {
     const auto* mark = editor.selected();
     const bool drawingRegion = editor.busy() && !editor.adjustingBox() && mark
-        && (mark->tool == Tool::Mosaic || mark->tool == Tool::Highlight);
+        && mark->box() && (isFilterTool(mark->tool) || mark->tool == Tool::Highlight);
     const bool text = mark && mark->tool == Tool::Text;
     if (editor.busy() && !editor.adjustingCrop() && !editor.adjustingSegment()
         && !editor.adjustingBox() && !drawingRegion && !text) return;

@@ -74,7 +74,7 @@ void fitToCanvas(Mark& mark, QRect canvas, qreal scale)
 bool sameStyle(const Style& a, const Style& b)
 {
     return a.size == b.size && a.color == b.color && a.arrow == b.arrow && a.filled == b.filled
-        && a.ellipse == b.ellipse && a.angle == b.angle;
+        && a.ellipse == b.ellipse && a.angle == b.angle && a.brush == b.brush && a.brushWidth == b.brushWidth;
 }
 
 QRect resize(QRect box, Qt::Edges grip, QPoint delta, QRect area)
@@ -259,8 +259,8 @@ bool Editor::press(QPoint point, Tool tool, Style style)
     if (hit.gesture == Gesture::Draw) {
         Mark mark{tool, style, point, point};
         // 图形的角度只属于当前标注，连续绘制不继承上一项的旋转。
-        if (mark.box()) mark.style.angle = 0;
-        if (tool == Tool::Pen || tool == Tool::Marker) mark.points.append(point);
+        if (mark.box() || mark.brush()) mark.style.angle = 0;
+        if (tool == Tool::Pen || tool == Tool::Marker || mark.brush()) mark.points.append(point);
         if (tool == Tool::Number) {
             int last = 0;
             for (const auto& item : marks()) last = qMax(last, item.number);
@@ -454,6 +454,14 @@ void Editor::previewSize(int size, Tool active)
     previewStyle(style, active);
 }
 
+void Editor::previewBrushWidth(int width, Tool active)
+{
+    if (!selected() || !selected()->brush()) return;
+    auto style = m_scene.layers.marks().at(m_selected).style;
+    style.brushWidth = width;
+    previewStyle(style, active);
+}
+
 void Editor::previewAngle(int angle)
 {
     if (!selected() || selected()->tool != Tool::Text) return;
@@ -473,7 +481,16 @@ void Editor::previewStyle(Style style, Tool active)
             m_previewLayers->edit(m_selected).style.ellipse = style.ellipse;
         return;
     }
-    if (original && original->box()) style.angle = original->style.angle;
+    if (original && isFilterTool(original->tool)) {
+        // 框选和画笔是两种不同的几何形状，切换工具模式不改变已有标注。
+        auto filter = original->style;
+        filter.size = style.size;
+        if (original->brush() && style.brush)
+            filter.brushWidth = qBound(BrushWidthRange.minimum, style.brushWidth, BrushWidthRange.maximum);
+        style = filter;
+    } else if (original && original->box()) {
+        style.angle = original->style.angle;
+    }
     if (!original || sameStyle(style, original->style)) {
         cancelPreview();
         return;
