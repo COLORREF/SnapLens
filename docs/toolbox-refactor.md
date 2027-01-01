@@ -11,13 +11,15 @@
 - `src/ui/main_window.*`：应用窗口、工具导航、首页、关闭策略。
 - `src/ui/tool_definition.h`：内置工具的稳定 ID、标题、描述、图标、页面工厂；首页与侧栏使用同一份描述。
 - `src/translate/translation_page.*` 管理 AI 翻译工作区、提示词和请求。截图工具栏的独立弹窗复用此页面。
-- `src/translate/translation_composer.*` 按顺序管理多张图片与图间文字，串行执行本地识别。校订结果和任务绑定图片，移动图片不会打乱归属。原文预览与请求使用同一组有序内容。
-- `src/ui/image_input.*` 提供截图回填、图片解码和剪贴板导入。独立 OCR 页使用大图预览，翻译页用缩略图打开 `ZoomableView` 查看原图。
+- `src/translate/translation_draft.*` 管理图文顺序、OCR 校订和任务编号。`translation_composer.*` 编排文本框和图片卡片，串行发起本地识别。原文预览与请求使用同一组有序内容。
+- `src/ui/image_input.*` 统一粘贴、拖放的 MIME 分类和图片解码。多图输入优先使用本地文件列表，单图输入拒绝多文件。独立 OCR 页使用大图预览，翻译页用缩略图打开 `ZoomableView` 查看原图。
 - `src/application.*`：托盘、快捷键、截图结果分发、功能前置配置、统一退出。
-- `src/ui/settings/settings_view.*`：应用 / 共享服务 / 截图 / 翻译分类树、分类搜索与稳定 ID 定位；保留已有配置字段与重置机制。
+- `src/ui/settings/settings_view.*` 管分类导航、跨页联动、保存和放弃。各页负责表单回填、收集和校验。保存从最新配置复制草稿，合并托盘、关闭对话框和翻译窗口的即时修改，写盘成功后才发布变更。单页重置复用表单回填。
+- `AiProviderPage` 管理供应商草稿、账号选择、模型列表和异步请求。保存显式收集表单。切换模型列表和刷新界面不再承担隐式保存职责。
 - `src/ui/settings/ai_settings.cpp` 管理模型清单、参数预览及分模型配置。`src/ui/settings/ocr_lang_manager.*` 管理语言勾选、扩展包下载与删除。
 - `src/ocr/language_packs.*` 统一查找内置资源和外部语言包。`src/translate/translator.*` 根据输入方式生成文字或图片消息，并管理进度和取消。
 - `src/ocr/ocr_engine.*`：每个识别任务使用独立引擎，配置不会被另一任务重置。
+- `src/capture/snip_session.*` 管多屏会话和窗口恢复。`src/platform/` 处理 Windows 过渡动画。截图与钉图共用 `capture_destination.*` 的命名和原子保存。
 - `src/diagnostics/regression_checks.*`：离线回归入口，不持久化用户设置、不发送真实 AI 请求。
 
 新增工具时，实现独立的 QWidget 页面，在主窗口的工具描述表注册，并将对应设置页加入所属工具分组。

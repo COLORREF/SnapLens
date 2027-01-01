@@ -11,7 +11,8 @@
 | `SNAPLENS_QT_LINKAGE` | `STATIC`；可设 `SHARED`。CMake 会核对 `QT_ROOT` 对应的 Qt 库类型。 |
 | `SNAPLENS_OCR_LINKAGE` | `STATIC`；可设 `SHARED`。静态模式使用本仓库 SDK 的版本化库名，动态模式使用下面的导入库。 |
 | `SNAPLENS_SPDLOG_DIR` | `sdk/spdlog`，固定为 1.17.0 源码。 |
-| `SNAPLENS_BUILD_TESTS` | 默认 `OFF`；启用日志、功能回归、弹窗及界面快照 CTest。 |
+| `SNAPLENS_BUILD_DIAGNOSTICS` | 默认 `ON`。保留命令行自检、界面快照和用于快照的旧向导。关闭后这些源码不进入应用。 |
+| `SNAPLENS_BUILD_TESTS` | 默认 `OFF`。启用单元测试和 CTest 集成回归，需要同时开启 `SNAPLENS_BUILD_DIAGNOSTICS`。 |
 | `QT_ROOT` | 优先读取同名环境变量，默认 `sdk/qt-6.11.2-static`。需要 WidgetsPrivate。 |
 | `TESSERACT_SDK_DIR` | `<仓库>/sdk/tesseract`；须包含 `include/tesseract`、`include/leptonica`、`lib` 及 `tessdata` 下的四个语言包。 |
 | `ELA_WIDGETTOOLS_DIR` | `sdk/ElaWidgetTools-upstream/ElaWidgetTools`，包含 `ElaWindow.cpp`、资源和上一级的 LICENSE。 |

@@ -13,7 +13,9 @@
 | ai_catalog | 保存供应商实例、场景默认模型和各账号的模型资料，迁移历史配置 |
 | ai_request_options | 按实例和模型生成请求快照，读写翻译偏好 |
 | ai_model_selector | 管理跨供应商搜索、收藏、场景选择、思考和档位，发送前重新核对配置 |
-| translation_composer | 保存手输原文、图片和校订后的 OCR 内容，管理本地识别任务 |
+| translation_draft | 管理文字、图片、OCR 校订、任务编号和发送顺序，只依赖 Qt Core / Gui |
+| translation_composer | 编排输入位置、预览、图片卡片和串行 OCR 任务 |
+| translation_image_card | 显示图片、校订和识别状态，发出移动、删除、重试和编辑信号 |
 | translator | 根据 TranslationRequest 生成纯文字、OCR 或图文消息，管理后台请求、取消和进度 |
 
 前三个模块和 providers.h 可以随目标单独引入其他 Qt 项目。其余模块可根据目标项目的设置结构、UI 库、任务调度方式替换。
@@ -55,6 +57,12 @@ const auto body = ApiClient::buildRequestBody(request, true, &error);
 确认需要在线调用时，在有 Qt 事件分发器的工作线程中创建 ApiClient，再调用 chatCreate 或 chatCreateStream。两者会等待请求结束并处理该线程的事件，不应在 GUI 线程等待生成。模型发现的 listModelsAsync 可直接用于 GUI 线程，回调在客户端所属线程执行。客户端与 QNetworkAccessManager 不得跨线程共享。
 
 chatCreateStream 的回调接收累计正文、累计思考文本、final、错误码与错误信息；每次请求恰好一次 final，调用方不要再依据返回码重复通知。传入 cancelFlag 时，其生命周期必须覆盖整个调用；取消或超时会 abort 当前网络响应。停止本地连接不保证供应商立即停止已接收的服务端任务。
+
+## 图文草稿和请求
+
+`TranslationDraft` 中第 i 张图位于文本 i 与 i+1 之间。插图时按光标拆分文本，移除后合并，前后移动时先跨越相邻段落。识别任务使用独立编号，移动不改变归属。清空、删除、更换发送方式后，已经失效的识别结果不会填入其他图片。
+
+原文预览和提交共用 `parts()`。OCR 路径只产生文字片段，原图路径才包含像素。实际消息由 `TranslationRequest::messages()` 生成。普通设置刷新会保留仍有效的临时模型。切换模式、清空草稿或修改当前场景的固定默认模型时重新选择。原图提交前仍需核对实际接收方。
 
 ## 资料与请求配置
 

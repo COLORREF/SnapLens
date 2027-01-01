@@ -31,7 +31,21 @@ Qt 也可通过环境变量 `QT_ROOT` 或配置参数 `-DQT_ROOT=...` 指定。�
 
 ## 回归范围
 
-CTest 包含 `logging`、`ui_painting`、`regression`、`dialogs` 和 `snapshots`。需要可交互的 Windows 桌面。回归检查实际抓屏、四方向拖选、合成的负坐标和缩放布局、取色、钉图、JPEG 互读、四种模型加载、中英文识别、模拟 AI 的 JSON 和流式响应、取消、直传确认及逐像素还原。测试只向本机模拟接口提交合成内容。报告在 `build/release/regression/results.txt`，界面快照在 `build/release/ui-snapshots`。线上服务、实体多屏和不同 Windows 版本需分别验证。
+### 分层验证
+
+- `capture_core` 只链接 `SnapLens::CaptureCore` 与 Qt Gui，验证图层、几何、预览和历史。`translation_draft` 验证图文顺序、校订与过期任务。这两项都无需创建窗口。`logging`、`ai_catalog`、`ui_painting` 分别检查日志、供应商目录和界面绘制约束。
+- 提供 Qt 离屏插件时，`ai_providers`、`translation_paste`、`ocr_paste`、`capture_results`、`capture_menu` 和 `capture_editor` 使用独立进程验证交互。`regression_offscreen` 运行 `-platform offscreen --regression-checks --no-desktop`，覆盖配置、取色、JPEG 互读、本地 OCR、模拟 AI 请求、流式响应、取消及原图确认。报告在 `offscreen/regression/results.txt`。
+- `regression` 还会注册 Windows 热键、抓取真实桌面，检查窗口遮挡、隐藏恢复和截图分发。请在可交互的 Windows 桌面上运行。报告在 `regression/results.txt`。`dialogs` 和 `snapshots` 验证对话框和界面快照，快照目录为 `ui-snapshots`。以上路径均相对构建目录。
+
+在 Windows 的 PowerShell 中可单独运行不需要抓取桌面的测试。下列环境变量只对当前进程及其子进程生效。
+
+```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
+$env:QT_QPA_FONTDIR = "$env:WINDIR/Fonts"
+ctest --test-dir build/release -E '^regression$' --output-on-failure
+```
+
+在新的终端运行完整桌面回归，确保 Qt 使用 Windows 平台插件。测试只向本机模拟接口提交合成内容。线上服务、实体多屏和不同 Windows 版本需分别验证。
 
 ## 冲突的准确位置
 

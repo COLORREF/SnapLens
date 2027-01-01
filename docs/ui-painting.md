@@ -35,6 +35,13 @@ SnapLens 使用 Qt Widgets。页面负责布局和业务信号，控件通过 QP
 - [标注渲染](../src/capture/rendering/annotations.cpp) 在选区内最后一个有效亮区的位置合成一次共享高亮遮罩。每层马赛克读取已合成的下层像素，采样时排除上层实心遮挡的区域，避免底图或填充色扩散到遮挡范围以外。跨边界的马赛克在框内独立采样，框外预览统一压暗。OCR、翻译、钉图和导出共用选区内的成图。
 - [绘制模块](../src/capture/rendering/selection_renderer.cpp) 在选区外侧用整数像素绘制蓝框，屏幕外部分自然裁掉。编辑虚线、控制点和线段端点可跨框显示，绘制时避开蓝框，最后绘制白色选区手柄。十字线的横线包含交点，竖线分上下两段绘制，避免交点重复反色或叠加透明度。
 
+## 标注与预览的职责
+
+- [工具定义](../src/capture/annotation_tools.h) 为按钮、效果菜单和快捷键提供名称、图标、按键和对象名。[EditorInteraction](../src/capture/editor_interaction.cpp) 把按键和工具栏动作交给编辑器。浮层共用 [AnnotationPopup](../src/capture/annotation_popup.cpp) 的锚点与屏幕内定位。样式内容更新与工具栏重排分开处理。
+- [Magnifier](../src/capture/rendering/magnifier.cpp) 负责放大区、缩放和翻转动画。[PixelInfo](../src/capture/rendering/pixel_info.cpp) 负责坐标、颜色标签和复制格式。两个绘制对象共用覆盖层的截图和像素位置。
+- `Editor` 统一判断手柄、标注和空白位置。每次拖动保留起始快照，样式和水印在确认后进入历史。文字可以跨多个手势编辑，整次输入只提交一次。共享高亮透明度随 `LayerStack` 一起撤销或恢复。
+- 每个覆盖层只缓存最近一次含马赛克的合成图。底图、缩放、选区或图层快照变化会使缓存失效。手柄、文字插入光标和准星单独绘制。导出独立合成选区，不读取预览缓存。
+
 ## 升级与验证
 
 静态构建在构建目录的 ela 子目录生成上游副本。[构建适配](../cmake/ElaNativePainting.cmake) 保留 Ela 原有绘制方式，把背景填充、滚动视口和输入框边距改用局部属性。更新 Ela 时检查这些规则和色盘内边距，不必修改 SDK 原文件。
