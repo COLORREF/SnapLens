@@ -1,6 +1,15 @@
 # 只从 QT_ROOT 指定的安装查找 Qt，防止机器上其他版本混入。
 # 必须用 macro 保持 find_package 的目录作用域，否则静态插件导入目标不可见。
 macro(snaplens_find_qt)
+    # find_package 会优先复用 Qt6_DIR，防止更换 SDK 后仍静默链接旧安装。
+    if(Qt6_DIR)
+        file(REAL_PATH "${Qt6_DIR}" _cached_qt)
+        file(REAL_PATH "${QT_ROOT}/lib/cmake/Qt6" _requested_qt)
+        if(NOT _cached_qt STREQUAL _requested_qt)
+            message(FATAL_ERROR "构建目录缓存的 Qt 路径与 QT_ROOT 不同，请切换构建目录或重新生成缓存。\n"
+                "缓存：${_cached_qt}\n指定：${_requested_qt}")
+        endif()
+    endif()
     find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network
         PATHS "${QT_ROOT}" NO_DEFAULT_PATH)
     get_target_property(_actual_type Qt6::Core TYPE)

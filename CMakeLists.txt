@@ -19,7 +19,6 @@ include(cmake/SnapLensEla.cmake)
 
 include(cmake/SnapLensOcr.cmake)
 add_subdirectory(src/translate)
-set(CMAKE_MSVC_RUNTIME_LIBRARY "${SNAPLENS_MSVC_RUNTIME}$<$<CONFIG:Debug>:Debug>")
 add_library(SnapLensOcr STATIC
     src/ocr/ocr_engine.cpp src/ocr/ocr_engine.h
     src/ocr/language_packs.cpp src/ocr/language_packs.h)

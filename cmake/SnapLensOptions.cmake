@@ -1,5 +1,4 @@
-# 构建入口的可覆盖路径和链接模式。更换 Qt 安装时请使用新的构建目录，
-# 避免 CMake 缓存中的 Qt6_DIR 继续指向旧版本。
+# 预设和命令行共用配置入口。依赖路径可在 CMakeUserPresets.json 中覆盖。
 option(SNAPLENS_BUILD_DIAGNOSTICS "在应用中包含功能回归、界面自检和快照命令" ON)
 option(SNAPLENS_BUILD_TESTS "构建单元测试并注册应用回归测试" OFF)
 if(SNAPLENS_BUILD_TESTS AND NOT SNAPLENS_BUILD_DIAGNOSTICS)
@@ -11,23 +10,19 @@ set_property(CACHE SNAPLENS_QT_LINKAGE PROPERTY STRINGS STATIC SHARED)
 set(SNAPLENS_OCR_LINKAGE "STATIC" CACHE STRING "Tesseract/Leptonica 链接方式：STATIC 或 SHARED")
 set_property(CACHE SNAPLENS_OCR_LINKAGE PROPERTY STRINGS STATIC SHARED)
 
-set(_qt_default "$ENV{QT_ROOT}")
-if(NOT _qt_default)
-    set(_qt_default "${PROJECT_SOURCE_DIR}/sdk/qt-6.11.2-static")
+include("${CMAKE_CURRENT_LIST_DIR}/SnapLensSdkPaths.cmake")
+option(SNAPLENS_PREPARE_ASSETS "配置时按固定版本准备 Ela、spdlog 和 OCR 语言包" OFF)
+if(SNAPLENS_PREPARE_ASSETS)
+    include("${CMAKE_CURRENT_LIST_DIR}/PrepareAssets.cmake")
 endif()
-set(QT_ROOT "${_qt_default}"
-    CACHE PATH "Qt 安装根目录（包含 lib/cmake/Qt6）")
-set(TESSERACT_SDK_DIR "${PROJECT_SOURCE_DIR}/sdk/tesseract"
-    CACHE PATH "OCR SDK 根目录（包含 include 和 lib）")
-set(ELA_WIDGETTOOLS_DIR "${PROJECT_SOURCE_DIR}/sdk/ElaWidgetTools-upstream/ElaWidgetTools"
-    CACHE PATH "ElaWidgetTools 上游源码目录（含 ElaWindow.cpp）")
+
 if(SNAPLENS_QT_LINKAGE STREQUAL "STATIC" AND SNAPLENS_OCR_LINKAGE STREQUAL "STATIC")
     set(_default_dist "${PROJECT_SOURCE_DIR}/dist-static")
 else()
     set(_default_dist "${PROJECT_SOURCE_DIR}/dist")
 endif()
 set(SNAPLENS_DIST_DIR "${_default_dist}"
-    CACHE PATH "发布目录；动态构建建议覆盖为 dist")
+    CACHE PATH "程序和运行依赖的发布目录")
 
 # 动态 OCR SDK 的文件名随发行包变化；指定导入库的完整路径。
 # 静态模式沿用本仓库 sdk/tesseract/lib 下的版本化库名。
@@ -38,7 +33,7 @@ set(SNAPLENS_TESSERACT_DLL "" CACHE FILEPATH "动态 Tesseract 运行库（.dll�
 set(SNAPLENS_LEPTONICA_DLL "" CACHE FILEPATH "动态 Leptonica 运行库（.dll）")
 
 foreach(_mode_var SNAPLENS_QT_LINKAGE SNAPLENS_OCR_LINKAGE)
-    if(NOT ${_mode_var} MATCHES "^(STATIC|SHARED)$")
+    if(NOT "${${_mode_var}}" MATCHES "^(STATIC|SHARED)$")
         message(FATAL_ERROR "${_mode_var} 只能设为 STATIC 或 SHARED；当前值：${${_mode_var}}")
     endif()
 endforeach()
@@ -59,14 +54,15 @@ endif()
 set(TESSERACT_INCLUDE_DIR "${TESSERACT_SDK_DIR}/include")
 set(TESSERACT_LIB_DIR "${TESSERACT_SDK_DIR}/lib")
 
-# 链进 EXE 的当前静态库使用 /MT；两边都是 DLL 时使用 /MD。
-# 跨 DLL 边界仍应避免由一侧分配、另一侧释放内存。
-if(SNAPLENS_QT_LINKAGE STREQUAL "STATIC" OR SNAPLENS_OCR_LINKAGE STREQUAL "STATIC")
-    set(SNAPLENS_MSVC_RUNTIME "MultiThreaded")
-else()
-    set(SNAPLENS_MSVC_RUNTIME "MultiThreadedDLL")
+# 在创建任何目标前统一 CRT，包含子目录、第三方库和测试。
+# 静态 SDK 使用 /MT；两侧都为 DLL 时使用 /MD。
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+if(SNAPLENS_QT_LINKAGE STREQUAL "SHARED" AND SNAPLENS_OCR_LINKAGE STREQUAL "SHARED")
+    string(APPEND CMAKE_MSVC_RUNTIME_LIBRARY "DLL")
 endif()
 
+message(STATUS "SDK 根目录：${SNAPLENS_SDK_ROOT}")
+message(STATUS "spdlog：${SNAPLENS_SPDLOG_DIR}")
 message(STATUS "Qt：${SNAPLENS_QT_LINKAGE}，路径：${QT_ROOT}")
 message(STATUS "OCR：${SNAPLENS_OCR_LINKAGE}，SDK：${TESSERACT_SDK_DIR}")
 message(STATUS "ElaWidgetTools：${ELA_WIDGETTOOLS_DIR}")

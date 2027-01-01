@@ -25,8 +25,6 @@ function(snaplens_configure_static_jpeg app_target)
     target_link_libraries(SnapLensJpegPlugin PRIVATE
         Qt6::Core Qt6::Gui Qt6::CorePrivate Qt6::GuiPrivate
         "${TESSERACT_LIB_DIR}/jpeg.lib")
-    set_property(TARGET SnapLensJpegPlugin PROPERTY MSVC_RUNTIME_LIBRARY
-        "${SNAPLENS_MSVC_RUNTIME}$<$<CONFIG:Debug>:Debug>")
     if(MSVC)
         target_compile_options(SnapLensJpegPlugin PRIVATE /utf-8)
     endif()

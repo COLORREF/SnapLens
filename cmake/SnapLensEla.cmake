@@ -30,8 +30,6 @@ add_library(Ela::WidgetTools ALIAS SnapLensEla)
 target_include_directories(SnapLensEla SYSTEM PUBLIC
     "${_ela}" "${_ela}/Development" "${_ela}/Development/Command" "${_ela}/private")
 target_link_libraries(SnapLensEla PUBLIC Qt6::Widgets PRIVATE Qt6::WidgetsPrivate d3d11 dxgi)
-set_property(TARGET SnapLensEla PROPERTY MSVC_RUNTIME_LIBRARY
-    "${SNAPLENS_MSVC_RUNTIME}$<$<CONFIG:Debug>:Debug>")
 if(MSVC)
     target_compile_options(SnapLensEla PRIVATE /utf-8 /bigobj)
     target_precompile_headers(SnapLensEla PRIVATE <QtWidgets/QtWidgets>)

@@ -1,15 +1,12 @@
 # 固定 SDK 源码版本，离线构建；不改变 Qt/OCR 的链接选择。
-set(SNAPLENS_SPDLOG_DIR "${PROJECT_SOURCE_DIR}/sdk/spdlog" CACHE PATH "spdlog 1.17.0 源码目录")
 if(NOT EXISTS "${SNAPLENS_SPDLOG_DIR}/CMakeLists.txt")
-    message(FATAL_ERROR "缺少 spdlog SDK。运行：git clone --depth 1 --branch v1.17.0 https://github.com/gabime/spdlog.git sdk/spdlog")
+    message(FATAL_ERROR "找不到 spdlog 源码：${SNAPLENS_SPDLOG_DIR}。请设置 SNAPLENS_SPDLOG_DIR 或启用 SNAPLENS_PREPARE_ASSETS。")
 endif()
 
 function(snaplens_add_logging)
     set(CMAKE_AUTOMOC OFF)
     set(CMAKE_AUTOUIC OFF)
     set(CMAKE_AUTORCC OFF)
-    # 在创建第三方目标前指定 CRT；仅对 SnapLens 设置属性不会传递给依赖。
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "${SNAPLENS_MSVC_RUNTIME}$<$<CONFIG:Debug>:Debug>")
     set(SPDLOG_BUILD_SHARED OFF CACHE BOOL "" FORCE)
     set(SPDLOG_BUILD_ALL OFF CACHE BOOL "" FORCE)
     set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)

@@ -14,8 +14,4 @@ target_link_libraries(SnapLensAi PUBLIC Qt6::Core Qt6::Network)
 if(MSVC)
     target_compile_options(SnapLensAi PUBLIC /utf-8)
     target_compile_options(SnapLensAi PRIVATE /W4 /permissive-)
-    if(DEFINED SNAPLENS_MSVC_RUNTIME)
-        set_property(TARGET SnapLensAi PROPERTY MSVC_RUNTIME_LIBRARY
-            "${SNAPLENS_MSVC_RUNTIME}$<$<CONFIG:Debug>:Debug>")
-    endif()
 endif()

@@ -13,8 +13,5 @@ function(snaplens_configure_target target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /utf-8 /MP /W4 /permissive- /wd4996)
         target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-        # 至少一侧为静态库时 /MT；两侧均共享时 /MD。
-        set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_LIBRARY
-            "${SNAPLENS_MSVC_RUNTIME}$<$<CONFIG:Debug>:Debug>")
     endif()
 endfunction()
