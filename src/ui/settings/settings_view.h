@@ -14,7 +14,7 @@
 // ============================================================================
 
 #include "ui/snapkit.h"
-#include "translate/ai_catalog.h"
+#include "settings.h"
 
 #include <QMap>
 #include <QJsonObject>
@@ -39,7 +39,6 @@ class QSpinBox;
 class QStackedWidget;
 class QVBoxLayout;
 class QProgressBar;
-class Settings;
 class NotifyManager;
 class ColorPickerButton;
 class ApiClient;
@@ -59,6 +58,7 @@ public:
     void selectPage(int index);
     void selectCategory(const QString& id);
     int  pageCount() const;
+    const SettingsChanges& lastChanges() const { return m_lastChanges; }
 
 signals:
     /// 配置已通过校验并成功落盘（宿主窗口据此重新应用热键/日志级别/启动模式等）。
@@ -100,6 +100,7 @@ private:
     bool saveToSettings();
     /// 配置 → 控件（「放弃修改」与初始化共用）。
     void loadFromSettings();
+    void syncWindowPreferences();
 
     // ---- 联动（从属设置不适用时隐藏整张卡片，保留控件值）----
     // 每个刷新方法都从控件当前状态重新计算，避免"多个开关互相覆盖"的状态机 bug。
@@ -126,6 +127,7 @@ private:
     void resetConfigDir();
 
     Settings*      m_settings      = nullptr;
+    SettingsChanges m_lastChanges;
     NotifyManager* m_notifyManager = nullptr;
 
     QVector<ResetItem> m_resetItems;  // 表驱动重置注册表
@@ -311,6 +313,8 @@ private:
     QComboBox*         m_themeCombo        = nullptr;
     QComboBox*         m_appModeCombo      = nullptr;
     QComboBox*         m_closeToTrayCombo  = nullptr;
+    bool m_appModeEdited = false;
+    bool m_closeToTrayEdited = false;
     ElaToggleSwitch*   m_notifyCopy        = nullptr;
     ElaToggleSwitch*   m_notifySaveSuccess = nullptr;
     ElaToggleSwitch*   m_notifySaveFail    = nullptr;

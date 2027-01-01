@@ -241,6 +241,7 @@ QWidget* SettingsView::buildBody()
 void SettingsView::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
+    syncWindowPreferences();
     syncTranslationChoices();
 }
 
@@ -770,11 +771,15 @@ QWidget* SettingsView::buildGeneralTab()
                              {"后台运行（系统托盘）", QStringLiteral("screenshot")}},
                             m_settings->app_mode == "translate" ? 0 : 1,
                             &m_appModeCombo, page));
+    m_appModeCombo->setObjectName("startupMode");
+    connect(m_appModeCombo, &QComboBox::currentIndexChanged, this, [this] { m_appModeEdited = true; });
 
     auto* closeCard = new SettingsCard("关闭主窗口时",
                                        "选择「每次询问」会在关闭时确认", page);
     m_closeToTrayCombo = new ElaComboBox(closeCard);
+    m_closeToTrayCombo->setObjectName("closeToTray");
     m_closeToTrayCombo->addItems({"每次询问", "后台运行（最小化到托盘）", "退出程序"});
+    connect(m_closeToTrayCombo, &QComboBox::currentIndexChanged, this, [this] { m_closeToTrayEdited = true; });
     m_closeToTrayCombo->setMinimumWidth(190);
     closeCard->addControl(m_closeToTrayCombo);
     page->addBlock(closeCard);
@@ -987,10 +992,11 @@ bool SettingsView::saveToSettings()
     m_settings->text_translation_prompt = m_textPromptEdit->toPlainText().trimmed();
 
     m_settings->theme_mode = m_themeCombo->currentData().toString();
-    m_settings->app_mode = m_appModeCombo->currentData().toString();
-    const int ctIdx = m_closeToTrayCombo->currentIndex();
-    m_settings->close_to_tray = (ctIdx == 1) ? QVariant(true)
-                                             : (ctIdx == 2) ? QVariant(false) : QVariant();
+    if (m_appModeEdited) m_settings->app_mode = m_appModeCombo->currentData().toString();
+    if (m_closeToTrayEdited) {
+        const int index = m_closeToTrayCombo->currentIndex();
+        m_settings->close_to_tray = index == 0 ? QVariant() : QVariant(index == 1);
+    }
 
     m_settings->notify_copy = m_notifyCopy->getIsToggled();
     m_settings->notify_save_success = m_notifySaveSuccess->getIsToggled();
@@ -1011,7 +1017,24 @@ bool SettingsView::saveToSettings()
         if (m_notifyManager) m_notifyManager->warn("保存失败", "无法写入配置文件或配置目录指向，请检查目录权限。", this);
         return false;
     }
+    m_lastChanges = m_settings->changesSince(previous);
+    m_appModeEdited = m_closeToTrayEdited = false;
+    syncWindowPreferences();
     return true;
+}
+
+// 托盘和关闭对话框也能即时保存这两项。只同步用户还未在设置页修改的值。
+void SettingsView::syncWindowPreferences()
+{
+    if (!m_appModeEdited) {
+        const QSignalBlocker block(m_appModeCombo);
+        m_appModeCombo->setCurrentIndex(m_appModeCombo->findData(m_settings->app_mode));
+    }
+    if (!m_closeToTrayEdited) {
+        const QSignalBlocker block(m_closeToTrayCombo);
+        const auto& value = m_settings->close_to_tray;
+        m_closeToTrayCombo->setCurrentIndex(value.isNull() ? 0 : value.toBool() ? 1 : 2);
+    }
 }
 
 void SettingsView::loadFromSettings()
@@ -1099,14 +1122,8 @@ void SettingsView::loadFromSettings()
     // 常规（主题放最后：它会触发全局重绘）
     const int themeIdx = m_themeCombo->findData(s.theme_mode);
     if (themeIdx >= 0) m_themeCombo->setCurrentIndex(themeIdx);
-    m_appModeCombo->setCurrentIndex(s.app_mode == "translate" ? 0 : 1);
-    if (s.close_to_tray.toBool() == true)
-        m_closeToTrayCombo->setCurrentIndex(1);
-    else if (s.close_to_tray.toBool() == false
-             && s.close_to_tray.isValid() && !s.close_to_tray.isNull())
-        m_closeToTrayCombo->setCurrentIndex(2);
-    else
-        m_closeToTrayCombo->setCurrentIndex(0);
+    m_appModeEdited = m_closeToTrayEdited = false;
+    syncWindowPreferences();
 
     setToggle(m_notifyCopy, s.notify_copy);
     setToggle(m_notifySaveSuccess, s.notify_save_success);
@@ -1160,6 +1177,7 @@ void SettingsView::onResetAll()
         if (m_notifyManager) m_notifyManager->warn("恢复失败", "配置无法保存，请检查目录权限。", this);
         return;
     }
+    m_lastChanges = m_settings->changesSince(previous);
     loadFromSettings();
     emit settingsSaved();
     ElaMessageBar::success(ElaMessageBarType::TopRight,
@@ -1274,8 +1292,11 @@ void SettingsView::buildResetTable() {
             int idx = m_themeCombo->findData(d.theme_mode);
             if (idx >= 0) m_themeCombo->setCurrentIndex(idx);
         }},
-        {"general", [this](const Settings& d){ m_appModeCombo->setCurrentIndex(d.app_mode == "translate" ? 0 : 1); }},
-        {"general", [this](const Settings&){ m_closeToTrayCombo->setCurrentIndex(0); }},  // 默认"询问"
+        {"general", [this](const Settings& d){
+            m_appModeCombo->setCurrentIndex(m_appModeCombo->findData(d.app_mode));
+            m_closeToTrayCombo->setCurrentIndex(0);
+            m_appModeEdited = m_closeToTrayEdited = true;
+        }},
         {"general", [this](const Settings& d){ setToggle(m_notifyCopy, d.notify_copy); }},
         {"general", [this](const Settings& d){ setToggle(m_notifySaveSuccess, d.notify_save_success); }},
         {"general", [this](const Settings& d){ setToggle(m_notifySaveFail, d.notify_save_fail); }},

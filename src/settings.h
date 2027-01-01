@@ -288,6 +288,16 @@ inline const QVector<SettingDef> SETTING_DEFS = {
 // Settings 类
 // ============================================================================
 
+// 首次启动需要应用全部配置。之后只刷新实际依赖这些字段的运行中服务。
+struct SettingsChanges {
+    bool hotkey = true;
+    bool capture = true; // 截图入口的提示、菜单和默认操作
+    bool startup = true;
+    bool logging = true;
+    bool translation = true;
+    bool ocr = true;
+};
+
 /** @brief 表驱动的配置快照；持久化采用 QSaveFile 原子替换。
  * @details 实例不是并发容器，后台任务应在 GUI 线程构造时复制所需字段。
  */
@@ -298,6 +308,7 @@ public:
 
     // 序列化
     QJsonObject toDict() const;
+    SettingsChanges changesSince(const Settings& previous) const;
 
     // 从 dict 批量更新
     void updateFromDict(const QJsonObject& data);

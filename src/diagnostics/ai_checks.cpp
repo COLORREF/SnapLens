@@ -69,6 +69,23 @@ void checkAiProviders(QStringList& failures)
         return;
     }
     auto save = [&] { QMetaObject::invokeMethod(&view, "onSave", Qt::DirectConnection); };
+    auto* startup = view.findChild<QComboBox*>("startupMode");
+    auto* closeAction = view.findChild<QComboBox*>("closeToTray");
+    if (startup && closeAction) {
+        settings.app_mode = "screenshot";
+        settings.close_to_tray = true;
+        save();
+        check(settings.app_mode == "screenshot" && settings.close_to_tray.toBool()
+              && startup->currentData() == "screenshot" && closeAction->currentIndex() == 1,
+              "saving the form overwrote preferences changed from the tray or close dialog");
+        startup->setCurrentIndex(startup->findData("translate"));
+        closeAction->setCurrentIndex(0);
+        save();
+        check(settings.app_mode == "translate" && settings.close_to_tray.isNull()
+              && view.lastChanges().startup && !view.lastChanges().translation && !view.lastChanges().hotkey,
+              "explicit window preferences or settings change categories were lost");
+    } else failures << "startup or close preference missing";
+
     const QString personal = "deepseek-v4.1-flash-个人";
     const QString work = "deepseek-v4.1-flash-公司";
     name->setText("DeepSeek-个人");
