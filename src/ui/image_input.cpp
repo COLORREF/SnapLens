@@ -64,27 +64,40 @@ bool ImageInput::loadFile(const QString& path)
     return true;
 }
 
+ImageInput::Payload ImageInput::classify(const QMimeData* data) const
+{
+    if (!data) return Payload::Other;
+    const auto urls = data->urls();
+    const bool files = std::any_of(urls.cbegin(), urls.cend(), [](const QUrl& url) { return url.isLocalFile(); });
+    if (!files && !data->hasImage()) return Payload::Other;
+    // 拒绝的图片负载不能回落到文本粘贴，否则会插入本地文件路径。
+    if (isScreenshot() || m_busy || (m_mode == Mode::Single && urls.size() > 1))
+        return Payload::Rejected;
+    // 文件管理器可同时提供多条路径和一张缩略图，优先保留文件顺序与原始分辨率。
+    if (files && urls.size() > 1) {
+        const bool local = std::all_of(urls.cbegin(), urls.cend(), [](const QUrl& url) { return url.isLocalFile(); });
+        return local ? Payload::LocalFiles : Payload::Rejected;
+    }
+    return data->hasImage() ? Payload::Bitmap : Payload::LocalFiles;
+}
+
 bool ImageInput::accepts(const QMimeData* data) const
 {
-    if (isScreenshot() || !data) return false;
-    const bool multiple = m_mode == Mode::Multiple;
-    // 文件管理器可能同时提供多条文件路径和一张预览图，单图入口不能误收预览图。
-    if (data->hasImage()) return multiple || !data->hasUrls() || data->urls().size() <= 1;
-    const auto urls = data->urls();
-    return !urls.isEmpty() && (multiple || urls.size() == 1)
-        && std::all_of(urls.cbegin(), urls.cend(), [](const QUrl& url) { return url.isLocalFile(); });
+    const auto kind = classify(data);
+    return kind == Payload::Bitmap || kind == Payload::LocalFiles;
 }
 
 bool ImageInput::importImage(const QMimeData* data)
 {
-    if (m_busy || !accepts(data)) return false;
-    if (!data->hasImage()) {
+    const auto kind = classify(data);
+    if (kind == Payload::LocalFiles) {
         bool loaded = false;
         const auto urls = data->urls();
         for (const auto& url : urls)
             if (loadFile(url.toLocalFile())) loaded = true;
         return loaded;
     }
+    if (kind != Payload::Bitmap) return false;
     const auto pixmap = qvariant_cast<QPixmap>(data->imageData());
     if (pixmap.isNull()) return false;
     setImage(pixmap);
@@ -189,7 +202,7 @@ void ImagePanel::pasteImage()
                      : "请先复制一张图片或一个本地图片文件。", 2600, window());
         return;
     }
-    const bool hasImage = mime->hasImage();
+    const bool hasImage = m_input->classify(mime) == ImageInput::Payload::Bitmap;
     // 文件解码失败时 loadFile 已给出具体原因。
     if (!m_input->importImage(mime) && hasImage)
         ElaMessageBar::warning(ElaMessageBarType::TopRight, "无法粘贴图片",

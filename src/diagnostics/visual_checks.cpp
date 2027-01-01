@@ -637,6 +637,21 @@ int checkTranslationPaste()
     QGuiApplication::clipboard()->setText("between");
     if (paste(middle) != middle || middle->toPlainText() != "between" || composer.imageCount() != 2)
         return fail("Text paste changed focus or lost the text between images");
+
+    QTemporaryDir files;
+    const auto a = files.filePath("first.png"), b = files.filePath("second.png");
+    if (!files.isValid() || !image.scaledToWidth(10).save(a) || !image.scaledToWidth(20).save(b))
+        return fail("Cannot prepare mixed clipboard data");
+    auto* mixed = new QMimeData;
+    mixed->setUrls({QUrl::fromLocalFile(a), QUrl::fromLocalFile(b)});
+    mixed->setImageData(image.scaledToWidth(5));
+    QGuiApplication::clipboard()->setMimeData(mixed);
+    last->setFocus();
+    paste(last);
+    const auto parts = composer.parts();
+    if (composer.imageCount() != 4 || parts.size() != 5 || parts.at(3).image.width() != 10
+        || parts.at(4).image.width() != 20 || parts.at(1).text != "between")
+        return fail("Multiple local images lost their order or were replaced by a preview");
     return 0;
 }
 

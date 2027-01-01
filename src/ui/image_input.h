@@ -20,6 +20,8 @@ public:
     QPushButton* createCopyButton(QWidget* parent);
     void chooseFile();
     bool loadFile(const QString& path);
+    enum class Payload { Other, Bitmap, LocalFiles, Rejected };
+    Payload classify(const QMimeData* data) const;
     bool accepts(const QMimeData* data) const;
     bool importImage(const QMimeData* data);
     void setImage(const QPixmap& image);
