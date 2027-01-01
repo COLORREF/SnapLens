@@ -17,8 +17,8 @@ public:
     int selection() const { return m_selected; }
     bool hasPrivacy() const { return layers().hasPrivacy(crop(), m_scale); }
     int highlightOpacity() const { return layers().highlightOpacity(); }
-    bool busy() const { return m_gesture != Gesture::None; }
-    bool adjustingCrop() const { return m_gesture == Gesture::MoveCrop || m_gesture == Gesture::ResizeCrop; }
+    bool busy() const { return m_active.has_value(); }
+    bool adjustingCrop() const { return gesture() == Gesture::MoveCrop || gesture() == Gesture::ResizeCrop; }
     bool adjustingSegment() const;
     bool adjustingBox() const;
     bool canUndo() const { return !m_undo.isEmpty(); }
@@ -61,30 +61,38 @@ private:
         Qt::Edges edges;
         int target = -1;
     };
+    // 按下时捕获手势和快照，松手或取消时一并释放。文字编辑可跨越多次手势。
+    struct ActiveGesture {
+        Control hit;
+        Scene before;
+        QPoint origin;
+        QPoint directionOrigin;
+        QPoint drawOffset;
+        bool movingDraft = false;
+    };
+    Gesture gesture() const { return m_active ? m_active->hit.gesture : Gesture::None; }
     Control hitAt(QPoint point, Tool tool) const;
     Control controlAt(QPoint point, Tool tool) const;
     void remember(const Scene& before);
     Gesture endpointAt(QPoint point) const;
-    bool movingEndpoint() const { return m_gesture == Gesture::MoveStart || m_gesture == Gesture::MoveEnd; }
+    bool movingEndpoint() const { return gesture() == Gesture::MoveStart || gesture() == Gesture::MoveEnd; }
     int moveTarget(QPoint point, Tool tool) const;
+    void dragCrop(QPoint point);
+    void dragDraft(QPoint point, bool constrain);
+    void dragEndpoint(Mark& mark, QPoint point, bool constrain);
+    void dragFrame(Mark& mark, QPoint point, bool constrain);
     void moveMark(QPoint delta);
     void previewStyle(Style style, Tool active);
     void commitPreview();
 
     const QRect m_screen;
     const qreal m_scale;
-    Scene m_scene, m_before;
+    Scene m_scene;
+    std::optional<ActiveGesture> m_active;
     std::optional<Scene> m_textBefore;
     std::optional<LayerStack> m_previewLayers;
     QList<Scene> m_undo, m_redo;
     int m_selected = -1;
-    Gesture m_gesture = Gesture::None;
-    QPoint m_origin;
-    bool m_movingDraft = false;
-    QPoint m_drawOffset;
-    QPoint m_directionOrigin;
-    Qt::CursorShape m_endpointCursor = Qt::SizeHorCursor;
-    Qt::Edges m_edges;
 };
 
 } // namespace Capture

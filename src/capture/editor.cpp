@@ -105,6 +105,7 @@ const Mark* Editor::selected() const
 
 void Editor::deselect()
 {
+    cancel();
     finishText(true);
     cancelPreview();
     m_selected = -1;
@@ -114,10 +115,9 @@ void Editor::clear()
 {
     m_textBefore.reset();
     m_scene = {};
-    m_before = {};
+    m_active.reset();
     m_undo.clear();
     m_redo.clear();
-    m_gesture = Gesture::None;
     deselect();
 }
 
@@ -142,12 +142,12 @@ void Editor::setCrop(QRect box)
 
 bool Editor::adjustingSegment() const
 {
-    return movingEndpoint() || (m_gesture == Gesture::MoveMark && selected() && selected()->segment());
+    return movingEndpoint() || (gesture() == Gesture::MoveMark && selected() && selected()->segment());
 }
 
 bool Editor::adjustingBox() const
 {
-    return (m_gesture == Gesture::MoveMark || m_gesture == Gesture::ResizeMark || m_gesture == Gesture::RotateMark)
+    return (gesture() == Gesture::MoveMark || gesture() == Gesture::ResizeMark || gesture() == Gesture::RotateMark)
         && selected() && selected()->box();
 }
 
@@ -235,12 +235,10 @@ bool Editor::emptyCropHit(QPoint point) const
 
 Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
 {
-    if (movingEndpoint()) return m_endpointCursor;
-    if (m_gesture == Gesture::RotateMark) return Qt::ClosedHandCursor;
-    if (m_gesture == Gesture::ResizeMark) return resizeCursor(m_edges, selected()->style.angle);
-    if (m_gesture == Gesture::MoveMark) return Qt::SizeAllCursor;
-    if (m_gesture == Gesture::Draw) return m_movingDraft ? Qt::SizeAllCursor : Qt::CrossCursor;
-    return hitAt(point, tool).cursor;
+    if (!m_active) return hitAt(point, tool).cursor;
+    if (gesture() == Gesture::RotateMark) return Qt::ClosedHandCursor;
+    if (m_active->movingDraft) return Qt::SizeAllCursor;
+    return m_active->hit.cursor;
 }
 
 bool Editor::press(QPoint point, Tool tool, Style style)
@@ -255,19 +253,10 @@ bool Editor::press(QPoint point, Tool tool, Style style)
         deselect();
         return crop().contains(point);
     }
-    m_origin = point;
-    m_gesture = hit.gesture;
-    m_edges = hit.edges;
+    m_active = ActiveGesture{hit, m_scene, point, point};
     if (hit.target >= 0) m_selected = hit.target;
-    if (adjustingCrop()) deselect();
-    if (movingEndpoint()) {
-        m_directionOrigin = point;
-        m_endpointCursor = hit.cursor;
-    }
-    m_before = m_scene;
-    if (m_gesture == Gesture::Draw) {
-        m_movingDraft = false;
-        m_drawOffset = {};
+    if (adjustingCrop()) m_selected = -1;
+    if (hit.gesture == Gesture::Draw) {
         Mark mark{tool, style, point, point};
         // 图形的角度只属于当前标注，连续绘制不继承上一项的旋转。
         if (mark.box()) mark.style.angle = 0;
@@ -296,129 +285,142 @@ void Editor::moveMark(QPoint delta)
 
 bool Editor::setDrawingMove(bool enabled, QPoint pointer)
 {
-    if (m_gesture != Gesture::Draw || !selected()->box() || m_movingDraft == enabled) return false;
+    if (gesture() != Gesture::Draw || !selected()->box() || m_active->movingDraft == enabled) return false;
     // Shift 约束或屏幕边缘可能让端点偏离鼠标，切换模式时保留偏移，避免框跳动。
-    m_drawOffset = selected()->end - pointer;
-    m_movingDraft = enabled;
+    m_active->drawOffset = selected()->end - pointer;
+    m_active->movingDraft = enabled;
     return true;
+}
+
+void Editor::dragCrop(QPoint point)
+{
+    const auto& active = *m_active;
+    const auto initial = active.before.crop;
+    auto delta = point - active.origin;
+    // 抓住框外手柄时保留按下偏移，到达屏幕边缘后仍能把选区拖到最边上。
+    const auto offset = active.origin - bounded(active.origin, initial);
+    if ((offset.x() < 0 && point.x() <= m_screen.left()) || (offset.x() > 0 && point.x() >= m_screen.right()))
+        delta.rx() += offset.x();
+    if ((offset.y() < 0 && point.y() <= m_screen.top()) || (offset.y() > 0 && point.y() >= m_screen.bottom()))
+        delta.ry() += offset.y();
+    m_scene.crop = gesture() == Gesture::ResizeCrop ? resize(initial, active.hit.edges, delta, m_screen)
+                                                   : initial.translated(motion(initial, delta, m_screen));
+}
+
+void Editor::dragDraft(QPoint point, bool constrain)
+{
+    auto& active = *m_active;
+    if (active.movingDraft) {
+        moveMark(point + active.drawOffset - selected()->end);
+        active.origin = selected()->start;
+        return;
+    }
+    auto& mark = m_scene.layers.edit(m_selected);
+    point = bounded(point + active.drawOffset, m_screen);
+    if (constrain && mark.box()) {
+        const auto d = point - active.origin;
+        const int side = qMin(qAbs(d.x()), qAbs(d.y()));
+        point = active.origin + QPoint(d.x() < 0 ? -side : side, d.y() < 0 ? -side : side);
+    } else if (constrain && mark.segment()) {
+        point = snapSegment(active.origin, point, m_screen);
+    }
+    mark.end = point;
+    if (!mark.points.isEmpty() && mark.points.last() != point) mark.points.append(point);
+    if (mark.tool == Tool::Number) {
+        mark.start = mark.end;
+        fitToCanvas(mark, m_screen, m_scale);
+    }
+}
+
+void Editor::dragEndpoint(Mark& mark, QPoint point, bool constrain)
+{
+    auto& active = *m_active;
+    // 按最近一段位移判断方向，转向不必越过按下位置。轻微抖动或斜向移动时保留原光标。
+    const auto movement = point - active.directionOrigin;
+    const int dx = qAbs(movement.x()), dy = qAbs(movement.y());
+    if (qMax(dx, dy) >= qRound(3 * m_scale)) {
+        if (qAbs(dx - dy) >= qRound(2 * m_scale))
+            active.hit.cursor = dx > dy ? Qt::SizeHorCursor : Qt::SizeVerCursor;
+        active.directionOrigin = point;
+    }
+    const bool start = gesture() == Gesture::MoveStart;
+    const QPoint anchor = start ? mark.end : mark.start;
+    auto& moving = start ? mark.start : mark.end;
+    const QPoint target = moving + (point - active.origin);
+    moving = constrain && point != active.origin ? snapSegment(anchor, target, m_screen) : bounded(target, m_screen);
+}
+
+void Editor::dragFrame(Mark& mark, QPoint point, bool constrain)
+{
+    const auto& active = *m_active;
+    if (gesture() == Gesture::ResizeMark && mark.box() && !mark.style.angle) {
+        const auto initial = mark.bounds(m_scale);
+        const auto rect = resize(initial, active.hit.edges, point - active.origin, m_screen);
+        // 逆向绘制的起终点不一定是左上和右下。缩放受限时仍保留原值。
+        if (rect == initial) return;
+        mark.start = rect.topLeft();
+        mark.end = rect.bottomRight();
+        return;
+    }
+
+    // 旋转及换行都会改变外接矩形，沿标注自身的局部坐标轴调整。
+    const auto transform = [&](const auto& frame) {
+        if (gesture() == Gesture::RotateMark)
+            mark.style.angle = frame.angleForDrag(active.origin, point, constrain);
+        else
+            frame.resize(mark, active.hit.edges, bounded(point, m_screen) - active.origin);
+    };
+    if (mark.tool == Tool::Text) transform(TextFrame(mark, m_scale, m_screen));
+    else transform(RotationFrame(mark, m_scale, m_screen));
+    fitToCanvas(mark, m_screen, m_scale);
 }
 
 void Editor::drag(QPoint point, bool constrain)
 {
-    if (!busy()) return;
-    auto delta = point - m_origin;
-    // 抓住框外手柄时保留按下偏移，到达屏幕边缘后仍能把选区拖到最边上。
-    if (adjustingCrop()) {
-        const auto offset = m_origin - bounded(m_origin, m_before.crop);
-        if ((offset.x() < 0 && point.x() <= m_screen.left()) || (offset.x() > 0 && point.x() >= m_screen.right()))
-            delta.rx() += offset.x();
-        if ((offset.y() < 0 && point.y() <= m_screen.top()) || (offset.y() > 0 && point.y() >= m_screen.bottom()))
-            delta.ry() += offset.y();
+    if (!m_active) return;
+    if (adjustingCrop()) return dragCrop(point);
+    if (gesture() == Gesture::Draw) return dragDraft(point, constrain);
+
+    // 单击选择或拖回起点时直接复用原图层，不拆分共享的标注列表。
+    if (point == m_active->origin && !movingEndpoint()) {
+        m_scene.layers = m_active->before.layers;
+        return;
     }
-    if (m_gesture == Gesture::ResizeCrop) {
-        m_scene.crop = resize(m_before.crop, m_edges, delta, m_screen);
-    } else if (m_gesture == Gesture::MoveCrop) {
-        m_scene.crop = m_before.crop.translated(motion(m_before.crop, delta, m_screen));
-    } else if (m_gesture == Gesture::MoveMark) {
-        m_scene.layers.edit(m_selected) = m_before.layers.marks().at(m_selected);
-        moveMark(delta);
-    } else if (m_gesture == Gesture::RotateMark
-               || (m_gesture == Gesture::ResizeMark && (selected()->tool == Tool::Text || selected()->style.angle))) {
-        // 旋转及换行都会改变外接矩形。始终在按下时的局部坐标系计算，避免连续拖动累积误差。
-        const auto& original = m_before.layers.marks().at(m_selected);
-        auto& mark = m_scene.layers.edit(m_selected);
-        mark = original;
-        if (delta.isNull()) return;
-        const auto transform = [&](const auto& frame) {
-            if (m_gesture == Gesture::RotateMark)
-                mark.style.angle = frame.angleForDrag(m_origin, point, constrain);
-            else
-                frame.resize(mark, m_edges, bounded(point, m_screen) - m_origin);
-        };
-        if (original.tool == Tool::Text) transform(TextFrame(original, m_scale, m_screen));
-        else transform(RotationFrame(original, m_scale, m_screen));
-        fitToCanvas(mark, m_screen, m_scale);
-    } else if (m_gesture == Gesture::ResizeMark || movingEndpoint()) {
-        const auto& original = m_before.layers.marks().at(m_selected);
-        auto& mark = m_scene.layers.edit(m_selected);
-        if (movingEndpoint()) {
-            // 按最近一段位移判断方向，转向不必越过按下位置。轻微抖动或斜向移动时保留原光标。
-            const auto motion = point - m_directionOrigin;
-            const int dx = qAbs(motion.x()), dy = qAbs(motion.y());
-            if (qMax(dx, dy) >= qRound(3 * m_scale)) {
-                if (qAbs(dx - dy) >= qRound(2 * m_scale))
-                    m_endpointCursor = dx > dy ? Qt::SizeHorCursor : Qt::SizeVerCursor;
-                m_directionOrigin = point;
-            }
-            const bool start = m_gesture == Gesture::MoveStart;
-            const QPoint anchor = start ? original.end : original.start;
-            const QPoint target = (start ? original.start : original.end) + delta;
-            auto& moving = start ? mark.start : mark.end;
-            moving = constrain && !delta.isNull() ? snapSegment(anchor, target, m_screen) : bounded(target, m_screen);
-        } else {
-            const auto initial = original.bounds(m_scale);
-            const auto rect = resize(initial, m_edges, delta, m_screen);
-            // 逆向绘制的起终点不一定是左上和右下。原地松开或拖回原位时保留原值。
-            if (rect == initial) {
-                mark = original;
-                return;
-            }
-            mark.start = rect.topLeft();
-            mark.end = rect.bottomRight();
-        }
-    } else if (m_movingDraft) {
-        moveMark(point + m_drawOffset - selected()->end);
-        m_origin = selected()->start;
-    } else {
-        auto& mark = m_scene.layers.edit(m_selected);
-        point = bounded(point + m_drawOffset, m_screen);
-        if (constrain && mark.box()) {
-            const auto d = point - m_origin;
-            const int side = qMin(qAbs(d.x()), qAbs(d.y()));
-            point = m_origin + QPoint(d.x() < 0 ? -side : side, d.y() < 0 ? -side : side);
-        } else if (constrain && mark.segment()) {
-            point = snapSegment(m_origin, point, m_screen);
-        }
-        mark.end = point;
-        if (!mark.points.isEmpty() && mark.points.last() != point) mark.points.append(point);
-        if (mark.tool == Tool::Number) {
-            mark.start = mark.end;
-            fitToCanvas(mark, m_screen, m_scale);
-        }
-    }
+    // 每帧从按下时的原标注重新计算，避免拖动时累积舍入误差。
+    auto& mark = m_scene.layers.edit(m_selected);
+    mark = m_active->before.layers.marks().at(m_selected);
+    if (gesture() == Gesture::MoveMark) return moveMark(point - m_active->origin);
+    if (movingEndpoint()) return dragEndpoint(mark, point, constrain);
+    dragFrame(mark, point, constrain);
 }
 
 void Editor::release(QPoint point, bool constrain)
 {
-    if (!busy()) return;
+    if (!m_active) return;
     drag(point, constrain);
-    bool changed = crop() != m_before.crop;
-    if (m_gesture == Gesture::Draw) {
-        const auto* mark = selected();
-        if (mark->start == mark->end && mark->points.isEmpty() && !mark->number) {
-            cancel();
-            return;
-        }
+    const auto& before = m_active->before;
+    const auto* mark = selected();
+    bool changed = crop() != before.crop;
+    if (gesture() == Gesture::Draw) {
+        if (mark->start == mark->end && mark->points.isEmpty() && !mark->number) return cancel();
         changed = true;
-    } else if (movingEndpoint() && selected()->start == selected()->end) {
-        m_scene = m_before;
-    } else if (selected()) {
-        const auto& old = m_before.layers.marks().at(m_selected);
-        changed = old.start != selected()->start || old.end != selected()->end
-            || old.textBox != selected()->textBox || old.style.angle != selected()->style.angle;
+    } else if (movingEndpoint() && mark->start == mark->end) {
+        m_scene = before;
+    } else if (mark) {
+        const auto& old = before.layers.marks().at(m_selected);
+        changed = old.start != mark->start || old.end != mark->end
+            || old.textBox != mark->textBox || old.style.angle != mark->style.angle;
     }
-    if (changed) remember(m_before);
-    m_before = {};
-    m_gesture = Gesture::None;
+    if (changed) remember(before);
+    m_active.reset();
 }
 
 void Editor::cancel()
 {
-    if (!busy()) return;
-    m_scene = m_before;
-    m_before = {};
-    m_gesture = Gesture::None;
-    if (!editingText()) deselect();
+    if (!m_active) return;
+    m_scene = std::move(m_active->before);
+    m_active.reset();
+    if (!editingText()) m_selected = -1;
 }
 
 void Editor::nudge(QPoint delta)
@@ -520,7 +522,7 @@ void Editor::updateText(const QString& text)
 void Editor::finishText(bool commit)
 {
     if (!editingText()) return;
-    if (busy()) cancel();
+    cancel();
     cancelPreview();
     Scene before = std::move(*m_textBefore);
     m_textBefore.reset();
