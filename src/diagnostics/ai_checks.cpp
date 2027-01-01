@@ -1,8 +1,10 @@
 #include "regression_checks.h"
 #include "settings.h"
 #include "ui/settings/settings_view.h"
+#include "ui/capture_options.h"
 #include "translate/ai_request_options.h"
 #include "translate/ai_model_selector.h"
+#include "translate/translation_page.h"
 #include <QListWidget>
 #include <QApplication>
 #include <QDir>
@@ -213,6 +215,25 @@ void checkAiProviders(QStringList& failures)
     check(selector.snapshot().apiKey == second.key, "OCR did not follow last selection");
     selector.setMode(TranslationMode::Text);
     check(selector.snapshot().model == "shared", "returning to text did not restore default");
+
+    // 保存其他设置也会通知打开的翻译页，不应重置本次草稿的临时选择。
+    {
+        CaptureOptions options(&settings, &view);
+        TranslationPage page(&settings, nullptr, &options, nullptr);
+        QObject::connect(&view, &SettingsView::settingsSaved, &page, &TranslationPage::refreshSettings);
+        auto* picker = page.findChild<AiModelSelector*>();
+        auto* model = page.findChild<QComboBox*>("translationModel");
+        if (picker && model) {
+            model->setCurrentText("b");
+            save();
+            check(picker->currentRef() == AiModelRef{original.providerId, "b"}
+                  && settings.ai.forMode(TranslationMode::Text).model == "shared",
+                  "saving unrelated settings cleared temporary model");
+            QMetaObject::invokeMethod(&page, "clearWorkspace", Qt::DirectConnection);
+            check(picker->currentRef() == AiModelRef{original.providerId, "shared"},
+                  "clearing the draft did not restore fixed model");
+        } else failures << "translation page model picker missing";
+    }
 
     view.selectCategory("ai");
     auto* remove = view.findChild<QPushButton*>("aiDeleteProvider");

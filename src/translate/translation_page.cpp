@@ -291,7 +291,8 @@ void TranslationPage::refreshSettings()
         m_language->setCurrentText(m_defaultLanguage);
     }
     const bool resume = m_waitingForAi;
-    m_selector->setMode(mode(), true);
+    // 刷新服务配置时仍在编辑同一份草稿。切换输入方式和清空工作区才重置临时选择。
+    m_selector->refresh();
     m_composer->refreshSettings();
     if (resume && AiRequestOptions::forModel(*m_settings, m_selector->currentRef()).isConfigured()) {
         m_waitingForAi = false;
