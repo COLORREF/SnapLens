@@ -1288,6 +1288,14 @@ void checkTextInput(QStringList& failures)
     auto* input = overlay.findChild<QTextEdit*>("captureText");
     if (!input || !input->isVisible() || !bar->isVisible()) { failures << "No inline text editor"; return; }
     input->insertPlainText("本周复核通过");
+    const auto from = point + QPoint(8, 15), to = point + QPoint(76, 15);
+    drag(from, to);
+    const auto expectedText = input->textCursor().selectedText();
+    mouse(&overlay, QEvent::MouseButtonPress, from);
+    mouse(&overlay, QEvent::MouseButtonRelease, to);
+    if (expectedText.isEmpty() || input->textCursor().selectedText() != expectedText)
+        failures << "Text selection did not include the release position";
+    input->moveCursor(QTextCursor::End);
     QKeyEvent newline(QEvent::KeyPress, Qt::Key_Return, Qt::ShiftModifier, "\r");
     QApplication::sendEvent(input, &newline);
     input->insertPlainText("按计划交付");
@@ -2293,6 +2301,15 @@ void checkOverlay(QStringList& failures)
     key(Qt::Key_V);
     int confirmed = 0;
     QObject::connect(&overlay, &SnipOverlay::actionChosen, &overlay, [&] { ++confirmed; });
+    key(Qt::Key_M);
+    drag({680, 240}, {810, 310});
+    key(Qt::Key_V);
+    const QPoint mosaicCenter(741, 275);
+    drag(mosaicCenter, mosaicCenter);
+    mouse(QEvent::MouseButtonDblClick, mosaicCenter);
+    mouse(QEvent::MouseButtonRelease, mosaicCenter);
+    if (confirmed) failures << "Double click on mosaic triggered output";
+    key(Qt::Key_Z, Qt::ControlModifier);
     drag(crop.center(), crop.center());
     mouse(QEvent::MouseButtonDblClick, crop.center());
     if (confirmed != 1 || overlay.selectionPixels() != crop) failures << "Double click changed crop";

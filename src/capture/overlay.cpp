@@ -240,6 +240,9 @@ void SnipOverlay::syncCursorPosition()
 void SnipOverlay::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton && m_selectingText) {
+        // 系统可能合并最后一次移动，正文拖选也应以释放点为准。
+        m_cursorPixel = (event->position() * dpr()).toPoint();
+        m_text->placeCursor(m_cursorPixel, true);
         m_selectingText = false;
         return;
     }
@@ -282,7 +285,7 @@ void SnipOverlay::mouseDoubleClickEvent(QMouseEvent *event)
         beginText(item->start, true);
         m_text->placeCursor(point, false);
     } else if (m_toolbar->editBar()->tool() == Capture::Tool::Select) {
-        if (selectionPixels().contains(point)) confirm(m_plan.confirm);
+        if (m_editor.emptyCropHit(point)) confirm(m_plan.confirm);
     } else {
         editPress(event);
     }
