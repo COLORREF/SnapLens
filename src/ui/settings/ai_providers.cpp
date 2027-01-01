@@ -1,5 +1,5 @@
-#include "settings_view.h"
-#include "settings.h"
+#include "ai_provider_page.h"
+#include "ui/snapkit.h"
 #include "notify/notify_manager.h"
 #include "ui/widgets/model_combo.h"
 #include "translate/ai_request_options.h"
@@ -49,7 +49,7 @@ bool matchesModel(const QTreeWidgetItem* item, const QString& query)
 }
 }
 
-void SettingsView::buildProviderManager(SettingsPage* page)
+void AiProviderPage::buildProviderManager(SettingsPage* page)
 {
     auto* card = new PanelCard("供应商", {}, page);
     auto* add = primaryButton("＋ 添加", card);
@@ -121,7 +121,7 @@ void SettingsView::buildProviderManager(SettingsPage* page)
     connect(m_providerEnabled, &ElaToggleSwitch::toggled, this, [this] {
         if (!m_loadingAiProfile) refreshProviderList();
     });
-    connect(m_aiProviderCombo, &QComboBox::currentIndexChanged, this, &SettingsView::onProviderChanged);
+    connect(m_aiProviderCombo, &QComboBox::currentIndexChanged, this, &AiProviderPage::onProviderChanged);
     connect(m_useProvider, &QPushButton::clicked, this, [this] {
         captureProvider();
         m_aiDraft.activeId = m_aiDraft.providers.at(m_editing).id;
@@ -175,20 +175,38 @@ void SettingsView::buildProviderManager(SettingsPage* page)
 }
 
 // 主窗口与独立翻译窗共用即时选择。保留设置页尚未保存的连接、参数和显式指定的当前账号。
-void SettingsView::syncTranslationChoices()
+void AiProviderPage::mergeTranslationChoices()
 {
-    const auto& live = std::as_const(m_settings->ai);
-    if (!m_activeEdited) m_aiDraft.activeId = live.activeId;
+    if (!m_activeEdited) m_aiDraft.activeId = m_live.activeId;
     for (auto& p : m_aiDraft.providers) {
-        if (const auto* current = live.find(p.id); current && current->type == p.type)
+        if (const auto* current = m_live.find(p.id); current && current->type == p.type)
             p.choices = current->choices;
     }
-    refreshProviderList();
-    refreshModelCombo();
-    refreshDefaultModels();
 }
 
-void SettingsView::refreshProviderList()
+void AiProviderPage::syncTranslationChoices()
+{
+    mergeTranslationChoices();
+    refreshProviderList();
+    refreshModelCombo();
+}
+
+const AiCatalog& AiProviderPage::collect()
+{
+    captureProvider();
+    mergeTranslationChoices();
+    return m_aiDraft;
+}
+
+void AiProviderPage::markSaved()
+{
+    m_activeEdited = false;
+    m_presetDrafts.clear();
+    refreshProviderList();
+    refreshModelCombo();
+}
+
+void AiProviderPage::refreshProviderList()
 {
     const QSignalBlocker blocker(m_providerList);
     m_providerList->clear();
@@ -210,19 +228,19 @@ void SettingsView::refreshProviderList()
     m_providerList->setCurrentRow(m_editing);
 }
 
-void SettingsView::loadCatalog(const AiCatalog& catalog)
+void AiProviderPage::loadCatalog(const AiCatalog& catalog, bool reset)
 {
     m_aiDraft = catalog;
+    m_aiDraft.defaults.clear();
     m_presetDrafts.clear();
-    m_activeEdited = false;
+    m_activeEdited = reset;
     int index = catalog.providers.isEmpty() ? -1 : 0;
     for (int i = 0; i < catalog.providers.size(); ++i)
         if (catalog.providers.at(i).id == catalog.activeId) index = i;
     showProvider(index);
-    refreshDefaultModels();
 }
 
-void SettingsView::showProvider(int index)
+void AiProviderPage::showProvider(int index)
 {
     invalidateModelFetch();
     m_editing = index;
@@ -244,23 +262,21 @@ void SettingsView::showProvider(int index)
     m_aiModelCombo->clear();
     m_aiModelCombo->setCurrentText(p.model);
     m_modelFilter->clear();
-    if (index < 0) applyAiProfile({});
     m_loadingAiProfile = false;
+    if (index < 0) applyAiProfile({});
+    else switchAiProfile();
     refreshProviderList();
     refreshModelCombo();
 }
 
-void SettingsView::captureProvider()
+void AiProviderPage::captureProvider()
 {
     if (m_editing < 0) return;
     switchAiProfile();
-    auto& p = m_aiDraft.providers[m_editing];
+    auto p = providerForDisplay();
     p.name = m_providerName->text().trimmed();
     p.enabled = m_providerEnabled->getIsToggled();
     p.key = m_aiApiKeyEdit->text().trimmed();
-    p.base = m_aiApiBaseEdit->text().trimmed();
-    p.model = m_aiModelCombo->currentText().trimmed();
-    p.manualModels = m_aiCustomModelsEdit->text().trimmed();
     p.timeout = m_aiTimeout->value();
     p.idleTimeout = m_aiResponseIdleTimeout->value();
     const auto profile = captureAiProfile();
@@ -269,10 +285,10 @@ void SettingsView::captureProvider()
         m_aiProfiles[m_aiProfileKey] = m_initialProfile;
     }
     p.profiles = m_aiProfiles;
-    p.metadata = m_aiMetadata;
+    m_aiDraft.providers[m_editing] = std::move(p);
 }
 
-void SettingsView::onProviderChanged(int)
+void AiProviderPage::onProviderChanged(int)
 {
     if (m_loadingAiProfile || m_editing < 0) return;
     captureProvider();
@@ -289,7 +305,7 @@ void SettingsView::onProviderChanged(int)
     showProvider(m_editing);
 }
 
-void SettingsView::buildModelManager(SettingsPage* page)
+void AiProviderPage::buildModelManager(SettingsPage* page)
 {
     auto* section = new AdvancedSection("管理模型", "勾选显示，点击星标收藏。双击显示名称可改名，留空恢复模型 ID。", page);
     section->setObjectName("aiModelManager");
@@ -317,7 +333,7 @@ void SettingsView::buildModelManager(SettingsPage* page)
     layout->addWidget(m_modelList);
     section->addRow(card);
     page->addBlock(section);
-    connect(section, &AdvancedSection::expandedChanged, this, &SettingsView::refreshModelList);
+    connect(section, &AdvancedSection::expandedChanged, this, &AiProviderPage::refreshModelList);
     connect(m_modelFilter, &QLineEdit::textChanged, this, [this](const QString& text) {
         for (int i = 0; i < m_modelList->topLevelItemCount(); ++i) {
             auto* item = m_modelList->topLevelItem(i);
@@ -358,24 +374,34 @@ void SettingsView::buildModelManager(SettingsPage* page)
     });
 }
 
-void SettingsView::refreshModelCombo()
+// 刷新候选项只读取当前编辑值，不能借此提交草稿或切换参数配置。
+AiProvider AiProviderPage::providerForDisplay() const
 {
-    captureProvider();
-    const auto p = m_aiDraft.providers.value(m_editing);
+    auto p = m_aiDraft.providers.value(m_editing);
+    p.model = m_aiModelCombo->currentText().trimmed();
+    p.base = m_aiApiBaseEdit->text().trimmed();
+    p.manualModels = m_aiCustomModelsEdit->text().trimmed();
+    p.metadata = m_aiMetadata;
+    return p;
+}
+
+void AiProviderPage::refreshModelCombo()
+{
+    const auto p = providerForDisplay();
+    const auto current = m_aiModelCombo->currentText();
     const QSignalBlocker blocker(m_aiModelCombo);
     m_aiModelCombo->clear();
     addModelIds(m_aiModelCombo, p, true);
-    m_aiModelCombo->setCurrentText(p.model);
+    m_aiModelCombo->setCurrentText(current);
     refreshModelList();
 }
 
-void SettingsView::refreshModelList()
+void AiProviderPage::refreshModelList()
 {
     const QSignalBlocker blocker(m_modelList);
     m_modelList->clear();
     if (m_editing < 0) return;
-    auto p = m_aiDraft.providers.at(m_editing);
-    p.model = m_aiModelCombo->currentText().trimmed();
+    const auto p = providerForDisplay();
     for (const auto& id : p.models(true)) {
         const auto meta = ModelCapabilities::cachedModel(p.metadata, p.base, id);
         const auto caps = ModelCapabilities::suggestions(meta, p.base, id);
@@ -392,108 +418,53 @@ void SettingsView::refreshModelList()
     }
 }
 
-bool SettingsView::saveCatalog()
+namespace {
+struct CatalogError {
+    int index = -1;
+    QString model;
+    QString message;
+};
+
+CatalogError validate(const AiCatalog& draft, bool streaming)
 {
-    syncTranslationChoices();
-    const auto& draft = std::as_const(m_aiDraft);
     QSet<QString> names;
     for (int i = 0; i < draft.providers.size(); ++i) {
         const auto& p = draft.providers.at(i);
-        QString error;
-        QString invalidModel;
-        if (p.name.isEmpty() || names.contains(p.name)) error = "请为每个供应商填写不同的名称";
-        else if (!p.base.isEmpty() && p.endpoint().isEmpty()) error = "接口根地址无效，请填写 http:// 或 https:// 地址";
+        if (p.name.isEmpty() || names.contains(p.name))
+            return {i, {}, "请为每个供应商填写不同的名称"};
+        if (!p.base.isEmpty() && p.endpoint().isEmpty())
+            return {i, {}, "接口根地址无效，请填写 http:// 或 https:// 地址"};
         names.insert(p.name);
-        for (auto it = p.profiles.constBegin(); error.isEmpty() && it != p.profiles.constEnd(); ++it) {
+        for (auto it = p.profiles.constBegin(); it != p.profiles.constEnd(); ++it) {
             const auto parts = QJsonDocument::fromJson(it.key().toUtf8()).array();
             if (parts.size() != 2 || parts.at(0).toString() != p.endpoint()) continue;
             const auto model = parts.at(1).toString();
             if (model.isEmpty()) continue;
             const auto profile = it.value().toObject();
+            QString error;
             bool valid = false;
             profile.value("ai_seed").toVariant().toInt(&valid);
             if (!valid && profile.value("ai_enabled_parameters").toString().split(',').contains("seed"))
                 error = "随机种子必须为整数";
             else {
-                auto options = AiRequestOptions::forProvider(p, model, m_aiStreamThinking->getIsToggled());
+                auto options = AiRequestOptions::forProvider(p, model, streaming);
                 ApiClient::buildRequestBody(options.toChatParams({}), options.streamThinking, &error);
             }
-            if (!error.isEmpty()) {
-                invalidModel = model;
-                error = model + " · " + error;
-            }
-        }
-        if (!error.isEmpty()) {
-            showProvider(i);
-            if (!invalidModel.isEmpty()) m_aiModelCombo->setCurrentText(invalidModel);
-            selectCategory("ai");
-            m_aiErrorLabel->setText(error);
-            m_aiErrorRow->show();
-            ElaMessageBar::warning(ElaMessageBarType::TopRight, "AI 服务", error, 3500, window());
-            return false;
+            if (!error.isEmpty()) return {i, model, model + " · " + error};
         }
     }
-    m_settings->ai = draft;
-    return true;
+    return {};
+}
 }
 
-void SettingsView::buildDefaultModels(SettingsPage* page)
+bool AiProviderPage::validateCatalog()
 {
-    page->addSection("默认模型", "选择固定模型后，翻译页临时切换只影响本次草稿。");
-    using Mode = TranslationMode;
-    const auto add = [this, page](Mode mode, const QString& label, const QString& name) {
-        auto* card = new SettingsCard(label, {}, page);
-        card->setControlStretch(1);
-        auto* combo = new ElaComboBox(card);
-        combo->setAccessibleName(label);
-        combo->setObjectName(name);
-        combo->setMinimumWidth(170);
-        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        card->addControl(combo);
-        page->addBlock(card);
-        m_modeDefaults[mode] = combo;
-        connect(combo, &QComboBox::currentIndexChanged, this, [this, mode, combo](int index) {
-            if (index == 0) m_aiDraft.defaults.remove(mode);
-            if (index > 0) m_aiDraft.defaults[mode] = {combo->currentData().toString(),
-                                                       combo->currentData(Qt::UserRole + 1).toString()};
-        });
-    };
-    add(Mode::Text, "纯文字", "aiDefaultText");
-    add(Mode::Ocr, "本地 OCR 后翻译", "aiDefaultOcr");
-    add(Mode::Image, "发送原图", "aiDefaultImage");
-}
-
-void SettingsView::refreshDefaultModels()
-{
-    for (auto it = m_modeDefaults.cbegin(); it != m_modeDefaults.cend(); ++it) {
-        auto* combo = it.value();
-        const QSignalBlocker blocker(combo);
-        combo->clear();
-        combo->addItem("跟随最近选择");
-        const auto ref = m_aiDraft.defaults.value(it.key());
-        int selected = 0;
-        for (const auto& p : std::as_const(m_aiDraft.providers)) {
-            if (!p.enabled) continue;
-            bool first = true;
-            for (const auto& id : p.models()) {
-                if (it.key() == TranslationMode::Image) {
-                    const auto meta = ModelCapabilities::cachedModel(p.metadata, p.base, id);
-                    if (ModelCapabilities::suggestions(meta, p.base, id).imageInput == false) continue;
-                }
-                if (first && combo->count() > 1) combo->insertSeparator(combo->count());
-                first = false;
-                combo->addItem(p.name + " · " + p.modelDisplayName(id), p.id);
-                const int index = combo->count() - 1;
-                combo->setItemData(index, id, Qt::UserRole + 1);
-                combo->setItemData(index, p.modelToolTip(id), Qt::ToolTipRole);
-                if (ref == AiModelRef{p.id, id}) selected = index;
-            }
-        }
-        if (!selected && m_aiDraft.defaults.contains(it.key())) {
-            selected = combo->count();
-            combo->addItem("不可用，请重新选择 · " + ref.model, ref.providerId);
-            combo->setItemData(selected, ref.model, Qt::UserRole + 1);
-        }
-        combo->setCurrentIndex(selected);
-    }
+    const auto error = validate(m_aiDraft, m_streaming);
+    if (error.index < 0) return true;
+    showProvider(error.index);
+    if (!error.model.isEmpty()) m_aiModelCombo->setCurrentText(error.model);
+    m_aiErrorLabel->setText(error.message);
+    m_aiErrorRow->show();
+    ElaMessageBar::warning(ElaMessageBarType::TopRight, "AI 服务", error.message, 3500, window());
+    return false;
 }

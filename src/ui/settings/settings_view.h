@@ -17,17 +17,12 @@
 #include "settings.h"
 
 #include <QMap>
-#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 #include <QVariant>
 #include <QVector>
 #include <functional>
-#include <memory>
 
-class QListWidget;
-class QTreeWidget;
-class QCheckBox;
 class QComboBox;
 class QKeySequenceEdit;
 class QLabel;
@@ -35,13 +30,12 @@ class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
 class QSlider;
-class QSpinBox;
 class QStackedWidget;
 class QVBoxLayout;
 class QProgressBar;
 class NotifyManager;
 class ColorPickerButton;
-class ApiClient;
+class AiProviderPage;
 
 // ============================================================================
 class OcrLangManager;
@@ -51,8 +45,6 @@ class SettingsView : public QWidget {
 public:
     explicit SettingsView(Settings* settings, NotifyManager* notifyManager,
                           QWidget* parent = nullptr);
-
-    ~SettingsView() override;  // 在 .cpp 定义（unique_ptr<ApiClient> 需完整类型）
 
     /// 供快照/自动化切页。
     void selectPage(int index);
@@ -71,8 +63,6 @@ private slots:
     void onSave();
     void onRevert();
     void onResetAll();
-    void onProviderChanged(int index);
-    void onFetchModels();
 
 private:
     // ---- 装配 ----
@@ -107,8 +97,6 @@ private:
     void refreshScreenshotPage();
     void refreshMagnifierPage();
     void refreshLabelsPage();
-    /// 按当前服务商能力刷新 AI 参数页（支持与否、取值范围、来源文档提示）。
-    void refreshAiPage();
 
     // ---- 表驱动重置（对齐 Python `_reset_map`）----
     struct ResetItem {
@@ -220,88 +208,13 @@ private:
     OcrLangManager*    m_ocrLangList       = nullptr;
     QLineEdit*         m_ocrTessdataEdit   = nullptr;
 
-    // ---- AI 服务页 ----
-    AiCatalog m_aiDraft;
-    QMap<QString, QMap<QString, AiProvider>> m_presetDrafts;
-    int m_editing = -1;
-    bool m_activeEdited = false;
-    QListWidget* m_providerList = nullptr;
-    QLineEdit* m_providerName = nullptr;
-    ElaToggleSwitch* m_providerEnabled = nullptr;
-    QPushButton* m_useProvider = nullptr;
-    QPushButton* m_testConnection = nullptr;
-    QList<QWidget*> m_providerControls;
-    QTreeWidget* m_modelList = nullptr;
-    QLineEdit* m_modelFilter = nullptr;
-    void buildProviderManager(SnapUi::SettingsPage* page);
-    void buildModelManager(SnapUi::SettingsPage* page);
-    void loadCatalog(const AiCatalog& catalog);
-    void showProvider(int index);
-    void captureProvider();
-    void refreshProviderList();
-    void refreshModelList();
-    void refreshModelCombo();
-    void fetchModels(bool testOnly);
-    void invalidateModelFetch();
-    void syncTranslationChoices();
-    bool saveCatalog();
-    QComboBox*         m_aiProviderCombo   = nullptr;
-    QLineEdit*         m_aiApiKeyEdit      = nullptr;
-    QLineEdit*         m_aiApiBaseEdit     = nullptr;
-    QLineEdit*         m_aiCustomModelsEdit = nullptr;
-    QComboBox*         m_aiModelCombo      = nullptr;
-    QPushButton*       m_fetchModelsBtn    = nullptr;
-    SnapUi::TextLabel*           m_aiErrorLabel      = nullptr;
-    QWidget*           m_aiErrorRow        = nullptr;
-    SnapUi::TextLabel*           m_aiParamHint       = nullptr;   // 服务商能力/来源文档提示条
-    QWidget*           m_aiParamHintRow    = nullptr;
-    QSpinBox*          m_aiResponseIdleTimeout = nullptr;
-    QSpinBox*          m_aiTimeout         = nullptr;
-    QSlider*           m_aiTemperature     = nullptr;
-    QSpinBox*          m_aiMaxTokens       = nullptr;
-    QWidget*           m_aiMaxTokensCard   = nullptr;   // 输出上限行（提示字段名/上限）
-    QWidget*           m_aiDoSampleCard    = nullptr;   // 采样总开关行（仅 GLM do_sample）
-    SnapUi::AdvancedSection* m_aiAdvanced  = nullptr;   // 高级设置折叠区（默认收起）
-    QSlider*           m_aiTopP            = nullptr;
-    QSlider*           m_aiFrequencyPenalty = nullptr;
-    QSlider*           m_aiPresencePenalty = nullptr;
-    QLineEdit*         m_aiSeedEdit        = nullptr;
-    QComboBox*         m_aiDoSampleCombo   = nullptr;
-    QComboBox*         m_aiThinkingFormat = nullptr;
-    QComboBox*         m_aiOutputField = nullptr;
-    QPlainTextEdit*    m_aiExtraBody = nullptr;
-    QPlainTextEdit*    m_aiRequestPreview = nullptr;
-    QPlainTextEdit*    m_aiMetadataPreview = nullptr;
-    QMap<QString, QCheckBox*> m_aiParameterChecks;
-    QJsonObject m_aiProfiles;
-    QJsonObject m_initialProfile;
-    QJsonObject m_aiMetadata;
-    QString m_aiProfileKey;
-    bool m_loadingAiProfile = false;
-    QJsonObject captureAiProfile() const;
-    void applyAiProfile(const QJsonObject& profile);
-    void switchAiProfile();
-    QJsonObject buildAiPreview(const QJsonObject& profile, QString& error) const;
-    void previewAiRequest();
-    QPlainTextEdit*    m_aiStopEdit        = nullptr;
-    ElaToggleSwitch*   m_aiStreamUsage     = nullptr;
-
-    // 随服务商能力显隐的从属行：不支持该参数时不展示，避免误导。
-    QList<QWidget*>    m_aiTemperatureRows;   // temperature / top_p
-    QList<QWidget*>    m_aiPenaltyRows;       // frequency_penalty / presence_penalty
-    QList<QWidget*>    m_aiSeedRows;
-    QList<QWidget*>    m_aiStopRows;
-    QList<QWidget*>    m_aiStreamUsageRows;
-
-    // 模型获取专用客户端；随视图析构自动取消请求。
-    std::unique_ptr<ApiClient> m_aiClient;
-    // 代次：每次发起获取 / 恢复默认时递增，回调据此丢弃过期结果。
-    int m_fetchGen = 0;
+    AiProviderPage* m_aiProviders = nullptr;
 
     // ---- 翻译页 ----
+    QMap<TranslationMode, AiModelRef> m_defaultModels;
     QMap<TranslationMode, QComboBox*> m_modeDefaults;
     void buildDefaultModels(SnapUi::SettingsPage* page);
-    void refreshDefaultModels();
+    void refreshDefaultModels(const AiCatalog& catalog);
     QComboBox*         m_aiTargetLangCombo = nullptr;
     ElaToggleSwitch*   m_aiPreferImage = nullptr;
     ElaToggleSwitch*   m_aiConfirmBefore   = nullptr;

@@ -1,6 +1,7 @@
 #include "regression_checks.h"
 #include "settings.h"
 #include "ui/settings/settings_view.h"
+#include "ui/settings/ai_provider_page.h"
 #include "ui/capture_options.h"
 #include "translate/ai_request_options.h"
 #include "translate/ai_model_selector.h"
@@ -89,6 +90,20 @@ void checkAiProviders(QStringList& failures)
     const QString personal = "deepseek-v4.1-flash-个人";
     const QString work = "deepseek-v4.1-flash-公司";
     name->setText("DeepSeek-个人");
+    auto* providers = view.findChild<AiProviderPage*>();
+    if (!providers) {
+        failures << "provider editor missing";
+        return;
+    }
+    initial->setEditText("  draft-only  ");
+    providers->syncTranslationChoices();
+    check(initial->currentText() == "  draft-only  " && settings.ai.providers.first().model == "shared",
+          "refreshing choices changed the draft or submitted the provider");
+    const auto& draft = providers->collect();
+    check(draft.providers.first().model == "draft-only" && settings.ai.providers.first().model == "shared",
+          "collecting the draft did not isolate live settings");
+    initial->setEditText("shared");
+    providers->syncTranslationChoices();
     if (auto* entry = models->topLevelItem(0)) {
         models->editItem(entry, 1);
         auto* editor = models->findChild<QLineEdit*>();

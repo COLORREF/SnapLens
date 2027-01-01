@@ -1,42 +1,26 @@
-#include <QHeaderView>
-#include <QJsonDocument>
-#include <QSignalBlocker>
-#include <QDateTime>
 #include "settings_view.h"
+#include "ai_provider_page.h"
 #include "ui/widgets/color_picker.h"
 #include "ui/snapkit.h"
 #include "settings.h"
 #include "notify/notify_manager.h"
 #include "ocr_lang_manager.h"
 #include "ocr/language_packs.h"
-#include "translate/providers.h"
-#include "translate/ai_client.h"
-#include "translate/ai_request_options.h"
 #include "translate/model_capabilities.h"
-#include "log/log_manager.h"
 
-#include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QSignalBlocker>
+#include <utility>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
-#include <QLabel>
 #include <QLineEdit>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QPlainTextEdit>
-#include <QProgressBar>
-#include <QRegularExpression>
 #include <QPushButton>
-#include <QSpinBox>
 #include <QStackedWidget>
-#include <QUrl>
 #include <QVBoxLayout>
 #include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QStandardPaths>
 
 using namespace SnapUi;
 
@@ -79,8 +63,6 @@ SettingsView::SettingsView(Settings* settings, NotifyManager* notifyManager, QWi
     buildResetTable();
     loadFromSettings();
 }
-
-SettingsView::~SettingsView() = default;  // unique_ptr<ApiClient> 在此处析构（完整类型）
 
 void SettingsView::buildUi()
 {
@@ -196,10 +178,8 @@ QWidget* SettingsView::buildBody()
         m_categories.insert(QString::fromUtf8(def.id), index);
     }
     connect(m_stack, &QStackedWidget::currentChanged, this, [this](int index) {
-        if (index == m_categories.value("translate")) {
-            captureProvider();
-            refreshDefaultModels();
-        }
+        if (index == m_categories.value("translate"))
+            refreshDefaultModels(m_aiProviders->collect());
     });
     for (const auto& key : groups) m_nav->expandNode(key);
     connect(m_nav, &ElaNavigationBar::navigationNodeClicked, this,
@@ -242,7 +222,9 @@ void SettingsView::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
     syncWindowPreferences();
-    syncTranslationChoices();
+    m_aiProviders->syncTranslationChoices();
+    if (m_stack->currentIndex() == m_categories.value("translate"))
+        refreshDefaultModels(m_aiProviders->collect());
 }
 
 void SettingsView::selectPage(int index)
@@ -672,8 +654,76 @@ QWidget* SettingsView::buildOcrTab()
 }
 
 // ============================================================================
-// 页面：翻译
+// 页面：AI 服务与翻译
 // ============================================================================
+
+QWidget* SettingsView::buildAiSettingsTab()
+{
+    m_aiProviders = new AiProviderPage(m_settings->ai, m_notifyManager);
+    appendPageReset(m_aiProviders, "ai_settings", "AI 服务（含所有供应商和密钥）");
+    return m_aiProviders;
+}
+
+void SettingsView::buildDefaultModels(SettingsPage* page)
+{
+    page->addSection("默认模型", "选择固定模型后，翻译页临时切换只影响本次草稿。");
+    using Mode = TranslationMode;
+    const auto add = [this, page](Mode mode, const QString& label, const QString& name) {
+        auto* card = new SettingsCard(label, {}, page);
+        card->setControlStretch(1);
+        auto* combo = new ElaComboBox(card);
+        combo->setAccessibleName(label);
+        combo->setObjectName(name);
+        combo->setMinimumWidth(170);
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        card->addControl(combo);
+        page->addBlock(card);
+        m_modeDefaults[mode] = combo;
+        connect(combo, &QComboBox::currentIndexChanged, this, [this, mode, combo](int index) {
+            if (index == 0) m_defaultModels.remove(mode);
+            if (index > 0) m_defaultModels[mode] = {combo->currentData().toString(),
+                                                       combo->currentData(Qt::UserRole + 1).toString()};
+        });
+    };
+    add(Mode::Text, "纯文字", "aiDefaultText");
+    add(Mode::Ocr, "本地 OCR 后翻译", "aiDefaultOcr");
+    add(Mode::Image, "发送原图", "aiDefaultImage");
+}
+
+void SettingsView::refreshDefaultModels(const AiCatalog& catalog)
+{
+    for (auto it = m_modeDefaults.cbegin(); it != m_modeDefaults.cend(); ++it) {
+        auto* combo = it.value();
+        const QSignalBlocker blocker(combo);
+        combo->clear();
+        combo->addItem("跟随最近选择");
+        const auto ref = m_defaultModels.value(it.key());
+        int selected = 0;
+        for (const auto& p : catalog.providers) {
+            if (!p.enabled) continue;
+            bool first = true;
+            for (const auto& id : p.models()) {
+                if (it.key() == TranslationMode::Image) {
+                    const auto meta = ModelCapabilities::cachedModel(p.metadata, p.base, id);
+                    if (ModelCapabilities::suggestions(meta, p.base, id).imageInput == false) continue;
+                }
+                if (first && combo->count() > 1) combo->insertSeparator(combo->count());
+                first = false;
+                combo->addItem(p.name + " · " + p.modelDisplayName(id), p.id);
+                const int index = combo->count() - 1;
+                combo->setItemData(index, id, Qt::UserRole + 1);
+                combo->setItemData(index, p.modelToolTip(id), Qt::ToolTipRole);
+                if (ref == AiModelRef{p.id, id}) selected = index;
+            }
+        }
+        if (!selected && m_defaultModels.contains(it.key())) {
+            selected = combo->count();
+            combo->addItem("不可用，请重新选择 · " + ref.model, ref.providerId);
+            combo->setItemData(selected, ref.model, Qt::UserRole + 1);
+        }
+        combo->setCurrentIndex(selected);
+    }
+}
 
 QWidget* SettingsView::buildTranslateTab()
 {
@@ -709,7 +759,7 @@ QWidget* SettingsView::buildTranslateTab()
                              "生成过程中更新译文，模型返回思考内容时可展开查看",
                              m_settings->ai_stream_thinking,
                              &m_aiStreamThinking, page));
-    connect(m_aiStreamThinking, &ElaToggleSwitch::toggled, m_aiRequestPreview, &QPlainTextEdit::clear);
+    connect(m_aiStreamThinking, &ElaToggleSwitch::toggled, m_aiProviders, &AiProviderPage::setStreaming);
 
     page->addSection("提示词", "占位符会在翻译时被替换，可按需微调语气与术语偏好。");
     {
@@ -908,7 +958,6 @@ void SettingsView::resetConfigDir()
 
 bool SettingsView::saveToSettings()
 {
-    const Settings previous = *m_settings;
     const QString formatKey = m_colorFormatKeyMode->currentIndex() == 0 ? QStringLiteral("Shift")
         : m_colorFormatKeyEdit->keySequence().toString(QKeySequence::PortableText);
     if (formatKey.isEmpty() || formatKey == "Esc"
@@ -924,100 +973,107 @@ bool SettingsView::saveToSettings()
         if (m_notifyManager) m_notifyManager->warn("设置", "保存目录不能为空。", this);
         return false;
     }
-    if (!saveCatalog()) return false;
+    const auto& catalog = m_aiProviders->collect();
+    if (!m_aiProviders->validateCatalog()) {
+        selectCategory("ai");
+        return false;
+    }
+    Settings draft = *m_settings;
+    draft.ai = catalog;
+    draft.ai.defaults = m_defaultModels;
 
-    m_settings->hotkey = m_hotkeyEdit->keySequence().toString(QKeySequence::PortableText);
-    m_settings->toolbar_opacity = m_toolbarOpacity->value();
-    m_settings->capture_output = m_captureOutput->currentData().toString();
-    m_settings->ocr_capture_output = m_ocrCaptureOutput->currentData().toString();
-    m_settings->translation_capture_output = m_translationCaptureOutput->currentData().toString();
-    m_settings->crosshair_color = m_crosshairColor->color();
-    m_settings->crosshair_alpha = m_crosshairAlpha->value();
-    m_settings->crosshair_thickness = m_crosshairThickness->value();
-    m_settings->crosshair_invert = m_crosshairInvert->getIsToggled();
-    m_settings->crosshair_enabled = m_crosshairEnabled->getIsToggled();
-    m_settings->cursor_enabled = m_cursorEnabled->getIsToggled();
-    m_settings->cursor_keyboard_enabled = m_cursorKeyboardEnabled->getIsToggled();
-    m_settings->cursor_keyboard_mode = QStringList{"arrows", "wasd", "both"}.at(m_cursorKeyboardMode->currentIndex());
+    draft.hotkey = m_hotkeyEdit->keySequence().toString(QKeySequence::PortableText);
+    draft.toolbar_opacity = m_toolbarOpacity->value();
+    draft.capture_output = m_captureOutput->currentData().toString();
+    draft.ocr_capture_output = m_ocrCaptureOutput->currentData().toString();
+    draft.translation_capture_output = m_translationCaptureOutput->currentData().toString();
+    draft.crosshair_color = m_crosshairColor->color();
+    draft.crosshair_alpha = m_crosshairAlpha->value();
+    draft.crosshair_thickness = m_crosshairThickness->value();
+    draft.crosshair_invert = m_crosshairInvert->getIsToggled();
+    draft.crosshair_enabled = m_crosshairEnabled->getIsToggled();
+    draft.cursor_enabled = m_cursorEnabled->getIsToggled();
+    draft.cursor_keyboard_enabled = m_cursorKeyboardEnabled->getIsToggled();
+    draft.cursor_keyboard_mode = QStringList{"arrows", "wasd", "both"}.at(m_cursorKeyboardMode->currentIndex());
 
-    m_settings->magnifier_enabled = m_magnifierEnabled->getIsToggled();
-    m_settings->magnifier_zoom = m_magnifierZoom->value() / 10.0;
-    m_settings->magnifier_fixed_zoom = m_magnifierFixedZoom->value() / 10.0;
-    m_settings->magnifier_wheel_zoom = m_magnifierWheelZoom->getIsToggled();
-    m_settings->magnifier_size = m_magnifierSize->value();
-    m_settings->magnifier_cross_color = m_magCrossColor->color();
-    m_settings->magnifier_cross_alpha = m_magCrossAlpha->value();
-    m_settings->magnifier_cross_thickness = m_magCrossThickness->value();
-    m_settings->magnifier_cross_invert = m_magCrossInvert->getIsToggled();
-    m_settings->grid_enabled = m_gridEnabled->getIsToggled();
-    m_settings->grid_color = m_gridColor->color();
-    m_settings->grid_alpha = m_gridAlpha->value();
-    m_settings->edge_mode = m_edgeModeCombo->currentIndex() == 0 ? "crop" : "pad";
-    m_settings->edge_color = m_edgeColor->color();
-    m_settings->zoom_label_enabled = m_zoomLabelEnabled->getIsToggled();
-    m_settings->zoom_label_text_color = m_zoomLabelTextColor->color();
-    m_settings->zoom_label_text_alpha = m_zoomLabelTextAlpha->value();
-    m_settings->zoom_label_bg_color = m_zoomLabelBgColor->color();
-    m_settings->zoom_label_bg_alpha = m_zoomLabelBgAlpha->value();
+    draft.magnifier_enabled = m_magnifierEnabled->getIsToggled();
+    draft.magnifier_zoom = m_magnifierZoom->value() / 10.0;
+    draft.magnifier_fixed_zoom = m_magnifierFixedZoom->value() / 10.0;
+    draft.magnifier_wheel_zoom = m_magnifierWheelZoom->getIsToggled();
+    draft.magnifier_size = m_magnifierSize->value();
+    draft.magnifier_cross_color = m_magCrossColor->color();
+    draft.magnifier_cross_alpha = m_magCrossAlpha->value();
+    draft.magnifier_cross_thickness = m_magCrossThickness->value();
+    draft.magnifier_cross_invert = m_magCrossInvert->getIsToggled();
+    draft.grid_enabled = m_gridEnabled->getIsToggled();
+    draft.grid_color = m_gridColor->color();
+    draft.grid_alpha = m_gridAlpha->value();
+    draft.edge_mode = m_edgeModeCombo->currentIndex() == 0 ? "crop" : "pad";
+    draft.edge_color = m_edgeColor->color();
+    draft.zoom_label_enabled = m_zoomLabelEnabled->getIsToggled();
+    draft.zoom_label_text_color = m_zoomLabelTextColor->color();
+    draft.zoom_label_text_alpha = m_zoomLabelTextAlpha->value();
+    draft.zoom_label_bg_color = m_zoomLabelBgColor->color();
+    draft.zoom_label_bg_alpha = m_zoomLabelBgAlpha->value();
 
-    m_settings->coord_label_enabled = m_coordLabelEnabled->getIsToggled();
-    m_settings->coord_label_text_color = m_coordTextColor->color();
-    m_settings->coord_label_text_alpha = m_coordTextAlpha->value();
-    m_settings->coord_label_bg_color = m_coordBgColor->color();
-    m_settings->coord_label_bg_alpha = m_coordBgAlpha->value();
-    m_settings->color_label_enabled = m_colorLabelEnabled->getIsToggled();
-    m_settings->color_label_text_color = m_colorTextColor->color();
-    m_settings->color_label_text_alpha = m_colorTextAlpha->value();
-    m_settings->color_label_bg_color = m_colorBgColor->color();
-    m_settings->color_label_bg_alpha = m_colorBgAlpha->value();
-    m_settings->color_format = m_colorFormatCombo->currentIndex() == 0 ? "rgb" : "hex";
-    m_settings->copy_color_key = m_copyColorKeyEdit->keySequence().toString(QKeySequence::PortableText);
-    m_settings->color_format_key = formatKey;
-    m_settings->color_swatch_enabled = m_colorSwatchEnabled->getIsToggled();
-    m_settings->copy_hex_prefix = m_copyHexPrefix->getIsToggled();
-    m_settings->copy_rgb_prefix = m_copyRgbPrefix->getIsToggled();
+    draft.coord_label_enabled = m_coordLabelEnabled->getIsToggled();
+    draft.coord_label_text_color = m_coordTextColor->color();
+    draft.coord_label_text_alpha = m_coordTextAlpha->value();
+    draft.coord_label_bg_color = m_coordBgColor->color();
+    draft.coord_label_bg_alpha = m_coordBgAlpha->value();
+    draft.color_label_enabled = m_colorLabelEnabled->getIsToggled();
+    draft.color_label_text_color = m_colorTextColor->color();
+    draft.color_label_text_alpha = m_colorTextAlpha->value();
+    draft.color_label_bg_color = m_colorBgColor->color();
+    draft.color_label_bg_alpha = m_colorBgAlpha->value();
+    draft.color_format = m_colorFormatCombo->currentIndex() == 0 ? "rgb" : "hex";
+    draft.copy_color_key = m_copyColorKeyEdit->keySequence().toString(QKeySequence::PortableText);
+    draft.color_format_key = formatKey;
+    draft.color_swatch_enabled = m_colorSwatchEnabled->getIsToggled();
+    draft.copy_hex_prefix = m_copyHexPrefix->getIsToggled();
+    draft.copy_rgb_prefix = m_copyRgbPrefix->getIsToggled();
 
-    m_settings->save_dir = m_dirEdit->text().trimmed();
-    m_settings->save_format = m_formatCombo->currentText();
-    m_settings->config_dir = m_configEdit->text().trimmed();
+    draft.save_dir = m_dirEdit->text().trimmed();
+    draft.save_format = m_formatCombo->currentText();
+    draft.config_dir = m_configEdit->text().trimmed();
 
-    m_settings->ai_ocr_langs = m_ocrLangList->getSelectedLangs();
-    m_settings->ocr_tessdata_dir = m_ocrTessdataEdit->text().trimmed();
+    draft.ai_ocr_langs = m_ocrLangList->getSelectedLangs();
+    draft.ocr_tessdata_dir = m_ocrTessdataEdit->text().trimmed();
 
-    m_settings->ai_target_lang = m_aiTargetLangCombo->currentText();
-    m_settings->ai_prefer_image = m_aiPreferImage->getIsToggled();
-    m_settings->ai_confirm_before_translate = m_aiConfirmBefore->getIsToggled();
-    m_settings->ai_stream_thinking = m_aiStreamThinking->getIsToggled();
-    m_settings->ai_translation_prompt = m_aiPromptEdit->toPlainText().trimmed();
-    m_settings->text_translation_prompt = m_textPromptEdit->toPlainText().trimmed();
+    draft.ai_target_lang = m_aiTargetLangCombo->currentText();
+    draft.ai_prefer_image = m_aiPreferImage->getIsToggled();
+    draft.ai_confirm_before_translate = m_aiConfirmBefore->getIsToggled();
+    draft.ai_stream_thinking = m_aiStreamThinking->getIsToggled();
+    draft.ai_translation_prompt = m_aiPromptEdit->toPlainText().trimmed();
+    draft.text_translation_prompt = m_textPromptEdit->toPlainText().trimmed();
 
-    m_settings->theme_mode = m_themeCombo->currentData().toString();
-    if (m_appModeEdited) m_settings->app_mode = m_appModeCombo->currentData().toString();
+    draft.theme_mode = m_themeCombo->currentData().toString();
+    if (m_appModeEdited) draft.app_mode = m_appModeCombo->currentData().toString();
     if (m_closeToTrayEdited) {
         const int index = m_closeToTrayCombo->currentIndex();
-        m_settings->close_to_tray = index == 0 ? QVariant() : QVariant(index == 1);
+        draft.close_to_tray = index == 0 ? QVariant() : QVariant(index == 1);
     }
 
-    m_settings->notify_copy = m_notifyCopy->getIsToggled();
-    m_settings->notify_save_success = m_notifySaveSuccess->getIsToggled();
-    m_settings->notify_save_fail = m_notifySaveFail->getIsToggled();
-    m_settings->notify_capture_fail = m_notifyCaptureFail->getIsToggled();
-    m_settings->notify_hotkey_fail = m_notifyHotkeyFail->getIsToggled();
-    m_settings->notify_translate_success = m_notifyTransSuccess->getIsToggled();
-    m_settings->notify_translate_fail = m_notifyTransFail->getIsToggled();
-    m_settings->notify_ocr_fail = m_notifyOcrFail->getIsToggled();
-    m_settings->notify_lang_download = m_notifyLangDownload->getIsToggled();
-    m_settings->log_debug_enabled = m_logDebugEnabled->getIsToggled();
-    m_settings->log_info_enabled = m_logInfoEnabled->getIsToggled();
-    m_settings->log_warning_enabled = m_logWarningEnabled->getIsToggled();
-    m_settings->log_error_enabled = m_logErrorEnabled->getIsToggled();
+    draft.notify_copy = m_notifyCopy->getIsToggled();
+    draft.notify_save_success = m_notifySaveSuccess->getIsToggled();
+    draft.notify_save_fail = m_notifySaveFail->getIsToggled();
+    draft.notify_capture_fail = m_notifyCaptureFail->getIsToggled();
+    draft.notify_hotkey_fail = m_notifyHotkeyFail->getIsToggled();
+    draft.notify_translate_success = m_notifyTransSuccess->getIsToggled();
+    draft.notify_translate_fail = m_notifyTransFail->getIsToggled();
+    draft.notify_ocr_fail = m_notifyOcrFail->getIsToggled();
+    draft.notify_lang_download = m_notifyLangDownload->getIsToggled();
+    draft.log_debug_enabled = m_logDebugEnabled->getIsToggled();
+    draft.log_info_enabled = m_logInfoEnabled->getIsToggled();
+    draft.log_warning_enabled = m_logWarningEnabled->getIsToggled();
+    draft.log_error_enabled = m_logErrorEnabled->getIsToggled();
 
-    if (!m_settings->save()) {
-        *m_settings = previous;
+    if (!draft.save()) {
         if (m_notifyManager) m_notifyManager->warn("保存失败", "无法写入配置文件或配置目录指向，请检查目录权限。", this);
         return false;
     }
-    m_lastChanges = m_settings->changesSince(previous);
+    m_lastChanges = draft.changesSince(*m_settings);
+    *m_settings = std::move(draft);
     m_appModeEdited = m_closeToTrayEdited = false;
     syncWindowPreferences();
     return true;
@@ -1107,7 +1163,10 @@ void SettingsView::loadFromSettings()
     m_ocrLangList->reload(s.ai_ocr_langs, s.ocr_tessdata_dir);
     m_ocrTessdataEdit->setText(s.ocr_tessdata_dir);
 
-    loadCatalog(s.ai);
+    m_aiProviders->loadCatalog(s.ai);
+    m_aiProviders->setStreaming(s.ai_stream_thinking);
+    m_defaultModels = s.ai.defaults;
+    refreshDefaultModels(s.ai);
 
     // 翻译
     const int tli = m_aiTargetLangCombo->findText(s.ai_target_lang);
@@ -1149,10 +1208,7 @@ void SettingsView::loadFromSettings()
 void SettingsView::onSave()
 {
     if (!saveToSettings()) return;
-    m_aiDraft = m_settings->ai;
-    m_activeEdited = false;
-    m_presetDrafts.clear();
-    refreshProviderList();
+    m_aiProviders->markSaved();
     emit settingsSaved();
     ElaMessageBar::success(ElaMessageBarType::TopRight,
                            "设置已保存", "新的设置已立即生效。", 2200, this);
@@ -1168,16 +1224,16 @@ void SettingsView::onRevert()
 void SettingsView::onResetAll()
 {
     if (!confirmReset("全部")) return;
-    const Settings previous = *m_settings;
+    Settings draft = *m_settings;
     Settings defaults(Settings::defaultsDict());
-    defaults.config_dir = previous.config_dir;
-    m_settings->updateFromDict(defaults.toDict());
-    if (!m_settings->save()) {
-        *m_settings = previous;
+    defaults.config_dir = draft.config_dir;
+    draft.updateFromDict(defaults.toDict());
+    if (!draft.save()) {
         if (m_notifyManager) m_notifyManager->warn("恢复失败", "配置无法保存，请检查目录权限。", this);
         return;
     }
-    m_lastChanges = m_settings->changesSince(previous);
+    m_lastChanges = draft.changesSince(*m_settings);
+    *m_settings = std::move(draft);
     loadFromSettings();
     emit settingsSaved();
     ElaMessageBar::success(ElaMessageBarType::TopRight,
@@ -1268,14 +1324,15 @@ void SettingsView::buildResetTable() {
         {"ocr", [this](const Settings& d){ m_ocrLangList->reload(d.ai_ocr_langs, d.ocr_tessdata_dir); m_ocrTessdataEdit->clear(); }},
 
         {"ai_settings", [this](const Settings& d){
-            loadCatalog(d.ai);
-            m_activeEdited = true;
+            m_aiProviders->loadCatalog(d.ai, true);
+            m_defaultModels.clear();
+            refreshDefaultModels(d.ai);
         }},
 
         // ---- 翻译 ----
         {"translate", [this](const Settings&){
-            m_aiDraft.defaults.clear();
-            refreshDefaultModels();
+            m_defaultModels.clear();
+            refreshDefaultModels(m_aiProviders->collect());
         }},
         {"translate", [this](const Settings& d){
             int idx = m_aiTargetLangCombo->findText(d.ai_target_lang);
@@ -1283,7 +1340,10 @@ void SettingsView::buildResetTable() {
         }},
         {"translate", [this](const Settings& d){ setToggle(m_aiPreferImage, d.ai_prefer_image); }},
         {"translate", [this](const Settings& d){ setToggle(m_aiConfirmBefore, d.ai_confirm_before_translate); }},
-        {"translate", [this](const Settings& d){ setToggle(m_aiStreamThinking, d.ai_stream_thinking); }},
+        {"translate", [this](const Settings& d){
+            setToggle(m_aiStreamThinking, d.ai_stream_thinking);
+            m_aiProviders->setStreaming(d.ai_stream_thinking);
+        }},
         {"translate", [this](const Settings& d){ m_aiPromptEdit->setPlainText(d.ai_translation_prompt); }},
         {"translate", [this](const Settings& d){ m_textPromptEdit->setPlainText(d.text_translation_prompt); }},
 

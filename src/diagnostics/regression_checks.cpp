@@ -911,13 +911,14 @@ int runRegressionChecks(QApplication& app)
         catalog.setPersistenceEnabled(false);
         SettingsView editor(&catalog, nullptr);
         auto* test = editor.findChild<QPushButton*>("aiTestConnection");
+        auto* fetch = editor.findChild<QPushButton*>("aiFetchModels");
         auto* copy = editor.findChild<QPushButton*>("aiCopyProvider");
         auto* key = editor.findChild<QLineEdit*>("aiApiKeyEdit");
-        if (test && copy && key) {
+        if (test && fetch && copy && key) {
             payload = R"({"data":[{"id":"old-response"}]})";
             responseDelayMs = 450;
             lastRequest.clear();
-            QMetaObject::invokeMethod(&editor, "onFetchModels", Qt::DirectConnection);
+            fetch->click();
             settle(120);
             check(!test->isEnabled() && lastRequest.contains("Bearer fixture-a"), "first fetch did not start");
             copy->click();
@@ -930,7 +931,7 @@ int runRegressionChecks(QApplication& app)
             check(lastRequest.contains("Bearer fixture-b") && lastRequest.startsWith("GET /v1/models"),
                   "connection test used wrong credentials or endpoint");
             payload = R"({"data":[{"id":"new-response"}]})";
-            QMetaObject::invokeMethod(&editor, "onFetchModels", Qt::DirectConnection);
+            fetch->click();
             settle(500);
             QMetaObject::invokeMethod(&editor, "onSave", Qt::DirectConnection);
             const auto items = catalog.ai.providers.last().models();
@@ -1970,7 +1971,9 @@ int runRegressionChecks(QApplication& app)
             QJsonObject{{"id", "plain"}, {"supports_reasoning", false}}}}}).toJson();
         auto fetch = [&] {
             lastRequest.clear();
-            QMetaObject::invokeMethod(window.settingsView(), "onFetchModels", Qt::DirectConnection);
+            auto* button = window.settingsView()->findChild<QPushButton*>("aiFetchModels");
+            check(button != nullptr, "fetch models button missing");
+            if (button) button->click();
             settle(350);
             check(lastRequest.startsWith("GET /v1/models"), "settings discovery did not reach the fixture");
             QMetaObject::invokeMethod(window.settingsView(), "onSave", Qt::DirectConnection);

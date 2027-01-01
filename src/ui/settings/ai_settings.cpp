@@ -1,6 +1,6 @@
-#include "settings_view.h"
+#include "ai_provider_page.h"
+#include "ui/snapkit.h"
 #include "ui/widgets/model_combo.h"
-#include "settings.h"
 #include "translate/ai_client.h"
 #include "translate/ai_request_options.h"
 #include "translate/model_capabilities.h"
@@ -8,7 +8,6 @@
 #include "log/log_manager.h"
 #include <QDateTime>
 #include <QJsonDocument>
-#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
@@ -17,10 +16,11 @@ using namespace SnapUi;
 // 页面：AI 服务
 // ============================================================================
 
-QWidget* SettingsView::buildAiSettingsTab()
+AiProviderPage::AiProviderPage(const AiCatalog& live, NotifyManager* notify, QWidget* parent)
+    : SettingsPage("AI 服务", "可添加多个账号、本地模型或兼容网关。保存设置后生效。", parent)
+    , m_live(live), m_notifyManager(notify)
 {
-    auto* page = new SettingsPage("AI 服务",
-        "可添加多个账号、本地模型或兼容网关。保存设置后生效。");
+    auto* page = this;
     const AiRequestOptions defaults;
     buildProviderManager(page);
     const int detailStart = page->bodyLayout()->count();
@@ -69,13 +69,14 @@ QWidget* SettingsView::buildAiSettingsTab()
     setupModelIdCombo(m_aiModelCombo);
     m_aiModelCombo->setMinimumWidth(200);
     m_aiModelCombo->setPlaceholderText("输入模型 ID 或获取模型");
-    connect(m_aiCustomModelsEdit, &QLineEdit::editingFinished, this, &SettingsView::refreshModelCombo);
-    connect(m_aiModelCombo->lineEdit(), &QLineEdit::editingFinished, this, &SettingsView::refreshModelList);
+    connect(m_aiCustomModelsEdit, &QLineEdit::editingFinished, this, &AiProviderPage::refreshModelCombo);
+    connect(m_aiModelCombo->lineEdit(), &QLineEdit::editingFinished, this, &AiProviderPage::refreshModelList);
     modelRow->addWidget(m_aiModelCombo, 1);
     m_fetchModelsBtn = secondaryButton("获取模型与能力", modelHost);
+    m_fetchModelsBtn->setObjectName("aiFetchModels");
     m_fetchModelsBtn->setMinimumWidth(120);
     m_fetchModelsBtn->setFocusPolicy(Qt::NoFocus);
-    connect(m_fetchModelsBtn, &QPushButton::clicked, this, &SettingsView::onFetchModels);
+    connect(m_fetchModelsBtn, &QPushButton::clicked, this, [this] { fetchModels(false); });
     modelRow->addWidget(m_fetchModelsBtn);
     modelCard->addControl(modelHost);
     page->addBlock(modelCard);
@@ -95,15 +96,15 @@ QWidget* SettingsView::buildAiSettingsTab()
 
     // 服务商能力与文档来源提示：参数是否支持、区间上下限都随服务商变化，
     // 在页面顶部说明依据，避免用户按经验乱填后收到 400。
-    m_aiParamHintRow = new QWidget(page);
-    auto* hintLayout = new QHBoxLayout(m_aiParamHintRow);
+    auto* hintRow = new QWidget(page);
+    auto* hintLayout = new QHBoxLayout(hintRow);
     hintLayout->setContentsMargins(12, 8, 12, 8);
-    m_aiParamHint = new SnapUi::TextLabel(m_aiParamHintRow);
+    m_aiParamHint = new SnapUi::TextLabel(hintRow);
     m_aiParamHint->setTextPixelSize(12);
     m_aiParamHint->setWordWrap(true);
     m_aiParamHint->setTone(TextTone::Hint);
     hintLayout->addWidget(m_aiParamHint);
-    page->addBlock(m_aiParamHintRow, 0);
+    page->addBlock(hintRow, 0);
 
     // 常用参数：普通用户真正会调的两项，直接平铺。
     page->addSection("常用参数", "超时按供应商保存，其他参数按供应商、接口和模型分别保存。");
@@ -114,7 +115,6 @@ QWidget* SettingsView::buildAiSettingsTab()
         defaults.maxTokens, 1, 2147483647, 256, QString(),
         &m_aiMaxTokens, page);
     page->addBlock(maxTokensCard);
-    m_aiMaxTokensCard = maxTokensCard;
 
     auto* timeoutCard = spinRow("连接与发送超时", "限制建立连接和发送请求的时间，不限制 AI 思考与生成总时长",
                                 defaults.timeout, 5, 120, 5, " 秒",
@@ -126,16 +126,16 @@ QWidget* SettingsView::buildAiSettingsTab()
 
     // 高级设置：采样、惩罚项、种子、停止序列等细粒度参数默认收起，
     // 普通用户无需关心；留「自动」即不发送，交给服务商默认值。
-    m_aiAdvanced = new AdvancedSection(
+    auto* advanced = new AdvancedSection(
         "高级设置",
         "采样、惩罚项与停止序列等细粒度参数。留「自动」即不发送，使用服务商默认值；"
         "显式值原样发送，是否支持由当前模型决定。",
         page);
-    m_aiAdvanced->setObjectName(QStringLiteral("aiAdvancedSection"));
-    page->addBlock(m_aiAdvanced);
+    advanced->setObjectName(QStringLiteral("aiAdvancedSection"));
+    page->addBlock(advanced);
 
     auto* doSampleCard = new SettingsCard(
-        "启用采样", "显式发送 do_sample；是否支持及与温度的关系由当前模型决定", m_aiAdvanced);
+        "启用采样", "显式发送 do_sample；是否支持及与温度的关系由当前模型决定", advanced);
     m_aiDoSampleCombo = new ElaComboBox(doSampleCard);
     m_aiDoSampleCombo->setObjectName(QStringLiteral("aiDoSampleCombo"));
     m_aiDoSampleCombo->addItem("自动（不发送，用服务商默认）", "auto");
@@ -147,66 +147,60 @@ QWidget* SettingsView::buildAiSettingsTab()
         if (idx >= 0) m_aiDoSampleCombo->setCurrentIndex(idx);
     }
     doSampleCard->addControl(m_aiDoSampleCombo);
-    m_aiAdvanced->addRow(doSampleCard);
-    m_aiDoSampleCard = doSampleCard;
+    advanced->addRow(doSampleCard);
 
     auto* tempCard = decimalSliderRow(
         "温度 Temperature",
         "可选采样参数；只有勾选自定义才发送",
-        defaults.temperature, 0.0, 2.0, 2, QString(), &m_aiTemperature, m_aiAdvanced);
-    m_aiAdvanced->addRow(tempCard);
+        defaults.temperature, 0.0, 2.0, 2, QString(), &m_aiTemperature, advanced);
+    advanced->addRow(tempCard);
 
     auto* topPCard = decimalSliderRow(
         "Top P（核采样）",
         "通常与温度二选一调整；只有勾选自定义才发送",
-        defaults.topP, 0.0, 1.0, 2, QString(), &m_aiTopP, m_aiAdvanced);
-    m_aiAdvanced->addRow(topPCard);
+        defaults.topP, 0.0, 1.0, 2, QString(), &m_aiTopP, advanced);
+    advanced->addRow(topPCard);
 
     auto* freqCard = decimalSliderRow(
         "频率惩罚 Frequency Penalty",
         "正值抑制重复用词；0 为不惩罚",
         defaults.frequencyPenalty, -2.0, 2.0, 2, QString(),
-        &m_aiFrequencyPenalty, m_aiAdvanced);
-    m_aiAdvanced->addRow(freqCard);
+        &m_aiFrequencyPenalty, advanced);
+    advanced->addRow(freqCard);
 
     auto* presCard = decimalSliderRow(
         "存在惩罚 Presence Penalty",
         "正值鼓励引入新内容；0 为不惩罚",
         defaults.presencePenalty, -2.0, 2.0, 2, QString(),
-        &m_aiPresencePenalty, m_aiAdvanced);
-    m_aiAdvanced->addRow(presCard);
+        &m_aiPresencePenalty, advanced);
+    advanced->addRow(presCard);
 
     auto* seedCard = new SettingsCard("随机种子 Seed",
                                       "勾选自定义才发送；0 也可作为显式种子",
-                                      m_aiAdvanced);
+                                      advanced);
     m_aiSeedEdit = new ElaLineEdit(seedCard);
     m_aiSeedEdit->setText(QString::number(defaults.seed));
     m_aiSeedEdit->setPlaceholderText("整数种子");
     m_aiSeedEdit->setFixedWidth(120);
     seedCard->addControl(m_aiSeedEdit);
-    m_aiAdvanced->addRow(seedCard);
+    advanced->addRow(seedCard);
 
     auto* stopPanel = new PanelCard("停止序列",
-                                    "留空不发送；每行一项，数量限制由当前模型决定", m_aiAdvanced);
+                                    "留空不发送；每行一项，数量限制由当前模型决定", advanced);
     m_aiStopEdit = new ElaPlainTextEdit(stopPanel);
     m_aiStopEdit->setObjectName(QStringLiteral("aiStopEdit"));
     m_aiStopEdit->setPlaceholderText("每行一个停止词，例如：\n###\n</answer>");
     m_aiStopEdit->setMinimumHeight(84);
     stopPanel->setContent(m_aiStopEdit);
-    m_aiAdvanced->addRow(stopPanel);
-    m_aiStopRows = {stopPanel};
+    advanced->addRow(stopPanel);
 
     auto* streamUsageCard = toggleRow(
         "流式请求附带用量统计",
         "在流式响应末尾返回 token 用量（stream_options.include_usage）",
-        defaults.streamUsage, &m_aiStreamUsage, m_aiAdvanced);
+        defaults.streamUsage, &m_aiStreamUsage, advanced);
     if (m_aiStreamUsage) m_aiStreamUsage->setObjectName(QStringLiteral("aiStreamUsageToggle"));
-    m_aiAdvanced->addRow(streamUsageCard);
-    m_aiStreamUsageRows = {streamUsageCard};
+    advanced->addRow(streamUsageCard);
 
-    m_aiTemperatureRows = {tempCard, topPCard};
-    m_aiPenaltyRows = {freqCard, presCard};
-    m_aiSeedRows = {seedCard};
 
     for (const auto& entry : QList<QPair<QString, QWidget*>>{
             {"max_tokens", maxTokensCard}, {"temperature", tempCard},
@@ -225,33 +219,33 @@ QWidget* SettingsView::buildAiSettingsTab()
         editor->setEnabled(false);
         connect(check, &QCheckBox::toggled, editor, &QWidget::setEnabled);
     }
-    auto* outputFieldCard = new SettingsCard("输出长度字段", "预设只建议字段形式；上限取决于实际模型", m_aiAdvanced);
+    auto* outputFieldCard = new SettingsCard("输出长度字段", "预设只建议字段形式；上限取决于实际模型", advanced);
     m_aiOutputField = new ElaComboBox(outputFieldCard);
     m_aiOutputField->addItem("自动（上游声明 → 预设）", "auto");
     m_aiOutputField->addItem("max_tokens", "max_tokens");
     m_aiOutputField->addItem("max_completion_tokens", "max_completion_tokens");
     outputFieldCard->addControl(m_aiOutputField);
-    m_aiAdvanced->addRow(outputFieldCard);
-    auto* thinkingFormatCard = new SettingsCard("思考开关字段", "指定翻译页开关使用的请求字段。其他格式可在下方填写 JSON。", m_aiAdvanced);
+    advanced->addRow(outputFieldCard);
+    auto* thinkingFormatCard = new SettingsCard("思考开关字段", "指定翻译页开关使用的请求字段。其他格式可在下方填写 JSON。", advanced);
     m_aiThinkingFormat = new ElaComboBox(thinkingFormatCard);
     m_aiThinkingFormat->addItem("自动（上游声明 → 预设）", "auto");
     m_aiThinkingFormat->addItem("thinking.type", "thinking");
     m_aiThinkingFormat->addItem("enable_thinking", "enable_thinking");
     thinkingFormatCard->addControl(m_aiThinkingFormat);
-    m_aiAdvanced->addRow(thinkingFormatCard);
+    advanced->addRow(thinkingFormatCard);
 
     auto* extraCard = new PanelCard("自定义请求参数（当前模型）",
         "顶层 null 删除字段，嵌套对象整体替换。思考和档位以翻译页选择为准。不能覆盖 model/messages/stream。不要填写密钥。",
-        m_aiAdvanced);
+        advanced);
     m_aiExtraBody = new ElaPlainTextEdit(extraCard);
     m_aiExtraBody->setObjectName("aiExtraBody");
     m_aiExtraBody->setPlaceholderText("{\n  \"reasoning_effort\": \"high\"\n}");
     m_aiExtraBody->setMinimumHeight(130);
     extraCard->setContent(m_aiExtraBody);
-    m_aiAdvanced->addRow(extraCard);
+    advanced->addRow(extraCard);
     auto* previewCard = new PanelCard("请求参数预览",
         "点击刷新查看实际字段。消息为示例，不含 API Key；预览不发送网络请求。",
-        m_aiAdvanced);
+        advanced);
     auto* previewHost = new QWidget(previewCard);
     auto* previewLayout = new QVBoxLayout(previewHost);
     auto* previewButton = new ElaPushButton("刷新请求预览", previewHost);
@@ -261,17 +255,17 @@ QWidget* SettingsView::buildAiSettingsTab()
     previewLayout->addWidget(previewButton);
     previewLayout->addWidget(m_aiRequestPreview);
     previewCard->setContent(previewHost);
-    m_aiAdvanced->addRow(previewCard);
+    advanced->addRow(previewCard);
     auto* metadataCard = new PanelCard("上游模型资料（缓存）",
         "获取模型与能力时刷新，失败保留缓存。仅展示接口实际返回的内容；资料可能过期或不完整。",
-        m_aiAdvanced);
+        advanced);
     m_aiMetadataPreview = new ElaPlainTextEdit(metadataCard);
     m_aiMetadataPreview->setObjectName("aiMetadataPreview");
     m_aiMetadataPreview->setReadOnly(true);
     m_aiMetadataPreview->setMinimumHeight(150);
     metadataCard->setContent(m_aiMetadataPreview);
-    m_aiAdvanced->addRow(metadataCard);
-    connect(previewButton, &QPushButton::clicked, this, &SettingsView::previewAiRequest);
+    advanced->addRow(metadataCard);
+    connect(previewButton, &QPushButton::clicked, this, &AiProviderPage::previewAiRequest);
     for (auto* slider : {m_aiTemperature, m_aiTopP, m_aiFrequencyPenalty, m_aiPresencePenalty})
         connect(slider, &QSlider::valueChanged, m_aiRequestPreview, &QPlainTextEdit::clear);
     for (auto* combo : {m_aiDoSampleCombo, m_aiThinkingFormat, m_aiOutputField})
@@ -284,25 +278,39 @@ QWidget* SettingsView::buildAiSettingsTab()
     connect(m_aiMaxTokens, &QSpinBox::valueChanged, m_aiRequestPreview, &QPlainTextEdit::clear);
     connect(m_aiStreamUsage, &ElaToggleSwitch::toggled, m_aiRequestPreview, &QPlainTextEdit::clear);
     connect(m_aiModelCombo, &QComboBox::currentTextChanged, this, [this] { switchAiProfile(); });
-    connect(m_aiApiKeyEdit, &QLineEdit::textChanged, this, &SettingsView::invalidateModelFetch);
+    connect(m_aiApiKeyEdit, &QLineEdit::textChanged, this, &AiProviderPage::invalidateModelFetch);
     connect(m_aiApiBaseEdit, &QLineEdit::textChanged, this, [this] {
         if (m_loadingAiProfile || m_editing < 0) return;
         invalidateModelFetch();
         const auto current = providerEndpoint(m_aiApiBaseEdit->text(), "chat/completions");
-        if (current.isEmpty() || current.toString() != m_aiDraft.providers.at(m_editing).endpoint())
+        auto& provider = m_aiDraft.providers[m_editing];
+        if (current.isEmpty() || current.toString() != provider.endpoint())
             m_aiApiKeyEdit->clear();
-        if (!m_aiApiBaseEdit->isModified()) refreshModelCombo();
+        provider.base = m_aiApiBaseEdit->text().trimmed();
+        if (!m_aiApiBaseEdit->isModified()) {
+            switchAiProfile();
+            refreshModelCombo();
+        }
     });
-    connect(m_aiApiBaseEdit, &QLineEdit::editingFinished, this, &SettingsView::refreshModelCombo);
+    connect(m_aiApiBaseEdit, &QLineEdit::editingFinished, this, [this] {
+        switchAiProfile();
+        refreshModelCombo();
+    });
     for (int i = detailStart; i < page->bodyLayout()->count(); ++i)
         if (auto* block = page->bodyLayout()->itemAt(i)->widget()) m_providerControls.append(block);
-    appendPageReset(page, "ai_settings", "AI 服务（含所有供应商和密钥）");
-    return page;
 }
 
-void SettingsView::refreshAiPage()
+AiProviderPage::~AiProviderPage() = default;
+
+void AiProviderPage::setStreaming(bool streaming)
 {
-    if (!m_aiParamHint || !m_aiModelCombo) return;
+    if (m_streaming == streaming) return;
+    m_streaming = streaming;
+    m_aiRequestPreview->clear();
+}
+
+void AiProviderPage::refreshAiPage()
+{
     QString hint = "接口格式：OpenAI Chat Completions。自动参数不发送；显式值不按服务商静默裁剪。";
     const auto endpoint = providerEndpoint(m_aiApiBaseEdit->text(), "models").toString();
     const auto cache = m_aiMetadata.value(endpoint).toObject();
@@ -314,7 +322,7 @@ void SettingsView::refreshAiPage()
         : caps.imageSource == ModelCapabilities::Source::Upstream ? "\n图片输入：接口声明支持。" : "\n图片输入：官方模型文档支持。";
     const bool upstreamEfforts = caps.effortSource == ModelCapabilities::Source::Upstream;
     const bool documentedEfforts = caps.effortSource == ModelCapabilities::Source::Documentation;
-    if (m_aiMetadataPreview) m_aiMetadataPreview->setPlainText(info.isEmpty()
+    m_aiMetadataPreview->setPlainText(info.isEmpty()
         ? QStringLiteral("尚未获取该端点/模型的资料，可点击“获取模型与能力”。")
         : QStringLiteral("获取时间：%1\n来源：%2\n\n%3").arg(
             cache.value("fetched_at").toString(), endpoint,
@@ -339,7 +347,7 @@ void SettingsView::refreshAiPage()
     m_aiParamHint->setText(hint);
 }
 
-QJsonObject SettingsView::captureAiProfile() const
+QJsonObject AiProviderPage::captureAiProfile() const
 {
     const auto saved = m_aiProfiles.value(m_aiProfileKey).toObject();
     QStringList enabled;
@@ -364,7 +372,7 @@ QJsonObject SettingsView::captureAiProfile() const
     };
 }
 
-void SettingsView::applyAiProfile(const QJsonObject& profile)
+void AiProviderPage::applyAiProfile(const QJsonObject& profile)
 {
     const auto s = AiRequestOptions::fromProfile(profile);
     const auto enabled = s.enabledParameters.split(',');
@@ -387,9 +395,9 @@ void SettingsView::applyAiProfile(const QJsonObject& profile)
     m_aiRequestPreview->clear();
 }
 
-void SettingsView::switchAiProfile()
+void AiProviderPage::switchAiProfile()
 {
-    if (m_loadingAiProfile || !m_aiExtraBody) return;
+    if (m_loadingAiProfile) return;
     // JSON 数组编码避免地址/模型 ID 中分隔符引起键冲突；末尾斜杠统一。
     const QString key = aiModelProfileKey(m_aiApiBaseEdit->text(), m_aiModelCombo->currentText());
     if (key != m_aiProfileKey) {
@@ -404,21 +412,19 @@ void SettingsView::switchAiProfile()
     refreshAiPage();
 }
 
-QJsonObject SettingsView::buildAiPreview(const QJsonObject& profile, QString& error) const
+QJsonObject AiProviderPage::buildAiPreview(const QJsonObject& profile, QString& error) const
 {
     if (m_editing < 0) return {};
-    auto preview = m_aiDraft.providers.at(m_editing);
-    preview.base = m_aiApiBaseEdit->text().trimmed();
-    preview.model = m_aiModelCombo->currentText().trimmed();
-    preview.metadata = m_aiMetadata;
+    auto preview = providerForDisplay();
     preview.profiles[aiModelProfileKey(preview.base, preview.model)] = profile;
-    if (const auto* live = m_settings->ai.find(preview.id)) preview.choices = live->choices;
-    auto p = AiRequestOptions::forProvider(preview, preview.model, m_aiStreamThinking->getIsToggled()).toChatParams({});
+    if (const auto* live = m_live.find(preview.id); live && live->type == preview.type)
+        preview.choices = live->choices;
+    auto p = AiRequestOptions::forProvider(preview, preview.model, m_streaming).toChatParams({});
     p.messages = QJsonArray{QJsonObject{{"role", "user"}, {"content", "（示例消息）"}}};
-    return ApiClient::buildRequestBody(p, m_aiStreamThinking->getIsToggled(), &error);
+    return ApiClient::buildRequestBody(p, m_streaming, &error);
 }
 
-void SettingsView::previewAiRequest()
+void AiProviderPage::previewAiRequest()
 {
     switchAiProfile();
     QString error;
@@ -427,7 +433,7 @@ void SettingsView::previewAiRequest()
         ? QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Indented)) : error);
 }
 
-void SettingsView::invalidateModelFetch()
+void AiProviderPage::invalidateModelFetch()
 {
     ++m_fetchGen;
     m_testConnection->setEnabled(true);
@@ -437,12 +443,7 @@ void SettingsView::invalidateModelFetch()
     m_aiErrorRow->hide();
 }
 
-void SettingsView::onFetchModels()
-{
-    fetchModels(false);
-}
-
-void SettingsView::fetchModels(bool testOnly)
+void AiProviderPage::fetchModels(bool testOnly)
 {
     if (m_editing < 0) return;
     QString apiKey = m_aiApiKeyEdit->text().trimmed();
@@ -489,6 +490,7 @@ void SettingsView::fetchModels(bool testOnly)
                 if (m_aiModelCombo->currentText().trimmed().isEmpty())
                     m_aiModelCombo->setCurrentText(result.modelIds.first());
                 refreshModelCombo();
+                refreshAiPage();
             } else if (result.errorCode == -2) {
                 m_aiErrorLabel->setText("请求超时。继续使用已有缓存；没有缓存时使用通用候选，已选参数保持不变。");
                 m_aiErrorRow->setVisible(true);
