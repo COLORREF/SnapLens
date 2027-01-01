@@ -8,6 +8,7 @@ class AiModelSelector;
 class CaptureOptions;
 class ImageInput;
 class NotifyManager;
+struct SettingsChanges;
 class TranslationComposer;
 class QComboBox;
 class QVBoxLayout;
@@ -30,6 +31,7 @@ public:
     bool isBusy() const;
     void setCapture(const QPixmap& image, bool autoTranslate);
     void prepareForQuit();
+    void onSettingsSaved(const SettingsChanges& changes);
     void refreshSettings();
 
 signals:

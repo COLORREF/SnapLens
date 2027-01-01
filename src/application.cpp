@@ -208,13 +208,12 @@ void AppController::applySettingsAfterSave(const SettingsChanges& changes)
             _settings->log_debug_enabled, _settings->log_info_enabled,
             _settings->log_warning_enabled, _settings->log_error_enabled);
     }
-    if (changes.translation || changes.ocr) {
-        const bool busy = m_results->isBusy() || (m_mainWindow && m_mainWindow->isBusy());
-        m_results->refreshSettings();
-        if (busy) {
-            _notifyManager->notify("settings_deferred", "SnapLens 设置",
-                "有任务正在进行，配置修改将在下次 OCR/翻译时生效。");
-        }
+    const bool deferred = (changes.translation || changes.ocr)
+        && (m_results->isBusy() || (m_mainWindow && m_mainWindow->isBusy()));
+    m_results->refreshSettings(changes);
+    if (deferred) {
+        _notifyManager->notify("settings_deferred", "SnapLens 设置",
+            "有任务正在进行，配置修改将在下次 OCR/翻译时生效。");
     }
 }
 

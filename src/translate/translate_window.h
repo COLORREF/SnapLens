@@ -10,7 +10,7 @@ public:
                              bool autoTranslate = true, NotifyManager* notifyManager = nullptr,
                              QWidget* parent = nullptr);
     bool isBusy() const override { return m_page->isBusy(); }
-    void refreshSettings() override { m_page->refreshSettings(); }
+    void refreshSettings(const SettingsChanges& changes = {}) override { m_page->onSettingsSaved(changes); }
 
 signals:
     void settingsRequested(const QString& category);

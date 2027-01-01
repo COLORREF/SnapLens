@@ -77,9 +77,7 @@ void MainWindow::buildUi()
                     if (m_settingsView->isVisible()) navigation(property("tool.translate").toString());
                 });
                 connect(m_translationPage, &TranslationPage::settingsRequested, this, &MainWindow::showSettings);
-                connect(this, &MainWindow::settingsSaved, m_translationPage, [this](SettingsChanges changes) {
-                    if (changes.translation || changes.ocr) m_translationPage->refreshSettings();
-                });
+                connect(this, &MainWindow::settingsSaved, m_translationPage, &TranslationPage::onSettingsSaved);
                 return m_translationPage;
             }},
         {"ocr", "OCR 文字识别", "从图片或截图中提取文字",

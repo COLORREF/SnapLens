@@ -278,6 +278,16 @@ TranslationPage::Mode TranslationPage::mode() const
     return m_composer->sendsImage() ? Mode::Image : Mode::Ocr;
 }
 
+void TranslationPage::onSettingsSaved(const SettingsChanges& changes)
+{
+    if (changes.translation || changes.ocr || m_waitingForAi) {
+        refreshSettings();
+        return;
+    }
+    // 文件可以直接补到原目录。只恢复缺包且仍为空的原文，保留正在识别的截图及其翻译意图。
+    m_composer->retryMissingLanguagePacks();
+}
+
 void TranslationPage::refreshSettings()
 {
     m_autoPending = false;
@@ -411,6 +421,7 @@ void TranslationPage::onTranslate()
 
 void TranslationPage::start(const AiRequestOptions& ai)
 {
+    m_waitingForAi = false;
     TranslationRequest request;
     request.mode = mode();
     request.language = m_language->currentText().trimmed();

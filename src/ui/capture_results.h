@@ -1,11 +1,11 @@
 #pragma once
 
+#include "settings.h"
 #include <ElaWindow.h>
 #include <QList>
 #include <QPixmap>
 
 class NotifyManager;
-class Settings;
 
 /// 每个截图结果都是独立的顶层窗口，关闭时只释放自己的页面和任务。
 class CaptureResultWindow : public ElaWindow
@@ -14,7 +14,7 @@ class CaptureResultWindow : public ElaWindow
 public:
     explicit CaptureResultWindow(QWidget* parent);
     virtual bool isBusy() const = 0;
-    virtual void refreshSettings() {}
+    virtual void refreshSettings(const SettingsChanges&) {}
 };
 
 class CaptureResults final : public QObject
@@ -26,7 +26,7 @@ public:
 
     void showOcr(const QPixmap& image);
     void showTranslation(const QPixmap& image, bool redacted = false);
-    void refreshSettings();
+    void refreshSettings(const SettingsChanges& changes = {});
     bool isBusy() const;
     QList<QWidget*> windows() const;
     void closeAll();

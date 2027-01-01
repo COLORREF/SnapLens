@@ -103,9 +103,10 @@ bool CaptureResults::isBusy() const
     return std::any_of(m_windows.cbegin(), m_windows.cend(), [](auto* window) { return window->isBusy(); });
 }
 
-void CaptureResults::refreshSettings()
+void CaptureResults::refreshSettings(const SettingsChanges& changes)
 {
-    for (auto* window : std::as_const(m_windows)) window->refreshSettings();
+    for (auto* window : std::as_const(m_windows)) window->refreshSettings(changes);
+    // 在原目录补装语言包或从模型选择器即时保存后，设置页本身可能没有字段变化。
     const auto pending = std::exchange(m_pending, {});
     for (const auto& capture : pending) open(capture, true);
 }

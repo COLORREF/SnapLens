@@ -496,7 +496,9 @@ int checkCaptureResults()
     if (!ocrA->isVisible() || !ocrB->isVisible() || ocrA->windowTitle() == ocrB->windowTitle())
         return fail("Previous OCR result was hidden or reused");
     settings.ai.providers.first().model = "fixture";
-    results.refreshSettings();
+    // 模型选择器可以先于设置页写入配置，保存时已无字段差异。
+    const auto unchanged = settings.changesSince(settings);
+    results.refreshSettings(unchanged);
     results.showOcr(first);
     QPointer<QWidget> dismissed = results.windows().last();
     dismissed->close();
@@ -518,16 +520,19 @@ int checkCaptureResults()
         || draftB->input()->image().cacheKey() != second.cacheKey())
         return fail("Restored screenshots do not match the original translations");
 
-    auto send = [&](QWidget* window, const QByteArray& expected) -> QTcpSocket* {
-        auto* button = window->findChild<QPushButton*>("startTranslation");
-        if (!button || !button->isEnabled()) return nullptr;
-        button->click();
+    auto receive = [&](const QByteArray& expected) -> QTcpSocket* {
         if (!waitFor([&] { return server.hasPendingConnections(); })) return nullptr;
         auto* socket = server.nextPendingConnection();
         QByteArray request;
         if (!waitFor([&] { request += socket->readAll(); return request.trimmed().endsWith('}'); })
             || !request.contains(expected)) return nullptr;
         return socket;
+    };
+    auto send = [&](QWidget* window, const QByteArray& expected) -> QTcpSocket* {
+        auto* button = window->findChild<QPushButton*>("startTranslation");
+        if (!button || !button->isEnabled()) return nullptr;
+        button->click();
+        return receive(expected);
     };
     auto reply = [](QTcpSocket* socket, const QByteArray& text) {
         const QByteArray body = "{\"choices\":[{\"message\":{\"content\":\"" + text + "\"}}]}";
@@ -585,6 +590,48 @@ int checkCaptureResults()
     if (results.windows().size() != 1 || results.windows().first()->windowTitle().contains("已保留遮挡")
         || !waitFor([&] { return server.hasPendingConnections() || !results.isBusy(); }) || server.hasPendingConnections())
         return fail("Redacted translation skipped manual review");
+    results.closeAll();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    // 缺包期间同时保留待打开的 OCR 截图、空白翻译原文和已经手动补全的翻译原文。
+    QTemporaryDir packs;
+    if (!packs.isValid()) return fail("Cannot create temporary language pack directory");
+    settings.ocr_tessdata_dir = packs.path();
+    results.showOcr(first);
+    results.showTranslation(first);
+    results.showTranslation(second);
+    results.refreshSettings(unchanged);
+    if (results.windows().size() != 2 || results.isBusy()) return fail("Missing packs started OCR prematurely");
+    auto* waiting = results.windows().first()->findChild<QTextEdit*>("translationOcrText");
+    auto* edited = results.windows().last()->findChild<QTextEdit*>("translationOcrText");
+    auto* composer = results.windows().first()->findChild<TranslationComposer*>();
+    if (!waiting || !edited || !composer) return fail("Missing OCR drafts");
+    edited->setPlainText("manual correction");
+    int completed = 0;
+    QObject::connect(composer, &TranslationComposer::recognitionFinished, composer, [&completed] { ++completed; });
+    if (!QFile::copy(LanguagePacks::path(LanguagePacks::directory(), "eng"), packs.filePath("eng.traineddata")))
+        return fail("Cannot install test language pack");
+    results.refreshSettings(unchanged);
+    results.refreshSettings(unchanged);
+    if (results.windows().size() != 3 || !waitFor([&] { return !results.isBusy(); }))
+        return fail("Installing packs in place did not resume pending captures once");
+    auto* restored = results.windows().last()->findChild<QPlainTextEdit*>();
+    if (!restored || !restored->toPlainText().contains("HELLO") || !waiting->toPlainText().contains("HELLO")
+        || completed != 1 || edited->toPlainText() != "manual correction" || server.hasPendingConnections())
+        return fail("Restoring OCR repeated work, changed manual text or submitted an unconfirmed draft");
+    results.closeAll();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    // 新截图已获自动翻译许可，OCR 期间保存与翻译无关的设置不能取消本次任务。
+    results.showTranslation(second);
+    const auto before = settings;
+    settings.log_debug_enabled = !settings.log_debug_enabled;
+    results.refreshSettings(settings.changesSince(before));
+    auto* automatic = receive("SECOND");
+    if (!automatic) return fail("Unrelated settings cancelled automatic translation during OCR");
+    reply(automatic, "automatic result");
+    if (!waitFor([&] { return !results.isBusy(); }) || server.hasPendingConnections())
+        return fail("Unrelated settings restarted automatic translation");
     results.closeAll();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     return 0;
