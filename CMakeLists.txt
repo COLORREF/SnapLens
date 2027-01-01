@@ -83,15 +83,20 @@ qt_add_executable(SnapLens WIN32
 
 include(cmake/SnapLensTarget.cmake)
 snaplens_configure_target(SnapLens)
-target_link_libraries(SnapLens PRIVATE SnapLensLogging SnapLens::Ai SnapLens::Ocr SnapLens::Platform SnapLens::CaptureCore)
+set(SNAPLENS_APP_MODULES SnapLensLogging SnapLens::Ai SnapLens::Ocr SnapLens::Platform SnapLens::CaptureCore)
+target_link_libraries(SnapLens PRIVATE ${SNAPLENS_APP_MODULES})
 snaplens_link_qt(SnapLens)
 
 if(SNAPLENS_BUILD_DIAGNOSTICS)
+    # 单独生成自检与旧向导的 Qt 元对象，切换开关时不会复用应用的旧 MOC 清单。
     file(GLOB SNAPLENS_DIAGNOSTIC_SOURCES CONFIGURE_DEPENDS src/diagnostics/*.cpp src/diagnostics/*.h)
-    target_sources(SnapLens PRIVATE ${SNAPLENS_DIAGNOSTIC_SOURCES} ${SNAPLENS_WIZARD_SOURCES})
+    add_library(SnapLensDiagnostics OBJECT ${SNAPLENS_DIAGNOSTIC_SOURCES} ${SNAPLENS_WIZARD_SOURCES})
+    snaplens_configure_target(SnapLensDiagnostics)
+    snaplens_link_qt(SnapLensDiagnostics)
+    target_link_libraries(SnapLensDiagnostics PRIVATE ${SNAPLENS_APP_MODULES})
+    target_include_directories(SnapLensDiagnostics PRIVATE "${TESSERACT_INCLUDE_DIR}") # JPEG 互操作测试
+    target_link_libraries(SnapLens PRIVATE SnapLensDiagnostics)
     set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS SNAPLENS_BUILD_DIAGNOSTICS)
-    # 只有 JPEG 互操作测试在应用目标中直接使用 Leptonica。
-    set_property(SOURCE src/diagnostics/regression_checks.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${TESSERACT_INCLUDE_DIR}")
 endif()
 
 # 仅双静态组合会把两份 libjpeg 链进同一 EXE；详见模块及 docs/static-build.md。
