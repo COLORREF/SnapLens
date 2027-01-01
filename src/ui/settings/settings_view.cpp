@@ -221,12 +221,12 @@ void SettingsView::appendPageReset(SettingsPage* page, const QString& scope,
     page->addBlock(host);
 }
 
-bool SettingsView::saveToSettings()
+std::optional<SettingsChanges> SettingsView::saveToSettings()
 {
     for (const auto& error : {m_colors->validationError(), m_capture->validationError(), m_storage->validationError()}) {
         if (error.isEmpty()) continue;
         if (m_notifyManager) m_notifyManager->warn("设置", error, this);
-        return false;
+        return std::nullopt;
     }
 
     // 从即时配置复制，确保各页只覆盖自己负责的字段。
@@ -234,7 +234,7 @@ bool SettingsView::saveToSettings()
     draft.ai = m_aiProviders->collect();
     if (!m_aiProviders->validateCatalog()) {
         selectCategory("ai");
-        return false;
+        return std::nullopt;
     }
     m_capture->collect(draft);
     m_magnifier->collect(draft);
@@ -246,15 +246,15 @@ bool SettingsView::saveToSettings()
     return persist(draft);
 }
 
-bool SettingsView::persist(Settings& draft)
+std::optional<SettingsChanges> SettingsView::persist(Settings& draft)
 {
     if (!draft.save()) {
         if (m_notifyManager) m_notifyManager->warn("保存失败", "无法写入配置文件或配置目录指向，请检查目录权限。", this);
-        return false;
+        return std::nullopt;
     }
-    m_lastChanges = draft.changesSince(*m_settings);
+    const auto changes = draft.changesSince(*m_settings);
     *m_settings = std::move(draft);
-    return true;
+    return changes;
 }
 
 void SettingsView::loadFromSettings()
@@ -272,10 +272,11 @@ void SettingsView::loadFromSettings()
 
 void SettingsView::onSave()
 {
-    if (!saveToSettings()) return;
+    const auto changes = saveToSettings();
+    if (!changes) return;
     m_general->markSaved(*m_settings);
     m_aiProviders->markSaved();
-    emit settingsSaved();
+    emit settingsSaved(*changes);
     ElaMessageBar::success(ElaMessageBarType::TopRight,
                            "设置已保存", "新的设置已立即生效。", 2200, this);
 }
@@ -294,9 +295,10 @@ void SettingsView::onResetAll()
     Settings defaults(Settings::defaultsDict());
     defaults.config_dir = draft.config_dir;
     draft.updateFromDict(defaults.toDict());
-    if (!persist(draft)) return;
+    const auto changes = persist(draft);
+    if (!changes) return;
     loadFromSettings();
-    emit settingsSaved();
+    emit settingsSaved(*changes);
     ElaMessageBar::success(ElaMessageBarType::TopRight,
                            "已恢复默认", "全部设置已恢复为出厂默认值。", 2600, this);
 }

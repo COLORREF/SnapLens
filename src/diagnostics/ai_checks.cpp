@@ -128,6 +128,9 @@ void checkAiProviders(QStringList& failures)
         return;
     }
     auto save = [&] { QMetaObject::invokeMethod(&view, "onSave", Qt::DirectConnection); };
+    SettingsChanges savedChanges;
+    QObject::connect(&view, &SettingsView::settingsSaved, &view,
+                     [&](SettingsChanges changes) { savedChanges = changes; });
     auto* startup = view.findChild<QComboBox*>("startupMode");
     auto* closeAction = view.findChild<QComboBox*>("closeToTray");
     if (startup && closeAction) {
@@ -141,7 +144,7 @@ void checkAiProviders(QStringList& failures)
         closeAction->setCurrentIndex(0);
         save();
         check(settings.app_mode == "translate" && settings.close_to_tray.isNull()
-              && view.lastChanges().startup && !view.lastChanges().translation && !view.lastChanges().hotkey,
+              && savedChanges.startup && !savedChanges.translation && !savedChanges.hotkey,
               "explicit window preferences or settings change categories were lost");
     } else failures << "startup or close preference missing";
 

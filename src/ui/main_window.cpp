@@ -61,8 +61,7 @@ void MainWindow::buildUi()
 {
     // 设置是窗口内的一个普通页面（挂在页脚节点上），不再是独立弹窗。
     m_settingsView = new SettingsView(m_settings, m_notifyManager, this);
-    connect(m_settingsView, &SettingsView::settingsSaved, this, [this] {
-        const auto changes = m_settingsView->lastChanges();
+    connect(m_settingsView, &SettingsView::settingsSaved, this, [this](SettingsChanges changes) {
         if (changes.capture) m_captureOptions->refresh();
         emit settingsSaved(changes);
     });

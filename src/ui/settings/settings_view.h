@@ -3,6 +3,7 @@
 #include "settings.h"
 #include "ui/snapkit.h"
 #include <functional>
+#include <optional>
 
 class QStackedWidget;
 class NotifyManager;
@@ -26,11 +27,10 @@ public:
     void selectPage(int index);
     void selectCategory(const QString& id);
     int  pageCount() const;
-    const SettingsChanges& lastChanges() const { return m_lastChanges; }
 
 signals:
     /// 配置已通过校验并成功落盘（宿主窗口据此重新应用热键/日志级别/启动模式等）。
-    void settingsSaved();
+    void settingsSaved(SettingsChanges changes);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -47,12 +47,11 @@ private:
     void appendPageReset(SnapUi::SettingsPage* page, const QString& scope,
                          std::function<void(const Settings&)> reset);
     bool confirmReset(const QString& scope);
-    bool saveToSettings();
-    bool persist(Settings& draft);
+    std::optional<SettingsChanges> saveToSettings();
+    std::optional<SettingsChanges> persist(Settings& draft);
     void loadFromSettings();
 
     Settings* m_settings;
-    SettingsChanges m_lastChanges;
     NotifyManager* m_notifyManager;
 
     /// @brief 使用与主窗口相同的 Ela 导航；页面键对应右侧堆叠页索引。
