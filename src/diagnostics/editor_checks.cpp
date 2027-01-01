@@ -2310,8 +2310,11 @@ void checkOverlay(QStringList& failures)
     mouse(QEvent::MouseButtonRelease, mosaicCenter);
     if (confirmed) failures << "Double click on mosaic triggered output";
     key(Qt::Key_Z, Qt::ControlModifier);
-    drag(crop.center(), crop.center());
-    mouse(QEvent::MouseButtonDblClick, crop.center());
+    // 选区中心已有标注，使用上面已验证过的空白位置。
+    const QPoint blank(840, 77);
+    hover(blank, Qt::ArrowCursor);
+    drag(blank, blank);
+    mouse(QEvent::MouseButtonDblClick, blank);
     if (confirmed != 1 || overlay.selectionPixels() != crop) failures << "Double click changed crop";
 
     key(Qt::Key_P);
