@@ -27,6 +27,7 @@ public:
     void setCrop(QRect rect);
     void deselect();
     Qt::CursorShape cursor(QPoint point, Tool tool) const;
+    bool emptyCropHit(QPoint point) const;
     bool press(QPoint point, Tool tool, Style style);
     bool setDrawingMove(bool enabled, QPoint pointer);
     void drag(QPoint point, bool constrain);
@@ -58,7 +59,9 @@ private:
         Gesture gesture = Gesture::None;
         Qt::CursorShape cursor = Qt::ArrowCursor;
         Qt::Edges edges;
+        int target = -1;
     };
+    Control hitAt(QPoint point, Tool tool) const;
     Control controlAt(QPoint point, Tool tool) const;
     void remember(const Scene& before);
     Gesture endpointAt(QPoint point) const;
@@ -85,7 +88,5 @@ private:
     Qt::CursorShape m_endpointCursor = Qt::SizeHorCursor;
     Qt::Edges m_edges;
 };
-
-QList<QPoint> handles(const QRect& rect);
 
 } // namespace Capture

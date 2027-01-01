@@ -5,6 +5,8 @@
 
 namespace Capture {
 
+Qt::CursorShape resizeCursor(Qt::Edges edges, int angle = 0);
+
 // 共享旋转框。手柄和尺寸位于未旋转的局部矩形内，鼠标输入使用屏幕物理像素。
 class RotationFrame {
 public:
@@ -17,7 +19,6 @@ public:
     QPoint rotationHandle() const;
     bool rotationHit(QPoint point) const;
     Qt::Edges edges(QPoint point) const;
-    Qt::CursorShape resizeCursor(Qt::Edges edges) const;
     int angleForDrag(QPoint origin, QPoint current, bool snap) const;
     void resize(Mark& out, Qt::Edges edges, QPoint delta) const;
     void drawGrips(QPainter& painter, bool controls = true, qreal radius = 0) const;
@@ -32,6 +33,7 @@ protected:
     QTransform m_transform;
 
 private:
+    bool m_pixelAlignedBox = false;
     QPointF m_handleBase, m_handle;
 };
 

@@ -77,19 +77,6 @@ bool sameStyle(const Style& a, const Style& b)
         && a.ellipse == b.ellipse && a.angle == b.angle;
 }
 
-Qt::Edges edges(QRect box, QPoint point, int radius)
-{
-    if (!box.adjusted(-radius, -radius, radius, radius).contains(point)) return {};
-    Qt::Edges result;
-    const int x = qMin(radius, qMax(1, box.width() / 3));
-    const int y = qMin(radius, qMax(1, box.height() / 3));
-    if (qAbs(point.x() - box.left()) <= x) result |= Qt::LeftEdge;
-    else if (qAbs(point.x() - box.right()) <= x) result |= Qt::RightEdge;
-    if (qAbs(point.y() - box.top()) <= y) result |= Qt::TopEdge;
-    else if (qAbs(point.y() - box.bottom()) <= y) result |= Qt::BottomEdge;
-    return result;
-}
-
 QRect resize(QRect box, Qt::Edges grip, QPoint delta, QRect area)
 {
     const QPoint a = bounded(box.topLeft() + delta, area);
@@ -107,20 +94,7 @@ Qt::CursorShape segmentCursor(const Mark& mark)
     return qAbs(span.x()) >= qAbs(span.y()) ? Qt::SizeHorCursor : Qt::SizeVerCursor;
 }
 
-Qt::CursorShape resizeCursor(Qt::Edges e)
-{
-    if (e == Qt::LeftEdge || e == Qt::RightEdge) return Qt::SizeHorCursor;
-    if (e == Qt::TopEdge || e == Qt::BottomEdge) return Qt::SizeVerCursor;
-    return (e == (Qt::TopEdge | Qt::LeftEdge) || e == (Qt::BottomEdge | Qt::RightEdge))
-        ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor;
-}
 } // namespace
-
-QList<QPoint> handles(const QRect& r)
-{
-    return {r.topLeft(), {r.center().x(), r.top()}, r.topRight(), {r.right(), r.center().y()},
-            r.bottomRight(), {r.center().x(), r.bottom()}, r.bottomLeft(), {r.left(), r.center().y()}};
-}
 
 Editor::Editor(QSize pixels, qreal scale) : m_screen(QPoint(), pixels), m_scale(scale) {}
 
@@ -194,17 +168,8 @@ Editor::Control Editor::controlAt(QPoint point, Tool tool) const
     const auto* mark = selected();
     const auto gripAt = [&](const RotationFrame& frame) -> Control {
         if (frame.rotationHit(point)) return {Gesture::RotateMark, Qt::OpenHandCursor};
-        if (mark->tool != Tool::Text && !mark->style.angle) {
-            // 未旋转的图形仍以原来的整数像素手柄为准，保留小框的命中范围。
-            const auto box = mark->bounds(m_scale);
-            for (auto handle : handles(box)) {
-                if (QLineF(point, handle).length() > 6 * m_scale) continue;
-                if (const auto grip = edges(box, point, qRound(6 * m_scale)))
-                    return {Gesture::ResizeMark, resizeCursor(grip), grip};
-            }
-        } else if (const auto grip = frame.edges(point)) {
-            return {Gesture::ResizeMark, frame.resizeCursor(grip), grip};
-        }
+        if (const auto grip = frame.edges(point))
+            return {Gesture::ResizeMark, resizeCursor(grip, mark->style.angle), grip};
         if (mark->tool == Tool::Text && frame.borderHit(point)) return {Gesture::MoveMark, Qt::SizeAllCursor};
         return {};
     };
@@ -244,30 +209,39 @@ int Editor::moveTarget(QPoint point, Tool tool) const
     }
     // 八个缩放手柄已单独命中。虚线框其余边缘和图形内部都可拖动。
     if (mark && mark->box()) {
-        const bool border = mark->style.angle ? RotationFrame(*mark, m_scale, m_screen).borderHit(point)
-                                             : bool(edges(mark->bounds(m_scale), point, qRound(3 * m_scale)));
+        const bool border = RotationFrame(*mark, m_scale, m_screen).borderHit(point);
         if (border || mark->insideOutline(point)) return m_selected;
     }
     return tool == Tool::Select ? layers().hitOutlineInterior(point) : -1;
+}
+
+Editor::Control Editor::hitAt(QPoint point, Tool tool) const
+{
+    if (tool == Tool::Watermark) tool = Tool::Select;
+    if (const auto control = controlAt(point, tool); control.gesture != Gesture::None) return control;
+    if (editingText())
+        return {Gesture::None, selected()->hit(point, m_scale) ? Qt::IBeamCursor : Qt::ArrowCursor};
+    if (const int target = moveTarget(point, tool); target >= 0)
+        return {Gesture::MoveMark, Qt::SizeAllCursor, {}, target};
+    if (tool == Tool::Text) return {Gesture::None, Qt::IBeamCursor};
+    if (tool == Tool::Select) return {Gesture::None, crop().contains(point) ? Qt::ArrowCursor : Qt::CrossCursor};
+    return {Gesture::Draw, Qt::CrossCursor};
+}
+
+bool Editor::emptyCropHit(QPoint point) const
+{
+    return !busy() && !editingText() && crop().contains(point)
+        && hitAt(point, Tool::Select).gesture == Gesture::None;
 }
 
 Qt::CursorShape Editor::cursor(QPoint point, Tool tool) const
 {
     if (movingEndpoint()) return m_endpointCursor;
     if (m_gesture == Gesture::RotateMark) return Qt::ClosedHandCursor;
-    if (m_gesture == Gesture::ResizeMark) {
-        if (selected()->tool == Tool::Text)
-            return TextFrame(*selected(), m_scale, m_screen).resizeCursor(m_edges);
-        return RotationFrame(*selected(), m_scale, m_screen).resizeCursor(m_edges);
-    }
+    if (m_gesture == Gesture::ResizeMark) return resizeCursor(m_edges, selected()->style.angle);
     if (m_gesture == Gesture::MoveMark) return Qt::SizeAllCursor;
     if (m_gesture == Gesture::Draw) return m_movingDraft ? Qt::SizeAllCursor : Qt::CrossCursor;
-    if (tool == Tool::Watermark) tool = Tool::Select;
-    if (const auto control = controlAt(point, tool); control.gesture != Gesture::None) return control.cursor;
-    if (editingText()) return selected()->hit(point, m_scale) ? Qt::IBeamCursor : Qt::ArrowCursor;
-    if (moveTarget(point, tool) >= 0) return Qt::SizeAllCursor;
-    if (tool == Tool::Text) return Qt::IBeamCursor;
-    return tool == Tool::Select && crop().contains(point) ? Qt::ArrowCursor : Qt::CrossCursor;
+    return hitAt(point, tool).cursor;
 }
 
 bool Editor::press(QPoint point, Tool tool, Style style)
@@ -275,28 +249,21 @@ bool Editor::press(QPoint point, Tool tool, Style style)
     if (busy()) return true;
     if (crop().isEmpty() || !m_screen.contains(point)) return false;
     m_previewLayers.reset();
-    if (tool == Tool::Watermark) tool = Tool::Select;
-    m_origin = point;
-    if (const auto control = controlAt(point, tool); control.gesture != Gesture::None) {
-        m_gesture = control.gesture;
-        m_edges = control.edges;
-        if (adjustingCrop()) deselect();
-        if (movingEndpoint()) {
-            m_directionOrigin = point;
-            m_endpointCursor = control.cursor;
-        }
-    } else if (editingText()) {
-        return false;
-    } else if (const int target = moveTarget(point, tool); target >= 0) {
-        m_selected = target;
-        m_gesture = Gesture::MoveMark;
-    } else if (tool == Tool::Select) {
-        // 选择模式下优先编辑已有标注。框外空白交给覆盖层重新框选，框内空白只取消选择。
+    const auto hit = hitAt(point, tool);
+    if (hit.gesture == Gesture::None) {
+        if (editingText() || tool == Tool::Text) return false;
+        // 框外空白交给覆盖层重新框选，框内空白只取消选择。
         deselect();
         return crop().contains(point);
-    } else {
-        if (tool == Tool::Text) return false;
-        m_gesture = Gesture::Draw;
+    }
+    m_origin = point;
+    m_gesture = hit.gesture;
+    m_edges = hit.edges;
+    if (hit.target >= 0) m_selected = hit.target;
+    if (adjustingCrop()) deselect();
+    if (movingEndpoint()) {
+        m_directionOrigin = point;
+        m_endpointCursor = hit.cursor;
     }
     m_before = m_scene;
     if (m_gesture == Gesture::Draw) {

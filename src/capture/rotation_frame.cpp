@@ -1,6 +1,7 @@
 #include "rotation_frame.h"
 #include "rendering/selection_geometry.h"
 #include <QPainter>
+#include <QtMath>
 #include <array>
 
 namespace Capture {
@@ -16,11 +17,26 @@ QPointF grip(const QRectF& r, Qt::Edges edges)
     return {edges & Qt::LeftEdge ? r.left() : edges & Qt::RightEdge ? r.right() : r.center().x(),
             edges & Qt::TopEdge ? r.top() : edges & Qt::BottomEdge ? r.bottom() : r.center().y()};
 }
+
+// 未旋转的小框在整数像素上判定边缘，缩小热区以留出内部移动空间。
+Qt::Edges pixelEdges(QRect box, QPoint point, int radius)
+{
+    if (!box.adjusted(-radius, -radius, radius, radius).contains(point)) return {};
+    Qt::Edges result;
+    const int x = qMin(radius, qMax(1, box.width() / 3));
+    const int y = qMin(radius, qMax(1, box.height() / 3));
+    if (qAbs(point.x() - box.left()) <= x) result |= Qt::LeftEdge;
+    else if (qAbs(point.x() - box.right()) <= x) result |= Qt::RightEdge;
+    if (qAbs(point.y() - box.top()) <= y) result |= Qt::TopEdge;
+    else if (qAbs(point.y() - box.bottom()) <= y) result |= Qt::BottomEdge;
+    return result;
+}
 } // namespace
 
 RotationFrame::RotationFrame(const Mark& mark, qreal scale, QRect screen)
     : RotationFrame(scale, mark.style.angle)
 {
+    m_pixelAlignedBox = !m_angle;
     setGeometry(dragBounds(mark.start, mark.end), screen);
 }
 
@@ -52,6 +68,7 @@ bool RotationFrame::contains(QPoint point) const
 
 bool RotationFrame::borderHit(QPoint point) const
 {
+    if (m_pixelAlignedBox) return bool(pixelEdges(m_rect.toRect(), point, qRound(3 * m_scale)));
     const auto at = m_transform.inverted().map(QPointF(point));
     const qreal d = 4 * m_scale;
     return m_rect.adjusted(-d, -d, d, d).contains(at) && !m_rect.adjusted(d, d, -d, -d).contains(at);
@@ -70,15 +87,20 @@ bool RotationFrame::rotationHit(QPoint point) const
 Qt::Edges RotationFrame::edges(QPoint point) const
 {
     const auto at = m_transform.inverted().map(QPointF(point));
-    for (const auto edges : grips)
-        if (QLineF(at, grip(m_rect, edges)).length() <= 6 * m_scale) return edges;
+    const auto box = m_pixelAlignedBox ? m_rect.adjusted(0, 0, -1, -1) : m_rect;
+    for (const auto side : grips) {
+        auto center = grip(box, side);
+        if (m_pixelAlignedBox) center = QPointF(qFloor(center.x()), qFloor(center.y()));
+        if (QLineF(at, center).length() <= 6 * m_scale)
+            return m_pixelAlignedBox ? pixelEdges(m_rect.toRect(), point, qRound(6 * m_scale)) : side;
+    }
     return {};
 }
 
-Qt::CursorShape RotationFrame::resizeCursor(Qt::Edges edges) const
+Qt::CursorShape resizeCursor(Qt::Edges edges, int angle)
 {
     const QLineF direction(QPointF(), grip(QRectF(-1, -1, 2, 2), edges));
-    const int axis = (qRound((direction.angle() - m_angle) / 45.) % 4 + 4) % 4;
+    const int axis = (qRound((direction.angle() - angle) / 45.) % 4 + 4) % 4;
     constexpr Qt::CursorShape cursors[]{Qt::SizeHorCursor, Qt::SizeBDiagCursor,
                                        Qt::SizeVerCursor, Qt::SizeFDiagCursor};
     return cursors[axis];

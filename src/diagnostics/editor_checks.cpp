@@ -30,6 +30,12 @@ using Capture::Editor;
 using Capture::Tool;
 using Capture::ArrowStyle;
 
+QList<QPoint> handles(const QRect& r)
+{
+    return {r.topLeft(), {r.center().x(), r.top()}, r.topRight(), {r.right(), r.center().y()},
+            r.bottomRight(), {r.center().x(), r.bottom()}, r.bottomLeft(), {r.left(), r.center().y()}};
+}
+
 void checkFrame(QStringList& failures)
 {
     const QRect box(80, 75, 401, 281);
@@ -38,7 +44,7 @@ void checkFrame(QStringList& failures)
         editor.setCrop(box);
         const int offset = qRound(2.5 * scale);
         const auto outer = box.adjusted(-offset, -offset, offset, offset);
-        for (auto at : Capture::handles(outer)) {
+        for (auto at : handles(outer)) {
             const bool left = at.x() == outer.left(), right = at.x() == outer.right();
             const bool top = at.y() == outer.top(), bottom = at.y() == outer.bottom();
             const auto shape = !left && !right ? Qt::SizeVerCursor : !top && !bottom ? Qt::SizeHorCursor
@@ -59,7 +65,8 @@ void checkFrame(QStringList& failures)
         }
         editor.press(outer.topLeft(), Tool::Select, {});
         editor.release({0, 0}, false);
-        if (editor.crop().topLeft() != QPoint() || editor.cursor({2, 2}, Tool::Select) != Qt::SizeFDiagCursor)
+        if (editor.crop().topLeft() != QPoint() || editor.cursor({2, 2}, Tool::Select) != Qt::SizeFDiagCursor
+            || editor.emptyCropHit({2, 2}))
             failures << "Screen edge grip not reachable";
     }
 }
@@ -95,6 +102,10 @@ void checkBoxMove(QStringList& failures)
                 editor.undo();
                 if (!editor.marks().isEmpty()) failures << "Reversing a resize added an empty undo step";
                 drag(box.topLeft(), box.bottomRight());
+                const auto knob = Capture::RotationFrame(*editor.selected(), scale).rotationHandle();
+                if (editor.emptyCropHit(box.center()) || editor.emptyCropHit(box.bottomRight())
+                    || editor.emptyCropHit(knob) || !editor.emptyCropHit({450, 200}) || editor.emptyCropHit({20, 20}))
+                    failures << "Only empty pixels inside the selection should confirm a double click";
                 const auto grip = Capture::frameGrips(crop, {0, 0, 640, 480}, scale)[7].vertical.center();
                 if (editor.cursor(grip, tool) != Qt::SizeHorCursor)
                     failures << "Selected box blocked a selection grip";
@@ -391,7 +402,7 @@ void checkEditing(QStringList& failures)
     Editor editor(screen.size(), 1.5);
     editor.setCrop(crop);
     const auto frame = crop.adjusted(-1, -1, 1, 1);
-    for (const auto& grip : Capture::handles(frame)) {
+    for (const auto& grip : handles(frame)) {
         editor.press(grip, Tool::Select, {});
         editor.release(grip + QPoint(7, 9), false);
         const auto expected = crop.adjusted(grip.x() == frame.left() ? 7 : 0, grip.y() == frame.top() ? 9 : 0,
