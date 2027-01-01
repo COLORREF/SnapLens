@@ -54,7 +54,7 @@ void SnipOverlay::showToolbar()
         syncEditor();
     });
     connect(tools, &Capture::EditBar::watermarkCancelled, this, [this] {
-        m_editor.cancelWatermarkPreview();
+        m_editor.cancelPreview();
         syncEditor();
     });
     connect(tools, &Capture::EditBar::command, this, &SnipOverlay::editCommand);

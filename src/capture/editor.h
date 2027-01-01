@@ -44,7 +44,7 @@ public:
     void finishText(bool commit);
     void setText(QPoint point, const QString& text, Style style, bool replace);
     void previewWatermark(const Watermark& value);
-    void cancelWatermarkPreview() { m_previewLayers.reset(); }
+    void cancelPreview() { m_previewLayers.reset(); }
     void setWatermark(const Watermark& value);
     void removeWatermark();
     void remove();
@@ -68,10 +68,8 @@ private:
     bool movingEndpoint() const { return m_gesture == Gesture::MoveStart || m_gesture == Gesture::MoveEnd; }
     int moveTarget(QPoint point, Tool tool) const;
     void moveMark(QPoint delta);
-    void applyStyle(Mark& mark, Style style) const;
-    LayerStack& previewLayers();
-    void previewStyle(Style style);
-    void previewHighlight(int opacity);
+    void previewStyle(Style style, Tool active);
+    void commitPreview();
 
     const QRect m_screen;
     const qreal m_scale;

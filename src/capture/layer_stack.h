@@ -38,7 +38,7 @@ public:
     QRegion fillsAbove(int depth, const QRect& area) const;
     HighlightMask highlightMask(const QRect& frame) const;
     int highlightOpacity() const { return m_highlightOpacity; }
-    bool setHighlightOpacity(int opacity);
+    void setHighlightOpacity(int opacity);
     bool hasPrivacy(const QRect& crop, qreal scale) const;
 
 private:

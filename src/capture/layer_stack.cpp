@@ -105,12 +105,9 @@ HighlightMask LayerStack::highlightMask(const QRect& frame) const
     return mask;
 }
 
-bool LayerStack::setHighlightOpacity(int opacity)
+void LayerStack::setHighlightOpacity(int opacity)
 {
-    opacity = qBound(0, opacity, 100);
-    if (m_highlightOpacity < 0 || opacity == m_highlightOpacity) return false;
-    m_highlightOpacity = opacity;
-    return true;
+    if (m_highlightOpacity >= 0) m_highlightOpacity = qBound(0, opacity, 100);
 }
 
 bool LayerStack::hasPrivacy(const QRect& crop, qreal scale) const

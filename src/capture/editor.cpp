@@ -106,7 +106,7 @@ const Mark* Editor::selected() const
 void Editor::deselect()
 {
     finishText(true);
-    m_previewLayers.reset();
+    cancelPreview();
     m_selected = -1;
 }
 
@@ -135,10 +135,9 @@ void Editor::setCrop(QRect box)
 {
     box = box.intersected(m_screen);
     if (box.isEmpty()) return;
-    finishText(true);
+    deselect();
     if (box != crop()) remember(m_scene);
     m_scene.crop = box;
-    deselect();
 }
 
 bool Editor::adjustingSegment() const
@@ -248,7 +247,7 @@ bool Editor::press(QPoint point, Tool tool, Style style)
 {
     if (busy()) return true;
     if (crop().isEmpty() || !m_screen.contains(point)) return false;
-    m_previewLayers.reset();
+    cancelPreview();
     const auto hit = hitAt(point, tool);
     if (hit.gesture == Gesture::None) {
         if (editingText() || tool == Tool::Text) return false;
@@ -424,6 +423,7 @@ void Editor::cancel()
 
 void Editor::nudge(QPoint delta)
 {
+    cancelPreview();
     const Scene before = m_scene;
     if (selected()) {
         moveMark(delta);
@@ -435,29 +435,21 @@ void Editor::nudge(QPoint delta)
     remember(before);
 }
 
-LayerStack& Editor::previewLayers()
+void Editor::commitPreview()
 {
-    if (!m_previewLayers) m_previewLayers = m_scene.layers;
-    return *m_previewLayers;
-}
-
-void Editor::previewHighlight(int opacity)
-{
-    // 每个亮区各自保留形状，共用同一层背景遮罩。拖动只改预览，松手后整体记入一次撤销。
-    m_previewLayers = m_scene.layers;
-    if (!m_previewLayers->setHighlightOpacity(opacity)) m_previewLayers.reset();
+    if (!m_previewLayers) return;
+    if (!m_previewLayers->sharesContentWith(m_scene.layers)) {
+        remember(m_scene);
+        m_scene.layers = std::move(*m_previewLayers);
+    }
+    cancelPreview();
 }
 
 void Editor::previewSize(int size, Tool active)
 {
-    if ((selected() ? selected()->tool : active) == Tool::Highlight) {
-        previewHighlight(size);
-        return;
-    }
-    if (m_selected < 0) return;
-    auto style = m_scene.layers.marks().at(m_selected).style;
+    auto style = m_selected < 0 ? Style{} : m_scene.layers.marks().at(m_selected).style;
     style.size = size;
-    previewStyle(style);
+    previewStyle(style, active);
 }
 
 void Editor::previewAngle(int angle)
@@ -465,54 +457,44 @@ void Editor::previewAngle(int angle)
     if (!selected() || selected()->tool != Tool::Text) return;
     auto style = m_scene.layers.marks().at(m_selected).style;
     style.angle = qBound(-180, angle, 180);
-    previewStyle(style);
+    previewStyle(style, Tool::Text);
 }
 
-void Editor::previewStyle(Style style)
+void Editor::previewStyle(Style style, Tool active)
 {
-    const auto& original = m_scene.layers.marks().at(m_selected);
-    if (sameStyle(style, original.style)) {
-        m_previewLayers.reset();
+    const auto* original = m_selected < 0 ? nullptr : &m_scene.layers.marks().at(m_selected);
+    if ((original ? original->tool : active) == Tool::Highlight) {
+        // 不透明度由所有亮区共享，形状只属于当前亮区。
+        m_previewLayers = m_scene.layers;
+        m_previewLayers->setHighlightOpacity(style.size);
+        if (original && original->style.ellipse != style.ellipse)
+            m_previewLayers->edit(m_selected).style.ellipse = style.ellipse;
+        return;
+    }
+    if (original && original->box()) style.angle = original->style.angle;
+    if (!original || sameStyle(style, original->style)) {
+        cancelPreview();
         return;
     }
     // 同一次拖动复用预览图层，每一帧都从原标注计算，避免文字位置累积变化。
-    auto& mark = previewLayers().edit(m_selected);
-    mark = original;
-    applyStyle(mark, style);
+    if (!m_previewLayers) m_previewLayers = m_scene.layers;
+    auto& mark = m_previewLayers->edit(m_selected);
+    mark = *original;
+    mark.style = style;
+    if (mark.tool == Tool::Text || mark.tool == Tool::Number) fitToCanvas(mark, m_screen, m_scale);
 }
 
 void Editor::setStyle(Style style, Tool active)
 {
-    m_previewLayers.reset();
-    if ((selected() ? selected()->tool : active) == Tool::Highlight) {
-        previewHighlight(style.size);
-        if (selected() && selected()->style.ellipse != style.ellipse)
-            previewLayers().edit(m_selected).style.ellipse = style.ellipse;
-        if (m_previewLayers) {
-            remember(m_scene);
-            m_scene.layers = std::move(*m_previewLayers);
-            m_previewLayers.reset();
-        }
-        return;
-    }
-    if (!selected()) return;
-    if (selected()->box()) style.angle = selected()->style.angle;
-    if (sameStyle(selected()->style, style)) return;
-    remember(m_scene);
-    applyStyle(m_scene.layers.edit(m_selected), style);
-}
-
-void Editor::applyStyle(Mark& mark, Style style) const
-{
-    mark.style = style;
-    if (mark.tool == Tool::Text || mark.tool == Tool::Number) fitToCanvas(mark, m_screen, m_scale);
+    previewStyle(style, active);
+    commitPreview();
 }
 
 void Editor::beginText(QPoint point, Style style, bool replace, int logicalWidth)
 {
     if (busy()) return;
     finishText(true);
-    m_previewLayers.reset();
+    cancelPreview();
     m_textBefore = m_scene;
     if (replace && selected() && selected()->tool == Tool::Text) return;
     Mark item{Tool::Text, style, point, point};
@@ -526,7 +508,7 @@ void Editor::updateText(const QString& text)
     if (!editingText()) return;
     auto& item = m_scene.layers.edit(m_selected);
     if (item.text == text) return;
-    m_previewLayers.reset();
+    cancelPreview();
     // 旋转后换行会改变框中心，保持首行起点不动，让后续行沿文字的局部纵轴增长。
     const auto origin = [&] { return TextFrame(item, m_scale).documentTransform().map(QPointF()); };
     const auto before = item.style.angle ? origin() : QPointF();
@@ -539,7 +521,7 @@ void Editor::finishText(bool commit)
 {
     if (!editingText()) return;
     if (busy()) cancel();
-    m_previewLayers.reset();
+    cancelPreview();
     Scene before = std::move(*m_textBefore);
     m_textBefore.reset();
     const bool added = m_selected >= before.layers.marks().size();
@@ -568,27 +550,24 @@ void Editor::setText(QPoint point, const QString& text, Style style, bool replac
 void Editor::previewWatermark(const Watermark& value)
 {
     // 清空文本只临时隐藏水印，再次输入时保留其在已提交图层中的位置。
+    auto next = normalizedWatermark(value);
     m_previewLayers = m_scene.layers;
-    m_previewLayers->setWatermark(normalizedWatermark(value));
+    m_previewLayers->setWatermark(std::move(next));
 }
 
 void Editor::setWatermark(const Watermark& value)
 {
-    auto next = normalizedWatermark(value);
-    cancelWatermarkPreview();
+    previewWatermark(value);
     // 空输入只结束预览，已有水印必须显式移除。
-    const auto* current = watermark();
-    if (next.text.isEmpty() || (current && *current == next)) return;
-    remember(m_scene);
-    m_scene.layers.setWatermark(std::move(next));
+    if (watermark()) commitPreview();
+    else cancelPreview();
 }
 
 void Editor::removeWatermark()
 {
-    cancelWatermarkPreview();
-    if (!watermark()) return;
-    remember(m_scene);
-    m_scene.layers.removeWatermark();
+    m_previewLayers = m_scene.layers;
+    m_previewLayers->removeWatermark();
+    commitPreview();
 }
 
 void Editor::remove()
@@ -602,32 +581,26 @@ void Editor::remove()
 
 void Editor::clearMarks()
 {
-    finishText(true);
-    m_previewLayers.reset();
-    if (marks().isEmpty() && !watermark()) return;
+    deselect();
+    if (layers().count() == 0) return;
     remember(m_scene);
     m_scene.layers = {};
-    deselect();
 }
 
 void Editor::undo()
 {
-    finishText(true);
-    m_previewLayers.reset();
+    deselect();
     if (!canUndo()) return;
     m_redo.append(m_scene);
     m_scene = m_undo.takeLast();
-    deselect();
 }
 
 void Editor::redo()
 {
-    finishText(true);
-    m_previewLayers.reset();
+    deselect();
     if (!canRedo()) return;
     m_undo.append(m_scene);
     m_scene = m_redo.takeLast();
-    deselect();
 }
 
 } // namespace Capture
