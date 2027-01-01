@@ -179,15 +179,9 @@ bool SnipOverlay::editKey(QKeyEvent* event)
         if (!event->isAutoRepeat()) tools->toggle();
         return true;
     }
-    static constexpr struct { int key; Tool tool; } bindings[] = {
-        {Qt::Key_V, Tool::Select}, {Qt::Key_R, Tool::Rectangle}, {Qt::Key_O, Tool::Ellipse},
-        {Qt::Key_L, Tool::Line}, {Qt::Key_A, Tool::Arrow}, {Qt::Key_P, Tool::Pen},
-        {Qt::Key_H, Tool::Marker}, {Qt::Key_T, Tool::Text}, {Qt::Key_N, Tool::Number},
-        {Qt::Key_M, Tool::Mosaic}, {Qt::Key_G, Tool::Highlight}, {Qt::Key_W, Tool::Watermark}
-    };
-    for (const auto& binding : bindings) {
-        if (binding.key == event->key()) {
-            if (!event->isAutoRepeat()) tools->select(binding.tool);
+    for (const auto& def : Capture::annotationTools) {
+        if (def.key == event->key()) {
+            if (!event->isAutoRepeat()) tools->select(def.tool);
             return true;
         }
     }

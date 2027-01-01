@@ -1,7 +1,7 @@
 #include "edit_bar.h"
 #include "editor.h"
+#include "style_popup.h"
 #include "watermark_popup.h"
-#include "ui/ela_widgets.h"
 #include "ui/theme/theme.h"
 #include "ui/widgets/surfaces.h"
 
@@ -41,22 +41,22 @@ void drawEffectIcon(QPainter& painter, Tool tool, QPointF center, QColor ink)
 namespace {
 using Icon = ElaIconType::IconName;
 const QColor accent(131, 211, 252);
-bool isEffect(Tool tool)
-{
-    return tool == Tool::Mosaic || tool == Tool::Highlight || tool == Tool::Watermark;
-}
 } // namespace
 
 class EditBar::Button final : public QToolButton {
-public:
-    Button(Icon icon, const QString& hint, QWidget* parent)
-        : QToolButton(parent)
+    explicit Button(QWidget* parent) : QToolButton(parent)
     {
-        setGlyph(icon, hint);
         setFocusPolicy(Qt::NoFocus);
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover);
         setFixedSize(32, 32);
+    }
+public:
+    Button(Icon icon, const QString& hint, QWidget* parent) : Button(parent) { setGlyph(icon, hint); }
+    Button(const AnnotationTool& def, QWidget* parent) : Button(parent)
+    {
+        setCheckable(true);
+        setTool(def);
     }
     void setGlyph(Icon icon, const QString& hint)
     {
@@ -66,30 +66,18 @@ public:
         update();
     }
     Tool tool() const { return m_tool; }
-    void setTool(Tool tool)
+    void setTool(const AnnotationTool& def)
     {
-        if (m_tool == tool) return;
-        m_tool = tool;
-        if (!isEffect(tool) && !isBoxTool(tool)) return;
-        if (tool == Tool::Watermark) {
-            setObjectName("mark_watermark");
-            setToolTip("水印（W） · 在选区内平铺文字");
-        } else if (tool == Tool::Highlight) {
-            setObjectName("mark_highlight");
-            setToolTip("高亮（G） · 形状和遮罩不透明度");
-        } else if (tool == Tool::Mosaic) {
-            setObjectName("mark_mosaic");
-            setToolTip("马赛克（M） · 色块大小");
-        }
-        setAccessibleName(toolTip());
-        if (isBoxTool(tool))
+        m_tool = def.tool;
+        setObjectName(def.buttonName);
+        setGlyph(def.icon, def.title());
+        if (isBoxTool(m_tool))
             setToolTip(toolTip() + "\n拖动框内或虚线边缘移动，绘制时按住空格平移"
                                   "\n拖动圆形手柄旋转，按住 Shift 每 15° 对齐");
-        update();
     }
     void showStyle(bool target, const Style& style)
     {
-        const bool hasColor = target && !isEffect(m_tool);
+        const bool hasColor = target && !annotationTools[int(m_tool)].isEffect();
         const QColor ink = hasColor ? style.color : QColor();
         const bool editing = target && !isChecked();
         if (m_ink == ink && m_editing == editing) return;
@@ -112,7 +100,7 @@ protected:
             p.drawRoundedRect(QRectF(8, 26, 16, 3), 1.5, 1.5);
         }
         p.setPen(!isEnabled() ? QColor(112, 112, 112) : isChecked() ? accent : Qt::white);
-        if (isEffect(m_tool)) {
+        if (annotationTools[int(m_tool)].isEffect()) {
             drawEffectIcon(p, m_tool, {16, 16}, p.pen().color());
         } else if (m_icon != ElaIconType::None) {
             QFont icons("ElaAwesome");
@@ -136,7 +124,7 @@ private:
 
 EditBar::EditBar(QWidget* parent) : QWidget(parent)
 {
-    for (int i = 0; i < int(m_styles.size()); ++i) m_styles[i].size = sizeRange(Tool(i)).initial;
+    for (const auto& def : annotationTools) m_styles[int(def.tool)].size = sizeRange(def.tool).initial;
     m_styles[int(Tool::Marker)].color = QColor("#ffdd38");
     auto* rows = new QVBoxLayout(this);
     rows->setContentsMargins(0, 2, 0, 0);
@@ -145,25 +133,10 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
     auto* tools = new QHBoxLayout;
     tools->setSpacing(2);
     tools->addStretch();
-    struct Def { Tool tool; Icon icon; const char* title; const char* name; };
-    const Def defs[] = {
-        {Tool::Select, ElaIconType::ArrowPointer, "选择 / 移动（V） · 拖边框移动 · 拖白色手柄缩放", "select"},
-        {Tool::Rectangle, ElaIconType::Rectangle, "矩形（R） · 描边或填充，Shift 画正方形", "rectangle"},
-        {Tool::Ellipse, ElaIconType::Circle, "椭圆（O） · 描边或填充，Shift 画正圆", "ellipse"},
-        {Tool::Line, ElaIconType::Minus, "直线（L） · 拖动端点调整，拖动线身移动，Shift 限制角度", "line"},
-        {Tool::Arrow, ElaIconType::ArrowUpRight, "箭头（A） · 拖动端点调整，拖动箭身移动，Shift 限制角度", "arrow"},
-        {Tool::Pen, ElaIconType::Pen, "画笔（P）", "pen"},
-        {Tool::Marker, ElaIconType::Highlighter, "荧光笔（H）", "marker"},
-        {Tool::Text, ElaIconType::T, "文字（T） · 点击输入，拖动边框移动，拖动圆形手柄旋转", "text"},
-        {Tool::Number, ElaIconType::Circle1, "自动编号（N） · 点击递增，可选空心或填充", "number"},
-        {Tool::Mosaic, ElaIconType::None, "马赛克（M）", "mosaic"}
-    };
-    for (const auto& def : defs) {
-        auto* button = new Button(def.icon, def.title, this);
-        button->setObjectName("mark_" + QString::fromLatin1(def.name));
-        button->setCheckable(true);
-        button->setTool(def.tool);
-        if (def.tool == Tool::Mosaic) m_effectButton = button;
+    for (const auto& def : annotationTools) {
+        if (def.isEffect() && m_effectButton) continue;
+        auto* button = new Button(def, this);
+        if (def.isEffect()) m_effectButton = button;
         connect(button, &QToolButton::clicked, this, [this, button] {
             activate(button->tool());
             button->setChecked(button->tool() == m_tool);
@@ -214,11 +187,17 @@ void EditBar::addControls(QHBoxLayout* row)
     row->addWidget(m_redo);
 }
 
+void EditBar::syncEffect(Tool tool)
+{
+    const auto& def = annotationTools[int(tool)];
+    if (def.isEffect() && effect() != tool) m_effectButton->setTool(def);
+}
+
 void EditBar::select(Tool tool)
 {
     dismissStyle();
     m_tool = tool;
-    if (isEffect(tool)) m_effectButton->setTool(tool);
+    syncEffect(tool);
     if (tool != Tool::Select) m_toggle->setChecked(true);
     emit toolChanged();
     if (tool == Tool::Watermark && parentWidget()->parentWidget()) openWatermark();
@@ -316,8 +295,7 @@ void EditBar::sync(const Editor& editor)
     if (opacity >= 0) m_styles[int(Tool::Highlight)].size = opacity;
     m_properties = editor.selected() ? editor.selected()->tool : m_tool;
     m_current = editor.selected() ? editor.selected()->style : style();
-    if (isEffect(m_properties))
-        m_effectButton->setTool(m_properties);
+    syncEffect(m_properties);
     for (auto* button : m_tools) {
         button->setChecked(button->tool() == m_tool);
         button->showStyle(m_properties != Tool::Select && button->tool() == m_properties, m_current);

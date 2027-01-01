@@ -1,6 +1,6 @@
 #pragma once
 
-#include "style_popup.h"
+#include "annotation_tools.h"
 #include <QPointer>
 #include <QWidget>
 #include <array>
@@ -11,6 +11,7 @@ class QToolButton;
 
 namespace Capture {
 class Editor;
+class StylePopup;
 class WatermarkPopup;
 enum class Command { Undo, Redo, Delete, Clear };
 void drawEffectIcon(QPainter& painter, Tool tool, QPointF center, QColor ink);
@@ -50,14 +51,15 @@ signals:
 
 private:
     class Button;
+    void syncEffect(Tool tool);
     void apply(Style style);
     void openWatermark();
     Tool m_tool = Tool::Select;
     Tool m_properties = Tool::Select;
     Style m_current;
-    std::array<Style, int(Tool::Watermark) + 1> m_styles;
+    std::array<Style, std::size(annotationTools)> m_styles;
     QList<Button*> m_tools;
-    Button* m_effectButton;
+    Button* m_effectButton = nullptr;
     QToolButton* m_effectArrow;
     QPointer<StylePopup> m_popup;
     QPointer<WatermarkPopup> m_watermarkPopup;

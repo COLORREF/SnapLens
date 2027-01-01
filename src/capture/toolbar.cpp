@@ -305,14 +305,10 @@ void SnipToolbar::toggleMenu(bool effects)
         if (!m_effectMenu) {
             m_effectMenu = new MenuPanel(this);
             m_effectMenu->setObjectName("captureEffectMenu");
-            static constexpr struct { Tool tool; const char* label; const char* key; const char* name; } options[] = {
-                {Tool::Mosaic, "马赛克", "M", "effectMosaic"},
-                {Tool::Highlight, "高亮", "G", "effectHighlight"},
-                {Tool::Watermark, "水印", "W", "effectWatermark"}
-            };
-            for (const auto& def : options) {
-                auto* item = new MenuItem(ElaIconType::None, def.label, def.key, m_effectMenu, def.tool);
-                item->setObjectName(def.name);
+            for (const auto& def : Capture::annotationTools) {
+                if (!def.isEffect()) continue;
+                auto* item = new MenuItem(def.icon, def.label, def.shortcut(), m_effectMenu, def.tool);
+                item->setObjectName(def.menuName);
                 connect(item, &QPushButton::clicked, this, [this, tool = def.tool] {
                     dismissMenu();
                     m_edit->activate(tool);
