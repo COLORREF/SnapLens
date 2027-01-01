@@ -194,7 +194,10 @@ void AppController::openSettings()
 void AppController::applySettingsAfterSave(const SettingsChanges& changes)
 {
     if (changes.startup) m_tray->setMode(_settings->app_mode);
-    if (changes.hotkey && !m_hotkey->start(_settings->hotkey)) {
+    // 注册失败时用户可以先解除快捷键冲突，再原样保存设置重试。
+    if (changes.hotkey || !m_hotkeyRegistered)
+        m_hotkeyRegistered = m_hotkey->start(_settings->hotkey);
+    if (!m_hotkeyRegistered) {
         const auto native = QKeySequence(_settings->hotkey).toString(QKeySequence::NativeText);
         SNAP_LOG_WARNING("热键注册失败: " + _settings->hotkey);
         _notifyManager->notify("hotkey_fail", "SnapLens 截图",

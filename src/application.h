@@ -74,6 +74,7 @@ private:
     TrayIcon *m_tray = nullptr;
     CaptureArea m_previousArea;
     IHotkeyProvider *m_hotkey = nullptr;
+    bool m_hotkeyRegistered = false;
     MainWindow *m_mainWindow = nullptr;
 
     CaptureResults *m_results = nullptr;
