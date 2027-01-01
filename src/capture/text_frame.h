@@ -15,6 +15,7 @@ public:
     void drawText(QPainter& painter, QColor color) const;
 
 private:
+    int naturalHeight() const;
     int m_padding;
     int m_minWidth;
     QTextDocument m_document;

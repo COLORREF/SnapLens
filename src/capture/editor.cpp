@@ -394,7 +394,13 @@ void Editor::drag(QPoint point, bool constrain)
             auto& moving = start ? mark.start : mark.end;
             moving = constrain && !delta.isNull() ? snapSegment(anchor, target, m_screen) : bounded(target, m_screen);
         } else {
-            const auto rect = resize(original.bounds(m_scale), m_edges, delta, m_screen);
+            const auto initial = original.bounds(m_scale);
+            const auto rect = resize(initial, m_edges, delta, m_screen);
+            // 逆向绘制的起终点不一定是左上和右下。原地松开或拖回原位时保留原值。
+            if (rect == initial) {
+                mark = original;
+                return;
+            }
             mark.start = rect.topLeft();
             mark.end = rect.bottomRight();
         }

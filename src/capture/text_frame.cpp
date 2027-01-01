@@ -20,8 +20,13 @@ TextFrame::TextFrame(const Mark& mark, qreal scale, QRect screen)
     const int width = qMax(m_minWidth, mark.textBox.width() > 0 ? mark.textBox.width()
         : qCeil(m_document.idealWidth()) + 2 * m_padding);
     m_document.setTextWidth(width - 2 * m_padding);
-    const int height = qMax(mark.textBox.height(), qCeil(m_document.size().height()) + 2 * m_padding);
+    const int height = qMax(mark.textBox.height(), naturalHeight());
     setGeometry(QRectF(mark.start, QSize(width, height)), screen);
+}
+
+int TextFrame::naturalHeight() const
+{
+    return qCeil(m_document.size().height()) + 2 * m_padding;
 }
 
 QTransform TextFrame::documentTransform() const
@@ -36,12 +41,15 @@ void TextFrame::resize(Mark& out, Qt::Edges edges, QPoint delta) const
     const QPoint local = QTransform().rotate(-m_angle).map(delta);
     if (edges & (Qt::LeftEdge | Qt::RightEdge))
         out.textBox.setWidth(qMax(m_minWidth, qRound(m_rect.width()) + (edges & Qt::LeftEdge ? -local.x() : local.x())));
-    if (edges & (Qt::TopEdge | Qt::BottomEdge)) {
+    const auto vertical = edges & (Qt::TopEdge | Qt::BottomEdge);
+    if (vertical) {
         const int h = qRound(m_rect.height()) + (edges & Qt::TopEdge ? -local.y() : local.y());
-        const int natural = qCeil(m_document.size().height()) + 2 * m_padding;
-        out.textBox.setHeight(h > natural ? h : 0);
+        out.textBox.setHeight(qMax(0, h));
     }
-    out.translate(anchorOffset(TextFrame(out, m_scale), edges));
+    // 角手柄同时改变宽高，以新宽度折行后的内容高度判断是否需要保留手动高度。
+    const TextFrame next(out, m_scale);
+    if (vertical && out.textBox.height() <= next.naturalHeight()) out.textBox.setHeight(0);
+    out.translate(anchorOffset(next, edges));
 }
 
 void TextFrame::drawText(QPainter& p, QColor color) const

@@ -87,6 +87,13 @@ void checkBoxMove(QStringList& failures)
                     return editor.crop() == crop && editor.marks().size() == 1
                         && editor.marks().first().bounds(scale) == bounds;
                 };
+                drag(box.bottomRight(), box.topLeft());
+                const QPoint corner = box.bottomRight();
+                editor.press(corner, tool, style);
+                editor.drag(corner + QPoint(12, 10), false);
+                editor.release(corner, false);
+                editor.undo();
+                if (!editor.marks().isEmpty()) failures << "Reversing a resize added an empty undo step";
                 drag(box.topLeft(), box.bottomRight());
                 const auto grip = Capture::frameGrips(crop, {0, 0, 640, 480}, scale)[7].vertical.center();
                 if (editor.cursor(grip, tool) != Qt::SizeHorCursor)
@@ -503,6 +510,13 @@ void checkTextFrame(QStringList& failures)
         if (frame().rect() != original || editor.marks().first().text != label)
             failures << "Widening a text frame did not restore its original paragraphs";
         const QPoint bottom = QPointF(original.center().x(), original.bottom()).toPoint();
+        // 拉宽后行数减少，角手柄仍应保留介于新旧内容高度之间的手动高度。
+        drag(right(), right() - QPoint(shrink, 0));
+        const int targetHeight = qRound((narrow.height() + original.height()) / 2);
+        drag(narrow.bottomRight().toPoint(), original.topRight().toPoint() + QPoint(0, targetHeight));
+        if (frame().rect().height() != targetHeight || frame().rect().width() != original.width())
+            failures << "Corner resizing used the previous wrap height";
+        drag(QPoint(bottom.x(), qRound(original.top()) + targetHeight), bottom);
         const QPoint extra(0, qRound(32 * scale));
         drag(bottom, bottom + extra);
         if (frame().rect().height() != original.height() + extra.y() || editor.marks().first().style.size != style.size)
