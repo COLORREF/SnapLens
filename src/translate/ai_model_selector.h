@@ -50,6 +50,7 @@ private:
     QComboBox* m_effort;
     TranslationMode m_mode = TranslationMode::Text;
     AiModelRef m_temporary;
+    AiModelRef m_defaultAtSelection;
     AiModelRef m_savedRef;
     QJsonObject m_savedChoices;
     bool m_refreshing = false;

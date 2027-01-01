@@ -390,6 +390,10 @@ AiModelRef AiModelSelector::currentRef() const
 void AiModelSelector::refresh()
 {
     if (!m_settings || m_refreshing) return;
+    // 用户明确更换了本场景的固定模型或改回跟随最近选择时，旧草稿的覆盖不再适用。
+    const auto& defaults = m_settings->ai.defaults;
+    if (!defaults.contains(m_mode) || !(defaults.value(m_mode) == m_defaultAtSelection))
+        m_temporary = {};
     m_savedRef = currentRef();
     const auto* p = m_settings->ai.find(m_savedRef.providerId);
     m_savedChoices = p ? p->choices : QJsonObject{};
@@ -508,7 +512,8 @@ bool AiModelSelector::rememberChoice(const QString& field, const QString& value)
         ElaMessageBar::warning(ElaMessageBarType::TopRight, "保存失败", "无法保存翻译偏好，已恢复上次选择。", 3000, window());
         return false;
     }
-    if (fixed) m_temporary = {choices.providerId, choices.model};
+    m_temporary = fixed ? AiModelRef{choices.providerId, choices.model} : AiModelRef{};
+    m_defaultAtSelection = m_settings->ai.defaults.value(m_mode);
     updateButton();
     m_savedRef = currentRef();
     const auto* selected = m_settings->ai.find(m_savedRef.providerId);

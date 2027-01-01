@@ -264,6 +264,13 @@ void checkAiProviders(QStringList& failures)
             QMetaObject::invokeMethod(&page, "clearWorkspace", Qt::DirectConnection);
             check(picker->currentRef() == AiModelRef{original.providerId, "shared"},
                   "clearing the draft did not restore fixed model");
+            model->setCurrentText("b");
+            textDefault->setCurrentIndex(0);
+            save();
+            check(picker->currentRef() == settings.ai.selected(),
+                  "removing the fixed model kept a stale temporary override");
+            textDefault->setCurrentIndex(textDefault->findData(original.providerId));
+            save();
         } else failures << "translation page model picker missing";
     }
 
