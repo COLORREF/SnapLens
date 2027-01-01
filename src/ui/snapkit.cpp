@@ -67,6 +67,15 @@ ElaToolButton* iconButton(ElaIconType::IconName icon, const QString& tooltip,
     return button;
 }
 
+QToolButton* actionIcon(ElaIconType::IconName glyph, const QString& name, QWidget* parent)
+{
+    auto* button = iconButton(glyph, name, parent);
+    button->setIsTransparent(true);
+    button->setFocusPolicy(Qt::StrongFocus);
+    button->setAccessibleName(name);
+    return button;
+}
+
 ElaToggleSwitch* toggleSwitch(bool checked, QWidget* parent)
 {
     auto* toggle = new ElaToggleSwitch(parent);

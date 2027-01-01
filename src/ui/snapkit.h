@@ -27,6 +27,9 @@ ElaPushButton* subtleButton(const QString& text, QWidget* parent = nullptr);
 ElaToolButton* iconButton(ElaIconType::IconName icon, const QString& tooltip,
                           QWidget* parent = nullptr);
 
+/// 可用键盘聚焦的透明操作按钮，名称同时用于工具提示和辅助功能。
+QToolButton* actionIcon(ElaIconType::IconName glyph, const QString& name, QWidget* parent);
+
 /// 应用内统一的开关控件（已按初始值静默设置，不会误触发 toggled）。
 ElaToggleSwitch* toggleSwitch(bool checked, QWidget* parent = nullptr);
 

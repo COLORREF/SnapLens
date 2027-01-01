@@ -6,6 +6,7 @@ class Settings;
 class CaptureOptions;
 class ImageInput;
 class TranslationEdit;
+class TranslationImageCard;
 class QScrollArea;
 class QTextBrowser;
 class QCheckBox;
@@ -45,11 +46,11 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
-    class Picture;
+    TranslationImageCard* createCard();
     TranslationEdit* createEditor();
     void insertImage();
-    void removeImage(Picture* picture);
-    void moveImage(Picture* picture, int direction);
+    void removeImage(TranslationImageCard* picture);
+    void moveImage(TranslationImageCard* picture, int direction);
     void arrange();
     void updateOrder();
     void updateRoute();
@@ -76,7 +77,7 @@ private:
 
     TranslationDraft m_draft;
     QList<TranslationEdit*> m_texts;
-    QList<Picture*> m_pictures;
+    QList<TranslationImageCard*> m_pictures;
     TranslationEdit* m_active = nullptr;
     bool m_allowed = true;
     bool m_preferImage;

@@ -1,5 +1,6 @@
 #include "translation_composer.h"
 #include "translation_document.h"
+#include "translation_image_card.h"
 #include "translator.h"
 #include "ocr/language_packs.h"
 #include "ocr/ocr_engine.h"
@@ -9,10 +10,7 @@
 #include "ui/widgets/capture_button.h"
 #include "ui/widgets/translation_edit.h"
 #include "ui/zoomable_view.h"
-#include <QClipboard>
 #include <QDragEnterEvent>
-#include <QGuiApplication>
-#include <QPainter>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTextBrowser>
@@ -21,142 +19,6 @@
 
 using namespace SnapUi;
 using Recognition = TranslationDraft::Recognition;
-
-namespace {
-// 即使截图是纯白或透明的，也保留完整的预览命中区域和焦点边框。
-class ThumbnailButton final : public QToolButton
-{
-public:
-    using QToolButton::QToolButton;
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        const bool active = underMouse() || hasFocus();
-        paintPanel(painter, rect(), Dim::CardRadius, colorRail(),
-                   active ? colorPrimary() : colorBorder(), active ? 2 : 1);
-        icon().paint(&painter, rect().adjusted(4, 4, -4, -4), Qt::AlignCenter);
-    }
-};
-
-QToolButton* actionIcon(ElaIconType::IconName glyph, const QString& name, QWidget* parent)
-{
-    auto* button = iconButton(glyph, name, parent);
-    button->setIsTransparent(true);
-    button->setFocusPolicy(Qt::StrongFocus);
-    button->setAccessibleName(name);
-    return button;
-}
-}
-
-class TranslationComposer::Picture final : public Card
-{
-public:
-    Picture(const QPixmap& source, TranslationComposer* host)
-        : Card(host->m_body->parentWidget()), image(source)
-    {
-        layout = new QBoxLayout(QBoxLayout::TopToBottom, this);
-        layout->setContentsMargins(8, 7, 8, 7);
-        layout->setSpacing(6);
-        auto* row = new QHBoxLayout();
-        row->setSpacing(4);
-        auto* thumbnail = new ThumbnailButton(this);
-        thumbnail->setObjectName("translationThumbnail");
-        thumbnail->setFixedSize(84, 54);
-        thumbnail->setFocusPolicy(Qt::StrongFocus);
-        thumbnail->setAccessibleName("预览原图");
-        thumbnail->setToolTip("点击查看完整图片");
-        thumbnail->setCursor(Qt::PointingHandCursor);
-        thumbnail->setIcon(QIcon(image));
-        connect(thumbnail, &QToolButton::clicked, this, [this] { showImageViewer(image, this); });
-        row->addWidget(thumbnail);
-        auto* meta = new QVBoxLayout();
-        meta->setSpacing(2);
-        number = detailText({}, this);
-        meta->addWidget(number);
-        auto* size = caption(QString("%1 × %2").arg(image.width()).arg(image.height()), this);
-        meta->addWidget(size);
-        row->addLayout(meta, 1);
-        if (!host->m_images->isScreenshot()) {
-            up = actionIcon(ElaIconType::ArrowUp, "前移图片", this);
-            down = actionIcon(ElaIconType::ArrowDown, "后移图片", this);
-            remove = actionIcon(ElaIconType::Xmark, "移除图片", this);
-            up->setObjectName("moveImageUp");
-            down->setObjectName("moveImageDown");
-            remove->setObjectName("removeTranslationImage");
-            row->addWidget(up);
-            row->addWidget(down);
-            row->addWidget(remove);
-            connect(up, &QToolButton::clicked, this, [this, host] { host->moveImage(this, -1); });
-            connect(down, &QToolButton::clicked, this, [this, host] { host->moveImage(this, 1); });
-            connect(remove, &QToolButton::clicked, this, [this, host] { host->removeImage(this); });
-        }
-        layout->addLayout(row);
-
-        panel = new QWidget(this);
-        auto* group = new QVBoxLayout(panel);
-        group->setContentsMargins(0, 0, 0, 0);
-        group->setSpacing(1);
-        auto* tools = new QHBoxLayout();
-        tools->setSpacing(3);
-        tools->addWidget(caption("OCR 原文 · 可编辑", panel), 1);
-        retry = actionIcon(ElaIconType::ArrowRotateRight, "重新识别", panel);
-        copy = actionIcon(ElaIconType::Copy, "复制 OCR 原文", panel);
-        copy->setEnabled(false);
-        tools->addWidget(retry);
-        tools->addWidget(copy);
-        group->addLayout(tools);
-        ocr = new TranslationEdit(host->m_images, panel);
-        ocr->setObjectName("translationOcrText");
-        ocr->setSection(true, false);
-        group->addWidget(ocr);
-        layout->addWidget(panel, 1);
-        connect(ocr, &TranslationEdit::activated, this, [this, host] {
-            const int i = host->m_pictures.indexOf(this);
-            if (i >= 0) host->m_active = host->m_texts[i + 1];
-        });
-        connect(ocr, &QTextEdit::textChanged, this, [this, host] {
-            copy->setEnabled(!ocr->document()->isEmpty());
-            const int i = host->m_pictures.indexOf(this);
-            if (i < 0) return;
-            host->m_draft.setOcr(i, ocr->toPlainText());
-            emit host->draftChanged();
-        });
-        connect(copy, &QToolButton::clicked, this, [this] {
-            QGuiApplication::clipboard()->setText(ocr->toPlainText());
-            ElaMessageBar::success(ElaMessageBarType::TopRight, "已复制", "OCR 原文已复制", 1600, this);
-        });
-        connect(retry, &QToolButton::clicked, this, [this, host] {
-            const int i = host->m_pictures.indexOf(this);
-            if (i < 0) return;
-            if (host->m_draft.picture(i).state == Recognition::MissingPacks) emit host->ocrSettingsRequested();
-            else {
-                host->queueRecognition(i);
-                emit host->draftChanged();
-                host->runNext();
-            }
-        });
-    }
-
-    void updateControls(bool busy, bool pending)
-    {
-        if (remove) remove->setEnabled(!busy);
-        retry->setEnabled(!busy && !pending);
-        ocr->setReadOnly(busy || pending);
-    }
-
-    const QPixmap image;
-    QBoxLayout* layout;
-    QLabel* number;
-    QToolButton* up = nullptr;
-    QToolButton* down = nullptr;
-    QToolButton* remove = nullptr;
-    QToolButton* retry;
-    QToolButton* copy;
-    QWidget* panel;
-    TranslationEdit* ocr;
-};
 
 TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* options, QWidget* parent)
     : Card(parent), m_settings(settings),
@@ -240,7 +102,7 @@ TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* opt
         if (url.scheme() != "snaplens-image" || !sendsImage()) return;
         bool ok = false;
         const int i = url.path().toInt(&ok);
-        if (ok && i >= 0 && i < imageCount()) showImageViewer(m_pictures[i]->image, this);
+        if (ok && i >= 0 && i < imageCount()) showImageViewer(m_pictures[i]->image(), this);
     });
     connect(m_markdown, &QCheckBox::toggled, this, &TranslationComposer::setPreview);
     connect(this, &TranslationComposer::draftChanged, this, [this] {
@@ -406,7 +268,7 @@ void TranslationComposer::setBottomLayout(bool bottom)
     m_scroll->setMinimumHeight(minimum);
     m_preview->setMinimumHeight(minimum);
     for (auto* picture : m_pictures)
-        picture->layout->setDirection(bottom ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        picture->setBottomLayout(bottom);
 }
 
 void TranslationComposer::setImageAllowed(bool allowed)
@@ -489,6 +351,35 @@ void TranslationComposer::clear()
     updateRoute();
 }
 
+TranslationImageCard* TranslationComposer::createCard()
+{
+    auto* card = new TranslationImageCard(m_images->image(), m_images, m_body->parentWidget());
+    connect(card, &TranslationImageCard::moveRequested, this, [this, card](int step) { moveImage(card, step); });
+    connect(card, &TranslationImageCard::removeRequested, this, [this, card] { removeImage(card); });
+    connect(card, &TranslationImageCard::activated, this, [this, card] {
+        const int i = m_pictures.indexOf(card);
+        if (i >= 0) m_active = m_texts[i + 1];
+    });
+    connect(card, &TranslationImageCard::ocrEdited, this, [this, card](const QString& text) {
+        const int i = m_pictures.indexOf(card);
+        if (i < 0) return;
+        m_draft.setOcr(i, text);
+        emit draftChanged();
+    });
+    connect(card, &TranslationImageCard::retryRequested, this, [this, card] {
+        const int i = m_pictures.indexOf(card);
+        if (i < 0) return;
+        if (m_draft.picture(i).state == Recognition::MissingPacks) {
+            emit ocrSettingsRequested();
+            return;
+        }
+        queueRecognition(i);
+        emit draftChanged();
+        runNext();
+    });
+    return card;
+}
+
 void TranslationComposer::insertImage()
 {
     if (m_images->image().isNull()) return;
@@ -502,14 +393,14 @@ void TranslationComposer::insertImage()
         m_active->setPlainText(m_draft.text(i));
         after->setPlainText(m_draft.text(i + 1));
     }
-    m_pictures.insert(i, new Picture(m_images->image(), this));
+    m_pictures.insert(i, createCard());
     m_texts.insert(i + 1, after);
     arrange();
     focusEditor(after);
     updateRoute();
 }
 
-void TranslationComposer::removeImage(Picture* picture)
+void TranslationComposer::removeImage(TranslationImageCard* picture)
 {
     const int i = m_pictures.indexOf(picture);
     if (m_busy || i < 0) return;
@@ -528,13 +419,13 @@ void TranslationComposer::removeImage(Picture* picture)
     picture->deleteLater();
     after->hide();
     after->deleteLater();
-    if (picture->image.cacheKey() == m_images->image().cacheKey()) m_images->setImage({});
+    if (picture->image().cacheKey() == m_images->image().cacheKey()) m_images->setImage({});
     arrange();
     focusEditor(before);
     updateRoute();
 }
 
-void TranslationComposer::moveImage(Picture* picture, int direction)
+void TranslationComposer::moveImage(TranslationImageCard* picture, int direction)
 {
     const int i = m_pictures.indexOf(picture);
     if (m_busy || i < 0) return;
@@ -576,10 +467,9 @@ void TranslationComposer::arrange()
         m_body->addWidget(picture);
         picture->show();
         const auto label = m_images->isScreenshot() ? QStringLiteral("原始截图") : QString("图片 %1").arg(i + 1);
-        picture->number->setText(label);
-        picture->ocr->setAccessibleName(label + "的 OCR 原文");
-        setTabOrder(text, picture->ocr);
-        previous = picture->ocr;
+        picture->setLabel(label);
+        previous = picture->focusEditor();
+        setTabOrder(text, previous);
     }
     setBottomLayout(m_bottom);
     m_imageBar->setVisible(hasImage());
@@ -592,8 +482,7 @@ void TranslationComposer::updateOrder()
     if (m_images->isScreenshot()) return;
     for (int i = 0; i < m_pictures.size(); ++i) {
         auto* picture = m_pictures[i];
-        picture->up->setEnabled(!m_busy && m_draft.canMove(i, -1));
-        picture->down->setEnabled(!m_busy && m_draft.canMove(i, 1));
+        picture->setMoveEnabled(!m_busy && m_draft.canMove(i, -1), !m_busy && m_draft.canMove(i, 1));
     }
 }
 
@@ -605,7 +494,7 @@ void TranslationComposer::updateRoute()
     }
     if (sendsImage()) m_draft.cancelRecognition();
     for (int i = 0; i < imageCount(); ++i) {
-        m_pictures[i]->panel->setVisible(!sendsImage());
+        m_pictures[i]->setOcrVisible(!sendsImage());
         if (!sendsImage() && m_draft.picture(i).state == Recognition::Idle) queueRecognition(i);
         else updateControls(i);
     }
@@ -618,11 +507,7 @@ void TranslationComposer::queueRecognition(int i)
     const bool ready = LanguagePacks::ready(LanguagePacks::directory(m_settings->ocr_tessdata_dir),
                                             m_settings->ai_ocr_langs);
     m_draft.queueRecognition(i, ready);
-    auto* picture = m_pictures[i];
-    picture->retry->setToolTip(ready ? "重新识别" : "配置 OCR 语言包");
-    picture->retry->setAccessibleName(picture->retry->toolTip());
-    picture->ocr->setPlaceholderText(ready ? "等待本地识别…" :
-        "缺少 OCR 语言包，点击刷新按钮配置，或手动输入原文。");
+    m_pictures[i]->showQueued(ready);
     updateControls(i);
 }
 
@@ -632,7 +517,7 @@ void TranslationComposer::runNext()
     const int next = m_draft.nextPending();
     if (next < 0) return;
     m_workerRunning = true;
-    m_pictures[next]->ocr->setPlaceholderText("正在本地识别…");
+    m_pictures[next]->showRecognizing();
     const auto& item = m_draft.picture(next);
     recognizeImageAsync(this, item.image, m_settings->ai_ocr_langs, m_settings->ocr_tessdata_dir,
         [this, job = item.job](const OcrResult& result) {
@@ -640,17 +525,10 @@ void TranslationComposer::runNext()
             const bool success = result.error.isEmpty();
             const int i = m_draft.finishRecognition(job, result.text, success);
             if (i >= 0) {
-                auto* picture = m_pictures[i];
-                if (success) {
-                    QSignalBlocker block(picture->ocr);
-                    picture->ocr->setPlainText(m_draft.picture(i).ocr);
-                    picture->copy->setEnabled(!picture->ocr->document()->isEmpty());
-                    picture->ocr->setPlaceholderText("输入识别到的原文…");
-                } else {
-                    picture->ocr->setPlaceholderText(result.error + "，可手动输入或重新识别。");
-                    if (!m_draft.picture(i).ocr.isEmpty())
-                        ElaMessageBar::warning(ElaMessageBarType::TopRight, "识别失败", result.error, 3000, this);
-                }
+                const auto& text = m_draft.picture(i).ocr;
+                m_pictures[i]->showResult(text, result.error);
+                if (!success && !text.isEmpty())
+                    ElaMessageBar::warning(ElaMessageBarType::TopRight, "识别失败", result.error, 3000, this);
                 updateControls(i);
                 if (!recognizing()) emit recognitionFinished(success && canTranslate());
             }
