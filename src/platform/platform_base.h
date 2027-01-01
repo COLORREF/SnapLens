@@ -21,6 +21,7 @@
 #include <QCursor>
 #include <QScreen>
 #include <QGuiApplication>
+#include <QtGui/qwindowdefs.h>
 
 // ----------------------------------------------------------------------------
 // 窗口信息（跨平台结构：句柄用 qintptr，标题用 QString）
@@ -29,6 +30,18 @@ struct WindowInfo {
     qintptr handle = 0;   // 平台窗口句柄（Win32: HWND；macOS: NSWindow*；X11: Window）
     QRect   rect;         // 物理像素坐标
     QString title;
+};
+
+// 批量隐藏窗口时暂停系统过渡动画，离开作用域时等待一次桌面合成并恢复动画。
+class WindowTransitionGuard final {
+    Q_DISABLE_COPY_MOVE(WindowTransitionGuard)
+public:
+    WindowTransitionGuard() = default;
+    ~WindowTransitionGuard();
+    void disableFor(QWindow* window);
+
+private:
+    QList<WId> m_windows;
 };
 
 // ============================================================================

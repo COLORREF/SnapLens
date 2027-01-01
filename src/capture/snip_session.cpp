@@ -5,9 +5,6 @@
 #include <QClipboard>
 #include <QWidget>
 #include "settings.h"
-#include <windows.h>
-#include <dwmapi.h>
-#include <utility>
 
 #include "platform/platform_base.h"
 #include "platform/platform_factory.h"
@@ -31,16 +28,11 @@ void SnipSession::prepareWindows(QWidget* toolbox, const QList<QWidget*>& result
 {
     if (m_closed || m_desktop || !m_settings->hide_main_on_capture) return;
     // 仅恢复本次隐藏的窗口，最小化的结果和钉图保持原状。所有窗口只等待一次桌面合成。
-    QList<HWND> hidden;
+    WindowTransitionGuard transitions;
     auto* active = QApplication::activeWindow();
     auto hide = [&](QWidget* window) {
         if (!window || !window->isVisible() || window->isMinimized()) return;
-        if (QGuiApplication::platformName() == "windows") {
-            const HWND hwnd = reinterpret_cast<HWND>(window->winId());
-            BOOL disabled = TRUE;
-            DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
-            hidden.append(hwnd);
-        }
+        transitions.disableFor(window->windowHandle());
         const bool keepInactive = window != toolbox && window != active;
         window->hide();
         connect(this, &SnipSession::finished, window, [window, keepInactive] {
@@ -52,10 +44,6 @@ void SnipSession::prepareWindows(QWidget* toolbox, const QList<QWidget*>& result
     };
     hide(toolbox);
     for (auto* result : results) hide(result);
-    if (!hidden.isEmpty()) DwmFlush();
-    BOOL disabled = FALSE;
-    for (const auto hwnd : std::as_const(hidden))
-        DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &disabled, sizeof(disabled));
 }
 
 bool SnipSession::start(Capture::Destination destination, const CaptureArea& previous, bool repeat)
