@@ -10,6 +10,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QPainterPath>
+#include <algorithm>
 
 namespace Capture {
 
@@ -242,17 +243,37 @@ void drawFrameGrips(QPainter& painter, const QRect& crop, const ScreenShot& shot
 
 } // namespace
 
-void drawEditorScene(QPainter& p, const LayerStack& layers, const ScreenShot& shot, const QRect& frame)
+bool SceneCache::prepareMosaic(const LayerStack& layers, const ScreenShot& shot, const QRect& frame)
+{
+    if (!m_image.isNull()) {
+        if (m_sourceKey == shot.pixmap.cacheKey() && m_scale == shot.dpr() && m_frame == frame
+            && m_layers.sharesContentWith(layers)) return true;
+        // 先释放旧画布，避免拖动时同时持有两张整屏合成图。
+        *this = {};
+    }
+    const auto& marks = layers.marks();
+    if (std::none_of(marks.cbegin(), marks.cend(), [](const Mark& m) { return m.kind() == LayerKind::Mosaic; }))
+        return false;
+
+    m_sourceKey = shot.pixmap.cacheKey();
+    m_scale = shot.dpr();
+    m_frame = frame;
+    m_layers = layers;
+    m_image = renderLayers(layers, shot, frame, shot.pixmap.rect());
+    return true;
+}
+
+void drawEditorScene(QPainter& p, const LayerStack& layers, const ScreenShot& shot, const QRect& frame,
+                     SceneCache* cache)
 {
     const auto screen = shot.pixmap.rect();
-    // 普通绘制直接写入窗口。只有需要读取下层像素的马赛克才分配工作画布。
-    for (const auto& mark : layers.marks()) {
-        if (mark.kind() == LayerKind::Mosaic) {
-            const auto scene = renderLayers(layers, shot, frame, screen);
-            p.drawImage(screen, scene, scene.rect());
-            return;
-        }
+    SceneCache temporary;
+    auto& preview = cache ? *cache : temporary;
+    if (preview.prepareMosaic(layers, shot, frame)) {
+        p.drawImage(screen, preview.image(), preview.image().rect());
+        return;
     }
+    // 普通绘制直接写入窗口，不保留整屏工作画布。
     p.drawPixmap(screen, shot.pixmap, screen);
     composite(p, layers, frame, shot.dpr());
 }

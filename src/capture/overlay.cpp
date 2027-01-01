@@ -396,7 +396,7 @@ void SnipOverlay::paintEvent(QPaintEvent * /*event*/)
     const QRect crop = m_state == Idle ? m_hoverPixels :
                        m_state == Selected ? selectionPixels() : dragPixels();
 
-    Capture::drawSelection(painter, m_shot, m_editor, crop, cross, m_crosshair);
+    Capture::drawSelection(painter, m_shot, m_editor, crop, cross, m_crosshair, &m_sceneCache);
     if (m_text) m_text->drawGuides(painter);
     if (m_state == Selected)
         Capture::drawEditorGrips(painter, m_editor, m_shot, m_toolbar->editBar()->tool() == Capture::Tool::Select);

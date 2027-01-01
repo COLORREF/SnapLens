@@ -108,6 +108,7 @@ private:
     QRect m_hoverPixels;
     Capture::Plan m_plan;
     Capture::Editor m_editor;
+    Capture::SceneCache m_sceneCache;
     Capture::TextInput* m_text = nullptr;
     bool m_selectingText = false;
     SnipToolbar* m_toolbar = nullptr;

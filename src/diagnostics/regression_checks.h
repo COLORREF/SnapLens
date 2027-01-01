@@ -5,6 +5,7 @@ void checkPopupCapture(MainWindow& window, QStringList& failures);
 void checkAiProviders(QStringList& failures);
 void checkSelectionRendering(QStringList& failures);
 void checkAnnotationToolbar(QStringList& failures);
+void checkSceneCache(QStringList& failures);
 int checkCaptureEditor();
 
 class QApplication;

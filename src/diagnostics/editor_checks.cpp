@@ -2429,6 +2429,7 @@ int checkCaptureEditor()
     QDir().mkpath("regression");
     QStringList failures;
     checkAnnotationToolbar(failures);
+    checkSceneCache(failures);
     checkFrame(failures);
     checkBoxMove(failures);
     checkBoxRotation(failures);

@@ -79,12 +79,12 @@ void drawCrosshair(QPainter& p, const QRect& bounds, const QRect& cross, const C
 } // namespace
 
 void drawSelection(QPainter& painter, const ScreenShot& shot, const Editor& editor, const QRect& frame,
-                   const QRect& cross, const CrosshairStyle& style)
+                   const QRect& cross, const CrosshairStyle& style, SceneCache* cache)
 {
     painter.save();
     painter.scale(1.0 / shot.dpr(), 1.0 / shot.dpr());
     const QRect screen = shot.pixmap.rect();
-    drawEditorScene(painter, editor.layers(), shot, frame);
+    drawEditorScene(painter, editor.layers(), shot, frame, cache);
     drawOutsideMask(painter, editor, screen, frame);
     drawCrosshair(painter, screen, cross, style);
     // frame 就是输出的像素矩形。描边只画在它外面，贴屏部分由绘图设备裁掉。
