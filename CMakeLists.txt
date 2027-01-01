@@ -75,6 +75,7 @@ qt_add_executable(SnapLens WIN32
     src/translate/ai_request_options.cpp src/translate/ai_model_selector.cpp
     src/translate/translate_window.cpp src/translate/translation_page.cpp
     src/translate/translation_composer.cpp src/translate/translation_composer.h
+    src/translate/translation_draft.cpp src/translate/translation_draft.h
     src/translate/translator.cpp
     "${PROJECT_SOURCE_DIR}/resources/resources.qrc"
 )
@@ -105,6 +106,13 @@ if(SNAPLENS_BUILD_TESTS)
     add_executable(capture_core_tests tests/capture_core_tests.cpp)
     target_link_libraries(capture_core_tests PRIVATE SnapLens::CaptureCore)
     add_test(NAME capture_core COMMAND capture_core_tests)
+    add_executable(translation_draft_tests tests/translation_draft_tests.cpp src/translate/translation_draft.cpp)
+    target_include_directories(translation_draft_tests PRIVATE src)
+    target_link_libraries(translation_draft_tests PRIVATE Qt6::Gui)
+    if(MSVC)
+        target_compile_options(translation_draft_tests PRIVATE /utf-8 /W4 /permissive-)
+    endif()
+    add_test(NAME translation_draft COMMAND translation_draft_tests)
     add_executable(ai_catalog_tests tests/ai_catalog_tests.cpp src/translate/ai_catalog.cpp)
     target_link_libraries(ai_catalog_tests PRIVATE SnapLens::Ai)
     add_test(NAME ai_catalog COMMAND ai_catalog_tests)

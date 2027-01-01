@@ -1,5 +1,5 @@
 #pragma once
-#include "translator.h"
+#include "translation_draft.h"
 #include "ui/widgets/cards.h"
 
 class Settings;
@@ -18,12 +18,12 @@ public:
 
     ImageInput* input() const { return m_images; }
     QHBoxLayout* footer() const { return m_footer; }
-    QList<TranslationRequest::Part> parts() const;
-    int imageCount() const { return m_pictures.size(); }
+    QList<TranslationPart> parts() const { return m_draft.parts(sendsImage()); }
+    int imageCount() const { return m_draft.imageCount(); }
     bool sendsImage() const;
-    bool hasImage() const { return !m_pictures.isEmpty(); }
-    bool recognizing() const;
-    bool canTranslate() const;
+    bool hasImage() const { return imageCount() != 0; }
+    bool recognizing() const { return m_draft.nextPending() >= 0; }
+    bool canTranslate() const { return m_draft.canTranslate(sendsImage()); }
     void setBusy(bool busy);
     void setBottomLayout(bool bottom);
     void setImageAllowed(bool allowed);
@@ -53,7 +53,8 @@ private:
     void arrange();
     void updateOrder();
     void updateRoute();
-    void queueRecognition(Picture* picture);
+    void queueRecognition(int i);
+    void updateControls(int i);
     void runNext();
     void setPreview(bool enabled);
     void focusEditor(TranslationEdit* edit);
@@ -73,7 +74,7 @@ private:
     QScrollArea* m_scroll;
     QVBoxLayout* m_body;
 
-    // 每张图前后都有输入位置。第 i 张图始终位于文本 i 与 i+1 之间。
+    TranslationDraft m_draft;
     QList<TranslationEdit*> m_texts;
     QList<Picture*> m_pictures;
     TranslationEdit* m_active = nullptr;

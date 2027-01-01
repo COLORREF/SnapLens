@@ -1,5 +1,6 @@
 #include "translation_composer.h"
 #include "translation_document.h"
+#include "translator.h"
 #include "ocr/language_packs.h"
 #include "ocr/ocr_engine.h"
 #include "settings.h"
@@ -12,7 +13,6 @@
 #include <QDragEnterEvent>
 #include <QGuiApplication>
 #include <QPainter>
-#include <QPointer>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTextBrowser>
@@ -20,6 +20,7 @@
 #include <QStandardItemModel>
 
 using namespace SnapUi;
+using Recognition = TranslationDraft::Recognition;
 
 namespace {
 // 即使截图是纯白或透明的，也保留完整的预览命中区域和焦点边框。
@@ -101,7 +102,7 @@ public:
         tools->setSpacing(3);
         tools->addWidget(caption("OCR 原文 · 可编辑", panel), 1);
         retry = actionIcon(ElaIconType::ArrowRotateRight, "重新识别", panel);
-        auto* copy = actionIcon(ElaIconType::Copy, "复制 OCR 原文", panel);
+        copy = actionIcon(ElaIconType::Copy, "复制 OCR 原文", panel);
         copy->setEnabled(false);
         tools->addWidget(retry);
         tools->addWidget(copy);
@@ -115,25 +116,30 @@ public:
             const int i = host->m_pictures.indexOf(this);
             if (i >= 0) host->m_active = host->m_texts[i + 1];
         });
-        connect(ocr, &QTextEdit::textChanged, this, [this, host, copy] {
+        connect(ocr, &QTextEdit::textChanged, this, [this, host] {
             copy->setEnabled(!ocr->document()->isEmpty());
-            if (!pending) emit host->draftChanged();
+            const int i = host->m_pictures.indexOf(this);
+            if (i < 0) return;
+            host->m_draft.setOcr(i, ocr->toPlainText());
+            emit host->draftChanged();
         });
         connect(copy, &QToolButton::clicked, this, [this] {
             QGuiApplication::clipboard()->setText(ocr->toPlainText());
             ElaMessageBar::success(ElaMessageBarType::TopRight, "已复制", "OCR 原文已复制", 1600, this);
         });
         connect(retry, &QToolButton::clicked, this, [this, host] {
-            if (missingPacks) emit host->ocrSettingsRequested();
+            const int i = host->m_pictures.indexOf(this);
+            if (i < 0) return;
+            if (host->m_draft.picture(i).state == Recognition::MissingPacks) emit host->ocrSettingsRequested();
             else {
-                host->queueRecognition(this);
+                host->queueRecognition(i);
                 emit host->draftChanged();
                 host->runNext();
             }
         });
     }
 
-    void updateControls(bool busy)
+    void updateControls(bool busy, bool pending)
     {
         if (remove) remove->setEnabled(!busy);
         retry->setEnabled(!busy && !pending);
@@ -147,12 +153,9 @@ public:
     QToolButton* down = nullptr;
     QToolButton* remove = nullptr;
     QToolButton* retry;
+    QToolButton* copy;
     QWidget* panel;
     TranslationEdit* ocr;
-    bool pending = false;
-    bool attempted = false;
-    bool missingPacks = false;
-    quint64 revision = 0;
 };
 
 TranslationComposer::TranslationComposer(Settings* settings, CaptureOptions* options, QWidget* parent)
@@ -287,7 +290,10 @@ TranslationEdit* TranslationComposer::createEditor()
     auto* edit = new TranslationEdit(m_images, m_scroll->widget());
     edit->setObjectName("translationSource");
     connect(edit, &TranslationEdit::activated, this, [this, edit] { m_active = edit; });
-    connect(edit, &QTextEdit::textChanged, this, [this] {
+    connect(edit, &QTextEdit::textChanged, this, [this, edit] {
+        const int i = m_texts.indexOf(edit);
+        if (i < 0) return;
+        m_draft.setText(i, edit->toPlainText());
         updateOrder();
         emit draftChanged();
     });
@@ -362,36 +368,11 @@ void TranslationComposer::focusEditor(TranslationEdit* edit)
     });
 }
 
-QList<TranslationRequest::Part> TranslationComposer::parts() const
-{
-    QList<TranslationRequest::Part> result;
-    for (int i = 0; i < m_texts.size(); ++i) {
-        const auto text = m_texts[i]->toPlainText();
-        if (!text.isEmpty()) result.append(TranslationRequest::Part{text, {}});
-        if (i == m_pictures.size()) break;
-        const auto* picture = m_pictures[i];
-        if (sendsImage()) result.append(TranslationRequest::Part{{}, picture->image.toImage()});
-        else result.append(TranslationRequest::Part{picture->ocr->toPlainText(), {}});
-    }
-    return result;
-}
-
 bool TranslationComposer::sendsImage() const { return hasImage() && m_route->currentIndex() == 1; }
 
-bool TranslationComposer::recognizing() const
+void TranslationComposer::updateControls(int i)
 {
-    for (auto* picture : m_pictures)
-        if (picture->pending) return true;
-    return false;
-}
-
-bool TranslationComposer::canTranslate() const
-{
-    if (!hasImage()) return !m_texts.first()->toPlainText().trimmed().isEmpty();
-    if (sendsImage()) return true;
-    for (auto* picture : m_pictures)
-        if (picture->pending || picture->ocr->toPlainText().trimmed().isEmpty()) return false;
-    return true;
+    m_pictures[i]->updateControls(m_busy, m_draft.picture(i).state == Recognition::Pending);
 }
 
 void TranslationComposer::setBusy(bool busy)
@@ -400,7 +381,7 @@ void TranslationComposer::setBusy(bool busy)
     m_images->setBusy(busy);
     setAcceptDrops(!busy && !m_images->isScreenshot());
     for (auto* text : m_texts) text->setReadOnly(busy);
-    for (auto* picture : m_pictures) picture->updateControls(busy);
+    for (int i = 0; i < imageCount(); ++i) updateControls(i);
     updateOrder();
     m_route->setEnabled(!busy);
     if (m_add) m_add->setEnabled(!busy);
@@ -474,10 +455,11 @@ void TranslationComposer::retryMissingLanguagePacks()
 {
     if (m_busy || sendsImage()) return;
     bool queued = false;
-    for (auto* picture : m_pictures) {
-        if (!picture->missingPacks || !picture->ocr->document()->isEmpty()) continue;
-        queueRecognition(picture);
-        queued |= picture->pending;
+    for (int i = 0; i < imageCount(); ++i) {
+        const auto& item = m_draft.picture(i);
+        if (item.state != Recognition::MissingPacks || !item.ocr.isEmpty()) continue;
+        queueRecognition(i);
+        queued |= item.state == Recognition::Pending;
     }
     if (queued) {
         emit draftChanged();
@@ -495,6 +477,7 @@ void TranslationComposer::clear()
         picture->deleteLater();
     }
     m_pictures.clear();
+    m_draft.clear();
     while (m_texts.size() > 1) {
         auto* text = m_texts.takeLast();
         text->hide();
@@ -512,15 +495,12 @@ void TranslationComposer::insertImage()
     // 光标后的内容移到新图之后。连续粘贴或多选文件时，从新位置继续插入。
     const int i = m_texts.indexOf(m_active);
     if (i < 0) return;
-    const auto source = m_active->toPlainText();
-    const auto offset = m_active->textCursor().position();
+    m_draft.insertImage(i, m_active->textCursor().position(), m_images->image().toImage());
     auto* after = createEditor();
-    {
+    if (!m_draft.text(i + 1).isEmpty()) {
         QSignalBlocker left(m_active), right(after);
-        if (offset < source.size()) {
-            m_active->setPlainText(source.left(offset));
-            after->setPlainText(source.mid(offset));
-        }
+        m_active->setPlainText(m_draft.text(i));
+        after->setPlainText(m_draft.text(i + 1));
     }
     m_pictures.insert(i, new Picture(m_images->image(), this));
     m_texts.insert(i + 1, after);
@@ -536,12 +516,12 @@ void TranslationComposer::removeImage(Picture* picture)
     m_pictures.removeAt(i);
     auto* before = m_texts[i];
     auto* after = m_texts.takeAt(i + 1);
-    const auto prefix = before->toPlainText();
+    const auto join = m_draft.removeImage(i);
     {
         QSignalBlocker block(before);
-        before->setPlainText(prefix + after->toPlainText());
+        before->setPlainText(m_draft.text(i));
         auto cursor = before->textCursor();
-        cursor.setPosition(prefix.size());
+        cursor.setPosition(join);
         before->setTextCursor(cursor);
     }
     picture->hide();
@@ -558,26 +538,17 @@ void TranslationComposer::moveImage(Picture* picture, int direction)
 {
     const int i = m_pictures.indexOf(picture);
     if (m_busy || i < 0) return;
-    auto* crossed = m_texts[direction < 0 ? i : i + 1];
-    auto* other = m_texts[direction < 0 ? i + 1 : i];
-    if (!crossed->document()->isEmpty()) {
-        // 每次跨过一个以空行分隔的段落，这样图片前移再后移可回到两段之间。
-        const auto text = crossed->toPlainText();
-        const auto adjacent = other->toPlainText();
-        const auto boundary = direction < 0 ? text.lastIndexOf("\n\n") : text.indexOf("\n\n");
-        const auto paragraph = boundary < 0 ? text :
-            direction < 0 ? text.mid(boundary + 2) : text.left(boundary);
-        const auto rest = boundary < 0 ? QString() :
-            direction < 0 ? text.left(boundary) : text.mid(boundary + 2);
-        QSignalBlocker a(crossed), b(other);
-        other->setPlainText(adjacent.isEmpty() ? paragraph :
-            direction < 0 ? paragraph + "\n\n" + adjacent : adjacent + "\n\n" + paragraph);
-        crossed->setPlainText(rest);
-    } else if (i + direction >= 0 && i + direction < m_pictures.size()) {
-        m_pictures.swapItemsAt(i, i + direction);
-    } else return;
+    if (!m_draft.canMove(i, direction)) return;
+    const int target = m_draft.moveImage(i, direction);
+    if (target != i) m_pictures.swapItemsAt(i, target);
+    else {
+        for (int index : {i, i + 1}) {
+            QSignalBlocker block(m_texts[index]);
+            m_texts[index]->setPlainText(m_draft.text(index));
+        }
+    }
     arrange();
-    m_active = m_texts[m_pictures.indexOf(picture) + 1];
+    m_active = m_texts[target + 1];
     m_scroll->ensureWidgetVisible(picture, 0, 4);
     emit draftChanged();
 }
@@ -621,8 +592,8 @@ void TranslationComposer::updateOrder()
     if (m_images->isScreenshot()) return;
     for (int i = 0; i < m_pictures.size(); ++i) {
         auto* picture = m_pictures[i];
-        picture->up->setEnabled(!m_busy && (i > 0 || !m_texts[i]->document()->isEmpty()));
-        picture->down->setEnabled(!m_busy && (i + 1 < m_pictures.size() || !m_texts[i + 1]->document()->isEmpty()));
+        picture->up->setEnabled(!m_busy && m_draft.canMove(i, -1));
+        picture->down->setEnabled(!m_busy && m_draft.canMove(i, 1));
     }
 }
 
@@ -632,62 +603,59 @@ void TranslationComposer::updateRoute()
         QSignalBlocker block(m_route);
         m_route->setCurrentIndex(m_allowed && m_preferImage ? 1 : 0);
     }
-    for (auto* picture : m_pictures) {
-        picture->panel->setVisible(!sendsImage());
-        if (sendsImage()) {
-            ++picture->revision;
-            picture->pending = false;
-        } else if (!picture->pending && !picture->attempted) {
-            queueRecognition(picture);
-        }
-        picture->updateControls(m_busy);
+    if (sendsImage()) m_draft.cancelRecognition();
+    for (int i = 0; i < imageCount(); ++i) {
+        m_pictures[i]->panel->setVisible(!sendsImage());
+        if (!sendsImage() && m_draft.picture(i).state == Recognition::Idle) queueRecognition(i);
+        else updateControls(i);
     }
     emit draftChanged();
     runNext();
 }
 
-void TranslationComposer::queueRecognition(Picture* picture)
+void TranslationComposer::queueRecognition(int i)
 {
-    picture->missingPacks = !LanguagePacks::ready(LanguagePacks::directory(m_settings->ocr_tessdata_dir),
-                                                m_settings->ai_ocr_langs);
-    picture->retry->setToolTip(picture->missingPacks ? "配置 OCR 语言包" : "重新识别");
+    const bool ready = LanguagePacks::ready(LanguagePacks::directory(m_settings->ocr_tessdata_dir),
+                                            m_settings->ai_ocr_langs);
+    m_draft.queueRecognition(i, ready);
+    auto* picture = m_pictures[i];
+    picture->retry->setToolTip(ready ? "重新识别" : "配置 OCR 语言包");
     picture->retry->setAccessibleName(picture->retry->toolTip());
-    picture->pending = !picture->missingPacks;
-    picture->attempted = picture->missingPacks;
-    picture->ocr->setPlaceholderText(picture->missingPacks
-        ? "缺少 OCR 语言包，点击刷新按钮配置，或手动输入原文。" : "等待本地识别…");
-    picture->updateControls(m_busy);
+    picture->ocr->setPlaceholderText(ready ? "等待本地识别…" :
+        "缺少 OCR 语言包，点击刷新按钮配置，或手动输入原文。");
+    updateControls(i);
 }
 
 void TranslationComposer::runNext()
 {
     if (m_workerRunning) return;
-    for (auto* picture : m_pictures) {
-        if (!picture->pending) continue;
-        m_workerRunning = true;
-        picture->ocr->setPlaceholderText("正在本地识别…");
-        // 只运行一个引擎。移动不影响归属，删除或切换到直传后丢弃旧回调。
-        recognizeImageAsync(this, picture->image.toImage(), m_settings->ai_ocr_langs, m_settings->ocr_tessdata_dir,
-            [this, item = QPointer<Picture>(picture), revision = picture->revision](const OcrResult& result) {
-                m_workerRunning = false;
-                if (item && m_pictures.contains(item.data()) && item->revision == revision) {
-                    if (result.error.isEmpty()) {
-                        item->ocr->setPlainText(result.text);
-                        item->ocr->setPlaceholderText("输入识别到的原文…");
-                    } else {
-                        item->ocr->setPlaceholderText(result.error + "，可手动输入或重新识别。");
-                        if (!item->ocr->document()->isEmpty())
-                            ElaMessageBar::warning(ElaMessageBarType::TopRight, "识别失败", result.error, 3000, this);
-                    }
-                    item->pending = false;
-                    item->attempted = true;
-                    item->updateControls(m_busy);
-                    if (!recognizing()) emit recognitionFinished(result.error.isEmpty() && canTranslate());
+    const int next = m_draft.nextPending();
+    if (next < 0) return;
+    m_workerRunning = true;
+    m_pictures[next]->ocr->setPlaceholderText("正在本地识别…");
+    const auto& item = m_draft.picture(next);
+    recognizeImageAsync(this, item.image, m_settings->ai_ocr_langs, m_settings->ocr_tessdata_dir,
+        [this, job = item.job](const OcrResult& result) {
+            m_workerRunning = false;
+            const bool success = result.error.isEmpty();
+            const int i = m_draft.finishRecognition(job, result.text, success);
+            if (i >= 0) {
+                auto* picture = m_pictures[i];
+                if (success) {
+                    QSignalBlocker block(picture->ocr);
+                    picture->ocr->setPlainText(m_draft.picture(i).ocr);
+                    picture->copy->setEnabled(!picture->ocr->document()->isEmpty());
+                    picture->ocr->setPlaceholderText("输入识别到的原文…");
+                } else {
+                    picture->ocr->setPlaceholderText(result.error + "，可手动输入或重新识别。");
+                    if (!m_draft.picture(i).ocr.isEmpty())
+                        ElaMessageBar::warning(ElaMessageBarType::TopRight, "识别失败", result.error, 3000, this);
                 }
-                runNext();
-            });
-        return;
-    }
+                updateControls(i);
+                if (!recognizing()) emit recognitionFinished(success && canTranslate());
+            }
+            runNext();
+        });
 }
 
 void TranslationComposer::dragEnterEvent(QDragEnterEvent* event)

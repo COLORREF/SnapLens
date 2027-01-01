@@ -1,6 +1,6 @@
 #pragma once
 #include "ai_request_options.h"
-#include <QImage>
+#include "translation_draft.h"
 #include <QThread>
 
 class Settings;
@@ -9,11 +9,7 @@ class Settings;
 struct TranslationRequest {
     using Mode = TranslationMode;
     Mode mode = Mode::Text;
-    // 每段只包含文字或原图，按用户编辑顺序排列。
-    struct Part {
-        QString text;
-        QImage image;
-    };
+    using Part = TranslationPart;
     QList<Part> parts;
     QString language;
     QString scenario;
