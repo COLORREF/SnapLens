@@ -46,8 +46,7 @@ public:
     void clearSelection();
     void syncCursorPosition();
 
-    // 公开数据（SnipSession 需要访问）
-    ScreenShot m_shot;
+    const ScreenShot& shot() const { return m_shot; }
 
 signals:
     void repeatRequested();
@@ -142,6 +141,7 @@ private:
     void onLabelAnimDone();
 
     // ---- 数据 ----
+    const ScreenShot m_shot;
     QVector<WindowInfo> m_windows;
     ICursorProvider    *m_cursorProvider = nullptr;
 

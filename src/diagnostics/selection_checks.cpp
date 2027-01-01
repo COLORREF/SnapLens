@@ -39,8 +39,8 @@ void mouse(SnipOverlay& overlay, QEvent::Type type, QPointF pos)
 
 QImage render(SnipOverlay& overlay)
 {
-    QImage image(overlay.m_shot.pixmap.size(), QImage::Format_RGB32);
-    image.setDevicePixelRatio(overlay.m_shot.dpr());
+    QImage image(overlay.shot().pixmap.size(), QImage::Format_RGB32);
+    image.setDevicePixelRatio(overlay.shot().dpr());
     overlay.render(&image);
     return image;
 }

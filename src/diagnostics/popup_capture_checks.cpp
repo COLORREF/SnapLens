@@ -30,7 +30,7 @@ void waitForUi(int ms)
 void clickOverlay(SnipOverlay* overlay, QPoint point)
 {
     const HWND hwnd = reinterpret_cast<HWND>(overlay->winId());
-    const auto pixel = point * overlay->m_shot.dpr();
+    const auto pixel = point * overlay->shot().dpr();
     const LPARAM pos = MAKELPARAM(pixel.x(), pixel.y());
     PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pos);
     PostMessageW(hwnd, WM_LBUTTONUP, 0, pos);
@@ -146,14 +146,14 @@ void checkPopupCapture(MainWindow& window, QStringList& failures)
                 auto* item = qobject_cast<SnipOverlay*>(top);
                 if (!item || !item->isVisible()) continue;
                 if (!IsWindowEnabled(reinterpret_cast<HWND>(item->winId()))) fail("capture input blocked");
-                const auto& shot = item->m_shot;
+                const auto& shot = item->shot();
                 if (QRect(shot.geometry.topLeft(), shot.pixmap.size()).contains(frame.center())) overlay = item;
             }
             if (!overlay) return fail("hotkey did not open a capture overlay");
             if (window.isVisible() == hideMain) fail("wrong main window visibility");
             QObject::connect(overlay, &SnipOverlay::regionSelected, &session,
                              [&](SnipOverlay*, QRect rect) { selected = rect; });
-            const auto& shot = overlay->m_shot;
+            const auto& shot = overlay->shot();
             const auto local = frame.translated(-shot.geometry.topLeft());
             const auto expected = QRectF(QPointF(local.topLeft()) / shot.dpr(), QSizeF(local.size()) / shot.dpr())
                                       .toAlignedRect().intersected(overlay->rect());
@@ -164,7 +164,7 @@ void checkPopupCapture(MainWindow& window, QStringList& failures)
             if (!toolbar || !toolbar->isVisible()) return fail("missing capture toolbar");
 
             if (copy) {
-                const auto pixels = overlay->m_shot.pixelRect(selected).size();
+                const auto pixels = overlay->shot().pixelRect(selected).size();
                 for (auto* action : toolbar->findChildren<QPushButton*>()) {
                     if (action->toolTip().startsWith("复制")) {
                         clickOverlay(overlay, action->mapTo(overlay, action->rect().center()));

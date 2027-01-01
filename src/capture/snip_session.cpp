@@ -131,7 +131,7 @@ bool SnipSession::start(Capture::Destination destination, const CaptureArea& pre
     m_cursorProvider->getPos(x, y);
     for (auto* item : m_overlays) {
         item->syncCursorPosition();
-        if (QRect(item->m_shot.geometry.topLeft(), item->m_shot.pixmap.size()).contains(x, y))
+        if (QRect(item->shot().physicalOrigin().toPoint(), item->shot().pixmap.size()).contains(x, y))
             active = item;
     }
     if (repeat && last) {
@@ -154,8 +154,8 @@ bool SnipSession::start(Capture::Destination destination, const CaptureArea& pre
 void SnipSession::onSelectionStarted(SnipOverlay *overlay)
 {
     overlay->grabKeyboard();
-    const auto origin = overlay->m_shot.geometry.topLeft();
-    const auto size = overlay->m_shot.pixmap.size();
+    const auto origin = overlay->shot().physicalOrigin().toPoint();
+    const auto size = overlay->shot().pixmap.size();
     m_clipProvider->clipToScreen(origin.x(), origin.y(),
                                  origin.x() + size.width(), origin.y() + size.height());
     for (auto *other : m_overlays) {
@@ -188,7 +188,7 @@ void SnipSession::onAction(Capture::Actions actions)
     // 所有去向共享同一份最终截图，包括普通标注、马赛克和填充。
     const auto image = m_activeOverlay->image();
     const bool redacted = m_activeOverlay->hasPrivacy();
-    const auto& shot = m_activeOverlay->m_shot;
+    const auto& shot = m_activeOverlay->shot();
     if (!image.isNull())
         emit regionConfirmed({shot.screen, shot.pixmap.size(), shot.dpr(), m_activeOverlay->selectionPixels()});
     close();

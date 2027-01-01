@@ -755,8 +755,8 @@ int runRegressionChecks(QApplication& app)
             QColor sampled;
             for (auto* widget : QApplication::topLevelWidgets()) {
                 auto* overlay = qobject_cast<SnipOverlay*>(widget);
-                if (!overlay || !overlay->isVisible() || overlay->m_shot.screen != app.primaryScreen()) continue;
-                const auto& screenShot = overlay->m_shot;
+                if (!overlay || !overlay->isVisible() || overlay->shot().screen != app.primaryScreen()) continue;
+                const auto& screenShot = overlay->shot();
                 const auto point = screenShot.pixelRect(QRect(center - screenShot.geometry.topLeft(), QSize(1, 1))).center();
                 sampled = screenShot.pixmap.copy(QRect(point, QSize(1, 1))).toImage().pixelColor(0, 0);
 
@@ -806,7 +806,7 @@ int runRegressionChecks(QApplication& app)
         auto* overlay = qobject_cast<SnipOverlay*>(QWidget::keyboardGrabber());
         if (overlay) {
             const QRect region(30, 40, 120, 80);
-            const auto expected = overlay->m_shot.pixelRect(region).size();
+            const auto expected = overlay->shot().pixelRect(region).size();
             QMouseEvent press(QEvent::MouseButtonPress, region.topLeft(), region.topLeft(),
                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
             QMouseEvent release(QEvent::MouseButtonRelease, region.bottomRight(), region.bottomRight(),
