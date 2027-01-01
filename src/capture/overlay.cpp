@@ -1,5 +1,6 @@
 #include "overlay.h"
 #include "toolbar.h"
+#include "editor_interaction.h"
 #include "edit_bar.h"
 #include "text_input.h"
 #include "rendering/annotations.h"
@@ -101,6 +102,9 @@ void SnipOverlay::removeToolbar()
 {
     if (m_toolbar) {
         m_toolbar->dismissMenu();
+        disconnect(m_toolbar, nullptr, this, nullptr);
+        delete m_interaction;
+        m_interaction = nullptr;
         m_toolbar->hide();
         m_toolbar->deleteLater();
         m_toolbar = nullptr;
@@ -328,7 +332,7 @@ void SnipOverlay::keyPressEvent(QKeyEvent *event)
             updateEditCursor();
         return;
     }
-    if (m_state == Selected && (m_text || m_toolbar->handleMenuKey(event) || editKey(event))) return;
+    if (m_state == Selected && (m_text || m_interaction->handleKey(event))) return;
     if (event->key() == Qt::Key_Shift && !event->isAutoRepeat()) {
         m_colorShiftPending = m_info.formatKey() == QStringLiteral("Shift")
             && m_state != Selected && m_info.colorEnabled()

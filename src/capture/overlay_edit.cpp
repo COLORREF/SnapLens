@@ -1,6 +1,7 @@
 #include "overlay.h"
 #include "toolbar.h"
 #include "edit_bar.h"
+#include "editor_interaction.h"
 #include "text_input.h"
 #include "rendering/annotations.h"
 
@@ -9,61 +10,20 @@
 #include <QInputMethod>
 #include <QGuiApplication>
 
-using Capture::Command;
+using Capture::EditorInteraction;
 using Capture::Tool;
 
 void SnipOverlay::showToolbar()
 {
     m_toolbar = new SnipToolbar(m_toolbarOpacity, this, m_plan);
-    auto* tools = m_toolbar->editBar();
     connect(m_toolbar, &SnipToolbar::actionChosen, this, &SnipOverlay::confirm);
-    connect(tools, &Capture::EditBar::toolChanged, this, [this, tools] {
-        dismissMenu();
-        finishText(true);
-        const auto* mark = m_editor.selected();
-        if (tools->tool() != Tool::Select || !tools->expanded() || !mark || (!mark->segment() && mark->tool != Tool::Text))
-            m_editor.deselect();
-        syncEditor();
-    });
-    connect(tools, &Capture::EditBar::sizePreview, this, [this, tools](int size) {
-        m_editor.previewSize(size, tools->tool());
+    m_interaction = new EditorInteraction(m_editor, *m_toolbar);
+    connect(m_interaction, &EditorInteraction::finishTextRequested, this, [this] { finishText(true); });
+    connect(m_interaction, &EditorInteraction::changed, this, &SnipOverlay::syncEditor);
+    connect(m_interaction, &EditorInteraction::previewChanged, this, [this] {
         syncText();
         update();
     });
-    connect(tools, &Capture::EditBar::anglePreview, this, [this](int angle) {
-        m_editor.previewAngle(angle);
-        syncText();
-        update();
-    });
-    connect(tools, &Capture::EditBar::styleChanged, this, [this, tools](Capture::Style style) {
-        m_editor.setStyle(style, tools->tool());
-        syncEditor();
-    });
-    connect(tools, &Capture::EditBar::watermarkPreviewed, this, [this](const Capture::Watermark& value) {
-        m_editor.previewWatermark(value);
-        update();
-    });
-    connect(tools, &Capture::EditBar::watermarkAccepted, this, [this](const Capture::Watermark& value) {
-        m_editor.setWatermark(value);
-        syncEditor();
-    });
-    connect(tools, &Capture::EditBar::watermarkRemoved, this, [this] {
-        m_editor.removeWatermark();
-        syncEditor();
-    });
-    connect(tools, &Capture::EditBar::watermarkCancelled, this, [this] {
-        m_editor.cancelPreview();
-        syncEditor();
-    });
-    connect(tools, &Capture::EditBar::command, this, &SnipOverlay::editCommand);
-}
-
-void SnipOverlay::positionToolbar()
-{
-    if (m_state != Selected) return;
-    const auto crop = selectionPixels();
-    const auto area = QRectF(QPointF(crop.topLeft()) / dpr(), QSizeF(crop.size()) / dpr()).toAlignedRect();
-    m_toolbar->showAtSelection(area);
 }
 
 void SnipOverlay::syncEditor()
@@ -71,7 +31,11 @@ void SnipOverlay::syncEditor()
     if (!m_toolbar) return;
     syncText();
     m_toolbar->editBar()->sync(m_editor);
-    positionToolbar();
+    if (m_state == Selected) {
+        const auto crop = selectionPixels();
+        const QRectF area(QPointF(crop.topLeft()) / dpr(), QSizeF(crop.size()) / dpr());
+        m_toolbar->showAtSelection(area.toAlignedRect());
+    }
     updateEditCursor();
     update();
 }
@@ -120,57 +84,6 @@ bool SnipOverlay::editPress(QMouseEvent* event)
         syncEditor();
     }
     return true;
-}
-
-void SnipOverlay::editCommand(Command command)
-{
-    if (m_editor.busy()) return;
-    dismissMenu();
-    finishText(true);
-    switch (command) {
-    case Command::Undo: m_editor.undo(); break;
-    case Command::Redo: m_editor.redo(); break;
-    case Command::Delete: m_editor.remove(); break;
-    case Command::Clear: m_editor.clearMarks(); break;
-    }
-    syncEditor();
-}
-
-bool SnipOverlay::editKey(QKeyEvent* event)
-{
-    if (event->matches(QKeySequence::Undo)) { editCommand(Command::Undo); return true; }
-    if (event->matches(QKeySequence::Redo) || event->keyCombination() == QKeyCombination(Qt::ControlModifier, Qt::Key_Y)) {
-        editCommand(Command::Redo);
-        return true;
-    }
-    const bool shift = event->modifiers() == Qt::ShiftModifier;
-    if (event->modifiers() != Qt::NoModifier && !shift) return false;
-    QPoint delta;
-    switch (event->key()) {
-    case Qt::Key_Left: delta.setX(-1); break;
-    case Qt::Key_Right: delta.setX(1); break;
-    case Qt::Key_Up: delta.setY(-1); break;
-    case Qt::Key_Down: delta.setY(1); break;
-    }
-    if (!delta.isNull()) {
-        m_editor.nudge(shift ? delta * 10 : delta);
-        syncEditor();
-        return true;
-    }
-    if (shift) return false;
-    auto* tools = m_toolbar->editBar();
-    if (event->key() == Qt::Key_Delete) { editCommand(Command::Delete); return true; }
-    if (event->key() == Qt::Key_E) {
-        if (!event->isAutoRepeat()) tools->toggle();
-        return true;
-    }
-    for (const auto& def : Capture::annotationTools) {
-        if (def.key == event->key()) {
-            if (!event->isAutoRepeat()) tools->select(def.tool);
-            return true;
-        }
-    }
-    return false;
 }
 
 void SnipOverlay::beginText(QPoint point, bool replace)

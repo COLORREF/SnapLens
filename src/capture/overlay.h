@@ -18,7 +18,7 @@
 #include "platform/platform_base.h"
 
 class SnipToolbar;
-namespace Capture { enum class Command; class TextInput; }
+namespace Capture { class EditorInteraction; class TextInput; }
 class Settings;
 class ICursorProvider;
 
@@ -77,12 +77,9 @@ private:
     QRect dragPixels() const;
     void removeToolbar();
     void showToolbar();
-    void positionToolbar();
     void syncEditor();
     void updateEditCursor();
     bool editPress(QMouseEvent* event);
-    bool editKey(QKeyEvent* event);
-    void editCommand(Capture::Command command);
     void beginText(QPoint point, bool replace);
     void syncText();
     void finishText(bool commit);
@@ -113,7 +110,8 @@ private:
     Capture::Editor m_editor;
     Capture::TextInput* m_text = nullptr;
     bool m_selectingText = false;
-    SnipToolbar     *m_toolbar = nullptr;
+    SnipToolbar* m_toolbar = nullptr;
+    Capture::EditorInteraction* m_interaction = nullptr;
 
     // ---- 设置（快照） ----
     double m_toolbarOpacity = 1.0;
