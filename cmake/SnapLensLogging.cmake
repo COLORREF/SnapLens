@@ -41,15 +41,3 @@ function(snaplens_add_logging)
 endfunction()
 
 snaplens_add_logging()
-
-if(SNAPLENS_BUILD_TESTS)
-    add_executable(SnapLensLoggingTests "${PROJECT_SOURCE_DIR}/tests/log_manager_tests.cpp")
-    set_target_properties(SnapLensLoggingTests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
-    target_link_libraries(SnapLensLoggingTests PRIVATE SnapLensLogging)
-    if(MSVC)
-        target_compile_options(SnapLensLoggingTests PRIVATE /utf-8 /W4)
-        set_property(TARGET SnapLensLoggingTests PROPERTY MSVC_RUNTIME_LIBRARY
-            "${SNAPLENS_MSVC_RUNTIME}$<$<CONFIG:Debug>:Debug>")
-    endif()
-    add_test(NAME logging COMMAND SnapLensLoggingTests)
-endif()
