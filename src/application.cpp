@@ -105,7 +105,7 @@ void AppController::initAfterSettings()
     connect(m_hotkey, &IHotkeyProvider::triggered, this, [this] {
         startSnip(m_mainWindow ? m_mainWindow->activeCaptureTarget() : nullptr);
     }, Qt::QueuedConnection);
-    applySettingsAfterSave();
+    applySettingsAfterSave({});
 
     // A missing tray must never leave a running app without an entry point.
     if (_settings->app_mode == "translate" || !QSystemTrayIcon::isSystemTrayAvailable()) {
@@ -191,31 +191,27 @@ void AppController::openSettings()
     m_mainWindow->showSettings();
 }
 
-void AppController::applySettingsAfterSave()
+void AppController::applySettingsAfterSave(const SettingsChanges& changes)
 {
-    const bool busy = m_results->isBusy() || (m_mainWindow && m_mainWindow->isBusy());
-    m_results->refreshSettings();
-    const auto native = QKeySequence(_settings->hotkey).toString(QKeySequence::NativeText);
-    m_tray->setMode(_settings->app_mode);
-    if (!m_hotkey->start(_settings->hotkey)) {
+    if (changes.startup) m_tray->setMode(_settings->app_mode);
+    if (changes.hotkey && !m_hotkey->start(_settings->hotkey)) {
+        const auto native = QKeySequence(_settings->hotkey).toString(QKeySequence::NativeText);
         SNAP_LOG_WARNING("热键注册失败: " + _settings->hotkey);
         _notifyManager->notify("hotkey_fail", "SnapLens 截图",
             QString("快捷键 %1 注册失败，可能被其它程序占用，请在设置中更换。").arg(native));
     }
-
-    // Re-apply log levels
-    LogManager::instance().applySettings(
-        _settings->log_debug_enabled,
-        _settings->log_info_enabled,
-        _settings->log_warning_enabled,
-        _settings->log_error_enabled
-    );
-
-    // 轻提示：保存设置时仍有 OCR/翻译任务在运行 → 修改将在下次任务生效
-    // （配置以快照方式在任务启动时读取，运行中的任务不受影响）
-    if (busy) {
-        _notifyManager->notify("settings_deferred", "SnapLens 设置",
-            "有任务正在进行，配置修改将在下次 OCR/翻译时生效。");
+    if (changes.logging) {
+        LogManager::instance().applySettings(
+            _settings->log_debug_enabled, _settings->log_info_enabled,
+            _settings->log_warning_enabled, _settings->log_error_enabled);
+    }
+    if (changes.translation || changes.ocr) {
+        const bool busy = m_results->isBusy() || (m_mainWindow && m_mainWindow->isBusy());
+        m_results->refreshSettings();
+        if (busy) {
+            _notifyManager->notify("settings_deferred", "SnapLens 设置",
+                "有任务正在进行，配置修改将在下次 OCR/翻译时生效。");
+        }
     }
 }
 

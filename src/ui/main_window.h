@@ -1,7 +1,7 @@
 #pragma once
 #include "ui/ela_widgets.h"
 #include "tool_definition.h"
-class Settings;
+#include "settings.h"
 class NotifyManager;
 class SettingsView;
 class TranslationPage;
@@ -24,7 +24,7 @@ public:
     void prepareForQuit();
     SettingsView* settingsView() const { return m_settingsView; }
 signals:
-    void settingsSaved();
+    void settingsSaved(SettingsChanges changes = {});
     void snipRequested();
     void imageCaptureRequested(ImageInput* target);
     void quitRequested();

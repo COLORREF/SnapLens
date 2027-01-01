@@ -17,6 +17,7 @@
 #include <QString>
 
 class Settings;
+struct SettingsChanges;
 class NotifyManager;
 class TrayIcon;
 class CaptureOptions;
@@ -42,15 +43,13 @@ public:
 private slots:
     void openSettings();
 
-    /// 设置页点击「保存设置」后的重新应用（热键 / 日志级别 / 启动模式 / 托盘文案）。
-    void applySettingsAfterSave();
-
     void switchMode();
 
     void quitApp();
 
 private:
     void initAfterSettings();
+    void applySettingsAfterSave(const SettingsChanges& changes);
     void startSnip(ImageInput* target = nullptr, bool repeat = false);
 
     /** @brief 幂等退出：关闭工具窗口、请求取消任务、释放热键后退出事件循环。 */

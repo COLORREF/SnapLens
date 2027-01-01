@@ -61,8 +61,11 @@ void MainWindow::buildUi()
 {
     // 设置是窗口内的一个普通页面（挂在页脚节点上），不再是独立弹窗。
     m_settingsView = new SettingsView(m_settings, m_notifyManager, this);
-    connect(m_settingsView, &SettingsView::settingsSaved, m_captureOptions, &CaptureOptions::refresh);
-    connect(m_settingsView, &SettingsView::settingsSaved, this, &MainWindow::settingsSaved);
+    connect(m_settingsView, &SettingsView::settingsSaved, this, [this] {
+        const auto changes = m_settingsView->lastChanges();
+        if (changes.capture) m_captureOptions->refresh();
+        emit settingsSaved(changes);
+    });
 
     m_tools = {
         {"translate", "AI 翻译", "翻译文字、截图或本地图片",
@@ -74,7 +77,9 @@ void MainWindow::buildUi()
                     if (m_settingsView->isVisible()) navigation(property("tool.translate").toString());
                 });
                 connect(m_translationPage, &TranslationPage::settingsRequested, this, &MainWindow::showSettings);
-                connect(this, &MainWindow::settingsSaved, m_translationPage, &TranslationPage::refreshSettings);
+                connect(this, &MainWindow::settingsSaved, m_translationPage, [this](SettingsChanges changes) {
+                    if (changes.translation || changes.ocr) m_translationPage->refreshSettings();
+                });
                 return m_translationPage;
             }},
         {"ocr", "OCR 文字识别", "从图片或截图中提取文字",
@@ -138,7 +143,9 @@ QWidget* MainWindow::buildHomePage()
             .arg(hotkeyText(m_settings->hotkey)));
     };
     refreshShortcut();
-    connect(this, &MainWindow::settingsSaved, shortcutHint, refreshShortcut);
+    connect(this, &MainWindow::settingsSaved, shortcutHint, [refreshShortcut](SettingsChanges changes) {
+        if (changes.hotkey) refreshShortcut();
+    });
     quickLayout->addWidget(shortcutHint);
     auto* actions = new QHBoxLayout();
     actions->setSpacing(10);
