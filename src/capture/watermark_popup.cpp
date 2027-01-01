@@ -88,16 +88,9 @@ private:
 } // namespace
 
 WatermarkPopup::WatermarkPopup(QWidget* toolbar)
-    : QWidget(toolbar->parentWidget()), m_toolbar(toolbar)
+    : AnnotationPopup(toolbar)
 {
     setObjectName("captureWatermarkPopup");
-    connect(toolbar, &QObject::destroyed, this, &QObject::deleteLater);
-    setAttribute(Qt::WA_NoMousePropagation);
-    setCursor(Qt::ArrowCursor);
-    QFont font;
-    font.setFamilies({"Segoe UI", "Microsoft YaHei UI"});
-    font.setPixelSize(13);
-    setFont(font);
 
     m_options = new QWidget(this);
     m_options->setFixedSize(inner + 2 * margin, panelHeight);
@@ -166,13 +159,11 @@ WatermarkPopup::WatermarkPopup(QWidget* toolbar)
     connect(m_text, &QLineEdit::returnPressed, m_accept, &QToolButton::click);
     for (auto* input : m_inputs)
         connect(input, &QSpinBox::returnPressed, m_accept, &QToolButton::click);
-    hide();
 }
 
 void WatermarkPopup::open(QWidget* anchor, const Watermark& value, bool existing, const QRect& selection)
 {
-    m_anchor = anchor;
-    m_preferAbove = m_toolbar->geometry().bottom() < selection.top();
+    anchorTo(anchor, selection);
     m_value = value;
     m_options->show();
     m_custom->hide();
@@ -204,19 +195,7 @@ void WatermarkPopup::preview()
 
 void WatermarkPopup::reposition()
 {
-    setFixedSize(m_custom->isHidden() ? m_options->size() : m_custom->size());
-    const auto bounds = parentWidget()->rect().adjusted(4, 4, -4, -4);
-    const int below = m_toolbar->geometry().bottom() + 6;
-    const int above = m_toolbar->y() - 5;
-    const int spaceBelow = bounds.bottom() + 1 - below;
-    const int spaceAbove = above - bounds.top();
-    const bool useAbove = (m_preferAbove ? spaceAbove : spaceBelow) >= panelHeight
-        ? m_preferAbove : spaceAbove > spaceBelow;
-    const auto center = m_anchor->mapTo(parentWidget(), m_anchor->rect().center());
-    const int x = qBound(bounds.left(), center.x() - width() / 2, qMax(bounds.left(), bounds.right() + 1 - width()));
-    const int y = qBound(bounds.top(), useAbove ? above - height() : below, qMax(bounds.top(), bounds.bottom() + 1 - height()));
-    move(x, y);
-    raise();
+    place(m_custom->isHidden() ? m_options->size() : m_custom->size(), panelHeight);
 }
 
 void WatermarkPopup::editColor(bool on)
@@ -269,17 +248,10 @@ bool WatermarkPopup::handleKey(QKeyEvent* event)
     return true;
 }
 
-void WatermarkPopup::keyPressEvent(QKeyEvent* event)
-{
-    // 输入框自行处理回车。只让 Esc 传回截图窗口，避免编辑水印时触发截图快捷键。
-    event->setAccepted(event->key() != Qt::Key_Escape);
-}
-
 void WatermarkPopup::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    SnapUi::paintPanel(p, rect(), 9, QColor(39, 39, 40), QColor(82, 82, 84));
+    paintBackground(p);
     if (!m_custom->isHidden()) return;
     const QRect header(margin, 8, inner, 22);
     p.setPen(Qt::white);

@@ -1,7 +1,7 @@
 #pragma once
 
+#include "annotation_popup.h"
 #include "mark.h"
-#include <QWidget>
 
 class QLineEdit;
 class QSpinBox;
@@ -12,7 +12,7 @@ class ColorSwatches;
 class StyleColorEditor;
 
 // 水印在整个选区实时预览，关闭面板时一次性提交。
-class WatermarkPopup final : public QWidget
+class WatermarkPopup final : public AnnotationPopup
 {
     Q_OBJECT
 public:
@@ -31,15 +31,12 @@ signals:
 
 protected:
     void hideEvent(QHideEvent* event) override;
-    void keyPressEvent(QKeyEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
 
 private:
     void preview();
     void editColor(bool on);
 
-    QWidget* m_toolbar;
-    QWidget* m_anchor = nullptr;
     QWidget* m_options;
     QLineEdit* m_text;
     ColorSwatches* m_colors;
@@ -48,7 +45,6 @@ private:
     QToolButton* m_accept;
     QToolButton* m_remove;
     Watermark m_value;
-    bool m_preferAbove = false;
     bool m_restoreGrab = false;
 };
 } // namespace Capture

@@ -21,14 +21,6 @@ constexpr int inner = panelWidth - 2 * margin;
 constexpr int choiceRow = 44;
 constexpr int angleRow = 54;
 
-QFont panelFont()
-{
-    QFont font;
-    font.setFamilies({"Segoe UI", "Microsoft YaHei UI"});
-    font.setPixelSize(13);
-    return font;
-}
-
 QString sizeTitle(Tool tool)
 {
     if (tool == Tool::Highlight) return "遮罩不透明度";
@@ -140,13 +132,9 @@ private:
 };
 
 StylePopup::StylePopup(QWidget* toolbar)
-    : QWidget(toolbar->parentWidget()), m_toolbar(toolbar)
+    : AnnotationPopup(toolbar)
 {
     setObjectName("captureStylePopup");
-    connect(toolbar, &QObject::destroyed, this, &QObject::deleteLater);
-    setAttribute(Qt::WA_NoMousePropagation);
-    setCursor(Qt::ArrowCursor);
-    setFont(panelFont());
     for (bool alternate : {false, true}) {
         auto* choice = new StyleChoice(alternate, this);
         choice->move(margin + (choice->width() + 8) * m_choices.size(), 12);
@@ -198,13 +186,11 @@ StylePopup::StylePopup(QWidget* toolbar)
         apply();
     });
     m_custom->hide();
-    hide();
 }
 
 void StylePopup::open(QWidget* anchor, Tool tool, Style style, const QRect& selection)
 {
-    m_anchor = anchor;
-    m_preferAbove = m_toolbar->geometry().bottom() < selection.top();
+    anchorTo(anchor, selection);
     m_dragging = nullptr;
     m_tool = tool;
     m_style = style;
@@ -245,25 +231,18 @@ void StylePopup::editColor(bool on)
 
 void StylePopup::reposition()
 {
-    const auto bounds = parentWidget()->rect().adjusted(4, 4, -4, -4);
-    const int below = m_toolbar->geometry().bottom() + 6;
-    const int above = m_toolbar->y() - 5;
-    const int spaceBelow = bounds.bottom() + 1 - below;
-    const int spaceAbove = above - bounds.top();
-    // 优先在背向选区的一侧弹出。允许缩短可缩放的样例，不压缩按钮和滑杆。
-    const int preferred = m_preferAbove ? spaceAbove : spaceBelow;
-    const int required = qMax(optionsHeight(false, preferred), hasColor(m_tool) ? m_custom->height() : 0);
-    const bool useAbove = required <= preferred ? m_preferAbove : spaceAbove > spaceBelow;
-    const int space = useAbove ? spaceAbove : spaceBelow;
-    setFixedSize(panelWidth, custom() ? m_custom->height() : optionsHeight(solidShape(), space));
+    const int header = choiceOffset() + (hasColor(m_tool) ? 68 : 0);
+    const int controls = m_tool == Tool::Highlight ? 68 : 62 + (m_tool == Tool::Text ? angleRow : 0);
+    const int sample = m_tool == Tool::Highlight ? 0 :
+        m_tool == Tool::Text || m_tool == Tool::Number ? 80 :
+        m_tool == Tool::Marker || m_tool == Tool::Arrow ? 68 : 48;
+    const bool scalable = m_tool == Tool::Arrow || m_tool == Tool::Number || m_tool == Tool::Text;
+    const int required = qMax(header + controls + (scalable ? 40 : sample), hasColor(m_tool) ? m_custom->height() : 0);
+    const int desired = custom() ? m_custom->height() : solidShape() ? header : header + controls + sample;
+    place({panelWidth, desired}, required);
     const int bottomRow = height() - 36;
     m_slider->setGeometry(margin - 7, bottomRow - (m_tool == Tool::Text ? angleRow : 0), inner + 14, 28);
     m_angle->setGeometry(margin - 7, bottomRow, inner + 14, 28);
-    const auto center = m_anchor->mapTo(parentWidget(), m_anchor->rect().center());
-    const int x = qBound(bounds.left(), center.x() - width() / 2, qMax(bounds.left(), bounds.right() + 1 - width()));
-    const int maxY = qMax(bounds.top(), bounds.bottom() + 1 - height());
-    move(x, qBound(bounds.top(), useAbove ? above - height() : below, maxY));
-    raise();
 }
 
 bool StylePopup::handleKey(QKeyEvent* event)
@@ -324,19 +303,6 @@ void StylePopup::refreshChoices()
 int StylePopup::choiceOffset() const { return m_tool == Tool::Arrow || m_tool == Tool::Highlight || canFill(m_tool) ? choiceRow : 0; }
 bool StylePopup::solidShape() const { return isAreaShape(m_tool) && m_style.filled; }
 
-int StylePopup::optionsHeight(bool fill, int available) const
-{
-    if (m_tool == Tool::Highlight) return choiceRow + 68;
-    const int header = choiceOffset() + (hasColor(m_tool) ? 68 : 0);
-    if (fill) return header;
-    const int controls = 62 + (m_tool == Tool::Text ? angleRow : 0);
-    int preview = m_tool == Tool::Text || m_tool == Tool::Number ? 80 :
-        m_tool == Tool::Marker || m_tool == Tool::Arrow ? 68 : 48;
-    if (m_tool == Tool::Arrow || m_tool == Tool::Number || m_tool == Tool::Text)
-        preview = qBound(40, available - header - controls, preview);
-    return header + preview + controls;
-}
-
 void StylePopup::arrange()
 {
     const bool colors = !custom() && hasColor(m_tool);
@@ -365,17 +331,10 @@ void StylePopup::hideEvent(QHideEvent* event)
     QWidget::hideEvent(event);
 }
 
-void StylePopup::keyPressEvent(QKeyEvent* e)
-{
-    // 颜色输入框释放了键盘抓取，将 Esc 交给截图窗口统一取消。
-    e->setAccepted(e->key() != Qt::Key_Escape);
-}
-
 void StylePopup::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    SnapUi::paintPanel(p, rect(), 9, QColor(39, 39, 40), QColor(82, 82, 84));
+    paintBackground(p);
     if (custom()) return;
     if (hasColor(m_tool)) {
         const QRect header(margin, 8 + choiceOffset(), inner, 22);

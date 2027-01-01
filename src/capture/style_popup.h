@@ -1,8 +1,8 @@
 #pragma once
 
+#include "annotation_popup.h"
 #include "mark.h"
 #include <QPointer>
-#include <QWidget>
 
 class QSlider;
 
@@ -11,7 +11,7 @@ class ColorSwatches;
 class StyleColorEditor;
 
 // 样式面板挂在截图覆盖层上，每次以触发它的标注工具为定位基准。
-class StylePopup final : public QWidget
+class StylePopup final : public AnnotationPopup
 {
     Q_OBJECT
 public:
@@ -30,7 +30,6 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void hideEvent(QHideEvent* event) override;
-    void keyPressEvent(QKeyEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
 
 private:
@@ -42,12 +41,8 @@ private:
     void refreshChoices();
     int choiceOffset() const;
     bool solidShape() const;
-    int optionsHeight(bool fill, int available) const;
     void arrange();
 
-    QWidget* m_toolbar;
-    QWidget* m_anchor = nullptr;
-    bool m_preferAbove = false;
     QList<StyleChoice*> m_choices;
     ColorSwatches* m_colors;
     QSlider* m_slider;
