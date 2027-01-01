@@ -1,7 +1,15 @@
 #include "layer_stack.h"
+#include <algorithm>
 #include <utility>
 
 namespace Capture {
+
+bool LayerStack::sharesContentWith(const LayerStack& other) const
+{
+    // 预览快照持有同一份标注数据。编辑任意标注会让 QList 分离。
+    return m_marks.isSharedWith(other.m_marks) && m_highlightOpacity == other.m_highlightOpacity
+        && m_watermarkDepth == other.m_watermarkDepth && m_watermark == other.m_watermark;
+}
 
 Layer LayerStack::at(int depth) const
 {
@@ -13,6 +21,10 @@ Layer LayerStack::at(int depth) const
 
 int LayerStack::append(Mark mark)
 {
+    if (mark.tool == Tool::Highlight) {
+        if (m_highlightOpacity < 0) m_highlightOpacity = qBound(0, mark.style.size, 100);
+        mark.style.size = 0;
+    }
     const int index = int(m_marks.size());
     m_marks.append(std::move(mark));
     return index;
@@ -20,8 +32,12 @@ int LayerStack::append(Mark mark)
 
 void LayerStack::remove(int index)
 {
+    const bool highlight = m_marks.at(index).tool == Tool::Highlight;
     if (index < m_watermarkDepth) --m_watermarkDepth;
     m_marks.removeAt(index);
+    if (highlight && std::none_of(m_marks.cbegin(), m_marks.cend(),
+                                  [](const Mark& mark) { return mark.tool == Tool::Highlight; }))
+        m_highlightOpacity = -1;
 }
 
 void LayerStack::setWatermark(Watermark value)
@@ -84,22 +100,17 @@ HighlightMask LayerStack::highlightMask(const QRect& frame) const
         if (!light.boundingRect().intersects(frame) || !light.intersects(QRectF(frame))) continue;
         mask.lights.addPath(light);
         mask.depth = depth;
-        mask.opacity = mark.style.size;
+        mask.opacity = m_highlightOpacity;
     }
     return mask;
 }
 
-int LayerStack::highlightOpacity() const
+bool LayerStack::setHighlightOpacity(int opacity)
 {
-    for (const auto& mark : m_marks)
-        if (mark.tool == Tool::Highlight) return mark.style.size;
-    return -1;
-}
-
-void LayerStack::setHighlightOpacity(int opacity)
-{
-    for (auto& mark : m_marks)
-        if (mark.tool == Tool::Highlight) mark.style.size = opacity;
+    opacity = qBound(0, opacity, 100);
+    if (m_highlightOpacity < 0 || opacity == m_highlightOpacity) return false;
+    m_highlightOpacity = opacity;
+    return true;
 }
 
 bool LayerStack::hasPrivacy(const QRect& crop, qreal scale) const

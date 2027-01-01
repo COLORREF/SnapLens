@@ -849,7 +849,7 @@ void checkHighlights(QStringList& failures)
         style.size = 100;
         editor.setStyle(style);
         if (opaque.pixelColor(0, 0) != Qt::black || opaque != output() || editor.marks().size() != 2
-            || editor.marks().first().style.size != 100 || editor.marks().last().style.size != 100)
+            || editor.highlightOpacity() != 100 || editor.layers().highlightMask(crop).opacity != 100)
             failures << "Highlight opacity not committed to both regions";
         editor.undo();
         if (output() != image) failures << "Highlight opacity undo";
@@ -1138,6 +1138,11 @@ void checkLayerStack(QStringList& failures)
     const auto center = area.center();
     const int mosaic = stack.append({Tool::Mosaic, {}, area.topLeft(), area.bottomRight()});
     stack.setWatermark({});
+    const auto snapshot = stack;
+    if (!stack.sharesContentWith(snapshot)) failures << "Layer snapshot lost shared content";
+    stack.removeWatermark();
+    if (stack.sharesContentWith(snapshot)) failures << "Watermark removal reused a stale layer snapshot";
+    stack.setWatermark({});
     if (stack.count() != 2 || stack.at(1).kind != LayerKind::Watermark || stack.hit(center, 1.) != mosaic)
         failures << "A watermark blocked selection of the mark below";
 
@@ -1147,7 +1152,8 @@ void checkLayerStack(QStringList& failures)
     const auto covered = stack.fillsAbove(0, area);
     if (stack.at(2).markIndex != shape || stack.at(2).kind != LayerKind::Fill
         || stack.hit(center, 1.) != shape || !covered.contains(center) || covered.contains(area.topLeft())
-        || before.at(2).kind != LayerKind::Annotation || before.hit(center, 1.) != mosaic)
+        || before.at(2).kind != LayerKind::Annotation || before.hit(center, 1.) != mosaic
+        || before.sharesContentWith(stack))
         failures << "Layer edit changed depth, fill geometry or a previous snapshot";
 
     stack.remove(shape);
@@ -1156,6 +1162,23 @@ void checkLayerStack(QStringList& failures)
     stack.remove(mosaic);
     if (stack.count() != 1 || stack.at(0).kind != LayerKind::Watermark || stack.hit(center, 1.) != -1)
         failures << "A watermark-only stack should have no editable marks";
+
+    const auto addLight = [&](int opacity) {
+        return stack.append({Tool::Highlight, {Qt::black, opacity}, area.topLeft(), area.bottomRight()});
+    };
+    const int first = addLight(45);
+    addLight(90);
+    const auto lights = stack;
+    stack.setHighlightOpacity(75);
+    if (stack.sharesContentWith(lights) || lights.highlightMask(area).opacity != 45
+        || stack.highlightMask(area).opacity != 75 || !stack.marks().isSharedWith(lights.marks()))
+        failures << "Shared opacity should change without copying or modifying previous marks";
+    stack.remove(first);
+    if (stack.highlightOpacity() != 75) failures << "Removing one light reset the shared opacity";
+    stack.remove(0);
+    if (stack.highlightOpacity() != -1) failures << "Removing the last light kept a mask";
+    addLight(25);
+    if (stack.highlightOpacity() != 25) failures << "First light did not set the new opacity";
 }
 
 void checkStackingOrder(QStringList& failures)

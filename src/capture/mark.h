@@ -22,7 +22,7 @@ constexpr bool canFill(Tool tool) { return isAreaShape(tool) || tool == Tool::Nu
 
 struct Style {
     QColor color{239, 68, 68};
-    int size = 0; // 高亮使用 0–100 的遮罩不透明度，其余工具使用逻辑像素（0 取默认值）
+    int size = 0; // 逻辑像素，0 取默认值。高亮工具用此字段输入不透明度，入栈后由图层栈统一保存
     ArrowStyle arrow = ArrowStyle::Standard;
     bool filled = false;
     bool ellipse = false;

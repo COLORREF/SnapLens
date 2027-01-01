@@ -22,6 +22,7 @@ class LayerStack {
 public:
     int count() const { return int(m_marks.size()) + int(m_watermark.has_value()); }
     Layer at(int depth) const;
+    bool sharesContentWith(const LayerStack& other) const;
 
     const QList<Mark>& marks() const { return m_marks; }
     Mark& edit(int index) { return m_marks[index]; }
@@ -36,8 +37,8 @@ public:
     int hitOutlineInterior(QPoint point) const;
     QRegion fillsAbove(int depth, const QRect& area) const;
     HighlightMask highlightMask(const QRect& frame) const;
-    int highlightOpacity() const;
-    void setHighlightOpacity(int opacity);
+    int highlightOpacity() const { return m_highlightOpacity; }
+    bool setHighlightOpacity(int opacity);
     bool hasPrivacy(const QRect& crop, qreal scale) const;
 
 private:
@@ -45,6 +46,7 @@ private:
     QList<Mark> m_marks;
     std::optional<Watermark> m_watermark;
     int m_watermarkDepth = -1;
+    int m_highlightOpacity = -1; // 所有亮区共享一层遮罩，-1 表示没有亮区
 };
 
 } // namespace Capture

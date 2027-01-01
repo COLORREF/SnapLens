@@ -305,10 +305,6 @@ bool Editor::press(QPoint point, Tool tool, Style style)
         Mark mark{tool, style, point, point};
         // 图形的角度只属于当前标注，连续绘制不继承上一项的旋转。
         if (mark.box()) mark.style.angle = 0;
-        if (tool == Tool::Highlight) {
-            const int opacity = highlightOpacity();
-            mark.style.size = opacity < 0 ? qBound(0, style.size, 100) : opacity;
-        }
         if (tool == Tool::Pen || tool == Tool::Marker) mark.points.append(point);
         if (tool == Tool::Number) {
             int last = 0;
@@ -481,13 +477,8 @@ LayerStack& Editor::previewLayers()
 void Editor::previewHighlight(int opacity)
 {
     // 每个亮区各自保留形状，共用同一层背景遮罩。拖动只改预览，松手后整体记入一次撤销。
-    opacity = qBound(0, opacity, 100);
-    const int original = m_scene.layers.highlightOpacity();
-    if (original < 0 || original == opacity) {
-        m_previewLayers.reset();
-        return;
-    }
-    previewLayers().setHighlightOpacity(opacity);
+    m_previewLayers = m_scene.layers;
+    if (!m_previewLayers->setHighlightOpacity(opacity)) m_previewLayers.reset();
 }
 
 void Editor::previewSize(int size, Tool active)
