@@ -42,7 +42,7 @@ HTTPS 使用 Windows Schannel 后端，不依赖外部 OpenSSL DLL。
 使用[静态构建说明](static-build.md)中的命令启用 `SNAPLENS_BUILD_TESTS` 并构建应用。仅运行日志测试时使用以下命令。
 
 ```powershell
-ctest --test-dir build/release -R "^logging$" --output-on-failure
+ctest --preset release -R "^logging$"
 ```
 
 测试程序和静态库留在构建目录。静态版将四个默认 OCR 语言包嵌入 EXE，配置、扩展语言包和日志保存在外部。

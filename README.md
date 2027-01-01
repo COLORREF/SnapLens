@@ -200,18 +200,19 @@ SnapLens 是一款 Windows x64 截图工具。按 `Ctrl+Shift+Z` 框选屏幕，
 
 ## 从源码构建
 
-使用 Visual Studio x64 开发者终端、CMake 和 Ninja。先按[静态构建说明](docs/static-build.md)准备 Qt 6.11.2 和 Tesseract 静态 SDK。下列第一条命令准备 ElaWidgetTools、spdlog 和四种语言包，已有文件会进行版本或哈希校验。
+使用 Visual Studio x64 开发者终端、CMake 3.20 及以上版本、Ninja 和 Git。按[静态构建说明](docs/static-build.md)准备 Qt 6.11.2 和 Tesseract 静态 SDK。使用仓库默认的 `sdk/` 布局时，直接运行共享预设。
 
 ```powershell
-cmake -P cmake/PrepareAssets.cmake
-cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DSNAPLENS_BUILD_TESTS=ON -DSNAPLENS_DIST_DIR=dist
-cmake --build build/release -j 8
-ctest --test-dir build/release --output-on-failure
+cmake --preset release -DSNAPLENS_PREPARE_ASSETS=ON
+cmake --build --preset release
+ctest --preset release
 ```
 
-上述命令将程序输出到 `dist/SnapLens.exe`。若静态 Qt 位于其他目录，在配置命令中添加 `-DQT_ROOT=安装根目录`。切换 SDK 后请使用新的构建目录。
+首次配置时，`SNAPLENS_PREPARE_ASSETS=ON` 会按固定版本准备 ElaWidgetTools、spdlog 和四个 OCR 语言包。以后用 `cmake --preset release` 即可离线配置。发布程序位于 `dist/SnapLens.exe`。日常开发可把三条命令中的 `release` 换成 `dev`，生成带调试符号的程序，输出到 `build/dev/package/`。
 
-完整测试覆盖日志、供应商目录、界面样式、翻译与 OCR 粘贴、功能回归、弹窗和界面快照，需要可交互的 Windows 桌面。粘贴测试使用离屏环境的独立剪贴板。AI 测试使用本机模拟服务，不需要真实密钥。回归报告和快照位于 `build/release/regression/` 与 `build/release/ui-snapshots/`。
+**不同机器使用各自的 SDK。** 如需指定其他路径或使用动态库，将 [CMakeUserPresets.json.example](CMakeUserPresets.json.example) 复制为 `CMakeUserPresets.json`，修改 `local-sdk`，再使用 `local-dev` 或 `local-release`。本机文件已被 Git 忽略。Qt 与 OCR 可分别选择静态或动态链接，见[预设和路径说明](docs/build-config.md)。
+
+同名测试预设执行离屏回归，AI 测试使用本机模拟服务。需要实际抓屏和全局热键时，在可交互的 Windows 桌面上对发布版运行 `ctest --preset desktop`，本机发布版用 `ctest --preset local-desktop`。报告和快照位于对应构建目录下。
 
 只检查供应商管理、模型别名和账号选择时，可在构建目录运行 `.\SnapLens.exe -platform offscreen --regression-checks --ai-only`。检查使用模拟配置，结果写入当前目录的 `regression-trace.log`，不会在桌面打开窗口。
 

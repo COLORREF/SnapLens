@@ -4,23 +4,22 @@
 
 ## 构建和测试
 
-使用 VS x64 开发者终端，安装 CMake、Ninja 和 Git。Qt 和 OCR SDK 均使用 Release x64 `/MT`。
+使用 VS x64 开发者终端，安装 CMake 3.20 及以上版本、Ninja 和 Git。Qt 和 OCR SDK 均使用 Release x64 `/MT`。
 
 1. 从 [最新发行页](https://github.com/COLORREF/SnapLens/releases/latest)下载 `tesseract.zip`，解压到仓库根目录的 `sdk/` 下。确认存在 `sdk/tesseract/include`、`sdk/tesseract/lib` 和 `sdk/tesseract/tessdata`。静态库清单见 [SnapLensOcr.cmake](../cmake/SnapLensOcr.cmake)。
 2. 单独准备 Qt 6.11.2 静态版，放在 `sdk/qt-6.11.2-static` 或通过 `QT_ROOT` 指定。需要 WidgetsPrivate、Windows 平台插件和 Schannel。可参考[从源码构建 Qt](logging.md#准备本机静态-qt)。
 3. 在仓库根目录执行以下命令，首次准备依赖时需要联网。
 
 ```powershell
-cmake -P cmake/PrepareAssets.cmake
-cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DSNAPLENS_BUILD_TESTS=ON -DSNAPLENS_DIST_DIR=dist
-cmake --build build/release -j 8
-ctest --test-dir build/release --output-on-failure
+cmake --preset release -DSNAPLENS_PREPARE_ASSETS=ON
+cmake --build --preset release
+ctest --preset release
 dumpbin /dependents dist/SnapLens.exe
 ```
 
-第一条命令按提交获取 [ElaWidgetTools](https://github.com/Liniyous/ElaWidgetTools/commit/d4893194681999b76f03769ff5e49ffd8d17469c) 和 [spdlog](https://github.com/gabime/spdlog/commit/79524ddd08a4ec981b7fea76afd08ee05f83755d)，按 SHA-256 校验 [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 四个语言包。已有文件版本不符时保留原文件并报告差异。准备好依赖后可离线配置和编译。
+第一条命令读取发布预设，并按提交获取 [ElaWidgetTools](https://github.com/Liniyous/ElaWidgetTools/commit/d4893194681999b76f03769ff5e49ffd8d17469c) 和 [spdlog](https://github.com/gabime/spdlog/commit/79524ddd08a4ec981b7fea76afd08ee05f83755d)，按 SHA-256 校验 [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 四个语言包。已有文件版本不符时保留原文件并报告差异。准备好依赖后可用 `cmake --preset release` 离线配置。只准备依赖时也可单独运行 `cmake -P cmake/PrepareAssets.cmake`。
 
-Qt 也可通过环境变量 `QT_ROOT` 或配置参数 `-DQT_ROOT=...` 指定。切换 SDK 或链接方式时使用新构建目录，详见[配置选项](build-config.md)。上述命令只向 `dist` 复制单个 EXE，未指定发布目录时双静态默认使用 `dist-static`。构建不会清理目录已有文件。独立运行验证时将 EXE 单独复制到空目录，清除 Qt 插件路径和 `TESSDATA_PREFIX`，将 PATH 限制在 Windows 及 System32，再运行 `--regression-checks`。
+SDK 不在默认目录时，复制 `CMakeUserPresets.json.example` 到 `CMakeUserPresets.json`，在 `local-sdk` 里填写 `SNAPLENS_SDK_ROOT` 或各项路径，命令改用 `local-release`。Qt 也可通过环境变量 `QT_ROOT` 或配置参数 `-DQT_ROOT=...` 指定。切换 SDK 或链接方式时使用新构建目录，详见[配置选项](build-config.md)。上述命令只向 `dist` 复制单个 EXE，未指定发布目录时双静态默认使用 `dist-static`。构建不会清理目录已有文件。独立运行验证时将 EXE 单独复制到空目录，清除 Qt 插件路径和 `TESSDATA_PREFIX`，将 PATH 限制在 Windows 及 System32，再运行 `--regression-checks`。
 
 ## 模块边界
 
@@ -37,15 +36,14 @@ Qt 也可通过环境变量 `QT_ROOT` 或配置参数 `-DQT_ROOT=...` 指定。�
 - 提供 Qt 离屏插件时，`ai_providers`、`translation_paste`、`ocr_paste`、`capture_results`、`capture_menu` 和 `capture_editor` 使用独立进程验证交互。`regression_offscreen` 运行 `-platform offscreen --regression-checks --no-desktop`，覆盖配置、取色、JPEG 互读、本地 OCR、模拟 AI 请求、流式响应、取消及原图确认。报告在 `offscreen/regression/results.txt`。
 - `regression` 还会注册 Windows 热键、抓取真实桌面，检查窗口遮挡、隐藏恢复和截图分发。请在可交互的 Windows 桌面上运行。报告在 `regression/results.txt`。`dialogs` 和 `snapshots` 验证对话框和界面快照，快照目录为 `ui-snapshots`。以上路径均相对构建目录。
 
-在 Windows 的 PowerShell 中可单独运行不需要抓取桌面的测试。下列环境变量只对当前进程及其子进程生效。
+默认测试预设将 Qt 平台和字体目录仅设置在测试进程中，跳过需要实际抓屏的 `regression`。完整桌面回归使用单独的预设。
 
 ```powershell
-$env:QT_QPA_PLATFORM = "offscreen"
-$env:QT_QPA_FONTDIR = "$env:WINDIR/Fonts"
-ctest --test-dir build/release -E '^regression$' --output-on-failure
+ctest --preset release
+ctest --preset desktop
 ```
 
-在新的终端运行完整桌面回归，确保 Qt 使用 Windows 平台插件。测试只向本机模拟接口提交合成内容。线上服务、实体多屏和不同 Windows 版本需分别验证。
+本机发布配置对应 `ctest --preset local-release` 和 `ctest --preset local-desktop`。测试只向本机模拟接口提交合成内容。线上服务、实体多屏和不同 Windows 版本需分别验证。
 
 ## 冲突的准确位置
 
