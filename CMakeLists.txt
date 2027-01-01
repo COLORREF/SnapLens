@@ -30,12 +30,24 @@ add_library(SnapLens::Ocr ALIAS SnapLensOcr)
 target_link_libraries(SnapLensOcr PUBLIC Qt6::Gui PRIVATE SnapLensLogging)
 snaplens_link_ocr(SnapLensOcr)
 
+# 编辑模型和物理像素几何不依赖 QWidget、窗口系统或平台服务。
+set(SNAPLENS_CAPTURE_CORE)
+foreach(unit IN ITEMS editor mark layer_stack rotation_frame text_frame rendering/selection_geometry)
+    list(APPEND SNAPLENS_CAPTURE_CORE
+        "${PROJECT_SOURCE_DIR}/src/capture/${unit}.cpp"
+        "${PROJECT_SOURCE_DIR}/src/capture/${unit}.h")
+endforeach()
+add_library(SnapLensCaptureCore STATIC ${SNAPLENS_CAPTURE_CORE})
+add_library(SnapLens::CaptureCore ALIAS SnapLensCaptureCore)
+target_include_directories(SnapLensCaptureCore PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(SnapLensCaptureCore PUBLIC Qt6::Gui)
+
 file(GLOB SNAPLENS_PLATFORM CONFIGURE_DEPENDS src/platform/*.cpp src/platform/*.h)
 add_library(SnapLensPlatform STATIC ${SNAPLENS_PLATFORM})
 add_library(SnapLens::Platform ALIAS SnapLensPlatform)
 target_link_libraries(SnapLensPlatform PUBLIC Qt6::Gui PRIVATE SnapLensLogging dwmapi user32)
 if(MSVC)
-    foreach(module IN ITEMS SnapLensOcr SnapLensPlatform)
+    foreach(module IN ITEMS SnapLensOcr SnapLensPlatform SnapLensCaptureCore)
         target_compile_options(${module} PRIVATE /utf-8 /W4 /permissive-)
         target_compile_definitions(${module} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     endforeach()
@@ -55,7 +67,7 @@ file(GLOB SNAPLENS_SOURCES CONFIGURE_DEPENDS
 set(SNAPLENS_WIZARD_SOURCES
     "${PROJECT_SOURCE_DIR}/src/ui/setup_wizard.cpp"
     "${PROJECT_SOURCE_DIR}/src/ui/setup_wizard.h")
-list(REMOVE_ITEM SNAPLENS_SOURCES ${SNAPLENS_WIZARD_SOURCES})
+list(REMOVE_ITEM SNAPLENS_SOURCES ${SNAPLENS_CAPTURE_CORE} ${SNAPLENS_WIZARD_SOURCES})
 qt_add_executable(SnapLens WIN32
     ${SNAPLENS_SOURCES}
     src/ocr/ocr_window.cpp src/ocr/ocr_window.h
@@ -69,7 +81,7 @@ qt_add_executable(SnapLens WIN32
 
 include(cmake/SnapLensTarget.cmake)
 snaplens_configure_target(SnapLens)
-target_link_libraries(SnapLens PRIVATE SnapLensLogging SnapLens::Ai SnapLens::Ocr SnapLens::Platform)
+target_link_libraries(SnapLens PRIVATE SnapLensLogging SnapLens::Ai SnapLens::Ocr SnapLens::Platform SnapLens::CaptureCore)
 snaplens_link_qt(SnapLens)
 
 if(SNAPLENS_BUILD_DIAGNOSTICS)
@@ -90,6 +102,9 @@ include(cmake/SnapLensDeploy.cmake)
 snaplens_configure_deploy(SnapLens)
 
 if(SNAPLENS_BUILD_TESTS)
+    add_executable(capture_core_tests tests/capture_core_tests.cpp)
+    target_link_libraries(capture_core_tests PRIVATE SnapLens::CaptureCore)
+    add_test(NAME capture_core COMMAND capture_core_tests)
     add_executable(ai_catalog_tests tests/ai_catalog_tests.cpp src/translate/ai_catalog.cpp)
     target_link_libraries(ai_catalog_tests PRIVATE SnapLens::Ai)
     add_test(NAME ai_catalog COMMAND ai_catalog_tests)
