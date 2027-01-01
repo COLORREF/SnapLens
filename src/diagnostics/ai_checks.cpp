@@ -2,6 +2,9 @@
 #include "settings.h"
 #include "ui/settings/settings_view.h"
 #include "ui/settings/ai_provider_page.h"
+#include "ui/settings/application_settings_pages.h"
+#include "ui/settings/capture_settings_pages.h"
+#include "ui/settings/translation_settings_page.h"
 #include "ui/capture_options.h"
 #include "translate/ai_request_options.h"
 #include "translate/ai_model_selector.h"
@@ -14,8 +17,63 @@
 #include <QTreeWidget>
 #include <QAbstractItemDelegate>
 
+namespace {
+void checkSettingsPages(QStringList& failures)
+{
+    Settings defaults(Settings::defaultsDict());
+    defaults.setPersistenceEnabled(false);
+    Settings sample = defaults;
+    sample.notify_translate_fail = false;
+    sample.log_debug_enabled = false;
+    sample.capture_output = "both";
+    sample.cursor_keyboard_mode = "both";
+    sample.magnifier_zoom = 7.2;
+    sample.zoom_label_bg_alpha = 41;
+    sample.coord_label_text_alpha = 54;
+    sample.color_label_bg_alpha = 69;
+    sample.save_format = "jpg";
+    sample.ai_target_lang = "自定义目标语言";
+    sample.ai_stream_thinking = false;
+
+    GeneralSettingsPage general(sample);
+    CaptureSettingsPage capture(sample);
+    MagnifierSettingsPage magnifier(sample);
+    ColorSettingsPage colors(sample);
+    StorageSettingsPage storage(sample);
+    TranslationSettingsPage translation(sample);
+    Settings draft = defaults;
+    general.collect(draft);
+    capture.collect(draft);
+    magnifier.collect(draft);
+    colors.collect(draft);
+    storage.collect(draft);
+    translation.collect(draft);
+    const auto changes = draft.changesSince(defaults);
+    if (draft.notify_translate_fail || draft.log_debug_enabled || draft.capture_output != "both"
+        || draft.cursor_keyboard_mode != "both" || draft.magnifier_zoom != sample.magnifier_zoom
+        || draft.zoom_label_bg_alpha != 41 || draft.coord_label_text_alpha != 54
+        || draft.color_label_bg_alpha != 69 || draft.save_format != "jpg"
+        || draft.ai_target_lang != sample.ai_target_lang || draft.ai_stream_thinking
+        || !changes.logging || !changes.capture || !changes.translation || changes.ocr || changes.hotkey)
+        failures << "settings pages lost configured values or notified unrelated services";
+
+    // 单页重置复用回填，不应影响其他页的草稿或留下空的必填路径。
+    storage.load(defaults);
+    storage.collect(draft);
+    if (!storage.validationError().isEmpty() || draft.save_dir != defaults.save_dir
+        || draft.save_format != defaults.save_format || draft.capture_output != "both")
+        failures << "storage reset left invalid defaults or changed the capture page";
+    colors.load(defaults);
+    colors.collect(draft);
+    if (draft.coord_label_text_alpha != defaults.coord_label_text_alpha
+        || draft.color_label_bg_alpha != defaults.color_label_bg_alpha || draft.zoom_label_bg_alpha != 41)
+        failures << "resetting color labels changed magnifier label slots";
+}
+}
+
 void checkAiProviders(QStringList& failures)
 {
+    checkSettingsPages(failures);
     auto check = [&](bool ok, const QString& message) { if (!ok) failures << message; };
     QDir().mkpath("regression");
     const auto previousTheme = SnapUi::currentThemeMode();
