@@ -24,7 +24,7 @@ public:
     bool dismissMenu();
     bool handleMenuKey(QKeyEvent* event);
     Capture::EditBar* editBar() const { return m_edit; }
-    bool manuallyPlaced() const { return m_manuallyPlaced; }
+    void showAtSelection(const QRect& area);
 
 signals:
     void actionChosen(Capture::Actions actions);
@@ -46,6 +46,8 @@ private:
     Capture::EditBar* m_edit;
     bool m_moving = false;
     bool m_manuallyPlaced = false;
+    bool m_wasExpanded = false;
+    QRect m_lastSelection;
     QPoint m_offset;
     QPushButton* m_arrow = nullptr;
     QPointer<MenuPanel> m_menu;

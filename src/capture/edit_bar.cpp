@@ -303,7 +303,6 @@ void EditBar::sync(const Editor& editor)
         button->setChecked(button->tool() == m_tool);
         button->showStyle(m_properties != Tool::Select && button->tool() == m_properties, m_current);
     }
-    emit layoutChanged();
 }
 
 } // namespace Capture

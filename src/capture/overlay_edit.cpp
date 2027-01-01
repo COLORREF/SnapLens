@@ -5,7 +5,6 @@
 #include "rendering/annotations.h"
 
 #include <QKeyEvent>
-#include <QLayout>
 #include <QMouseEvent>
 #include <QInputMethod>
 #include <QGuiApplication>
@@ -18,7 +17,6 @@ void SnipOverlay::showToolbar()
     m_toolbar = new SnipToolbar(m_toolbarOpacity, this, m_plan);
     auto* tools = m_toolbar->editBar();
     connect(m_toolbar, &SnipToolbar::actionChosen, this, &SnipOverlay::confirm);
-    connect(tools, &Capture::EditBar::layoutChanged, this, &SnipOverlay::positionToolbar);
     connect(tools, &Capture::EditBar::toolChanged, this, [this, tools] {
         dismissMenu();
         finishText(true);
@@ -62,24 +60,10 @@ void SnipOverlay::showToolbar()
 
 void SnipOverlay::positionToolbar()
 {
-    if (!m_toolbar || m_state != Selected) return;
-    auto* bar = m_toolbar;
-    bar->show();
-    bar->layout()->activate();
-    bar->resize(bar->sizeHint());
+    if (m_state != Selected) return;
     const auto crop = selectionPixels();
     const auto area = QRectF(QPointF(crop.topLeft()) / dpr(), QSizeF(crop.size()) / dpr()).toAlignedRect();
-    const int right = qMax(4, width() - bar->width() - 4);
-    const int bottom = qMax(4, height() - bar->height() - 4);
-    QPoint pos = bar->pos();
-    if (!bar->manuallyPlaced()) {
-        pos = QPoint(area.right() - bar->width() + 1, area.bottom() + 10);
-        if (pos.y() > bottom) pos.setY(area.top() - bar->height() - 10);
-        if (pos.y() < 4) pos.setY(area.bottom() - bar->height() - 8);
-    }
-    bar->move(qBound(4, pos.x(), right), qBound(4, pos.y(), bottom));
-    bar->raise();
-    bar->editBar()->positionStyle(area);
+    m_toolbar->showAtSelection(area);
 }
 
 void SnipOverlay::syncEditor()
@@ -87,6 +71,7 @@ void SnipOverlay::syncEditor()
     if (!m_toolbar) return;
     syncText();
     m_toolbar->editBar()->sync(m_editor);
+    positionToolbar();
     updateEditCursor();
     update();
 }

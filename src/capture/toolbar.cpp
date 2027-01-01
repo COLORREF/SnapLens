@@ -267,6 +267,30 @@ SnipToolbar::SnipToolbar(double opacity, QWidget* parent, Capture::Plan plan)
     layout->addWidget(makeButton(ElaIconType::Xmark, Action::Cancel, "取消截图（Esc）"));
 }
 
+void SnipToolbar::showAtSelection(const QRect& area)
+{
+    // 颜色、字号等内容变化不影响布局。拖动标注期间工具栏会隐藏，松手时仍需恢复。
+    const bool expanded = m_edit->expanded();
+    if (!isHidden() && m_lastSelection == area && m_wasExpanded == expanded) return;
+    m_lastSelection = area;
+    m_wasExpanded = expanded;
+
+    show();
+    layout()->activate();
+    resize(sizeHint());
+    const int right = qMax(4, parentWidget()->width() - width() - 4);
+    const int bottom = qMax(4, parentWidget()->height() - height() - 4);
+    QPoint target = pos();
+    if (!m_manuallyPlaced) {
+        target = QPoint(area.right() - width() + 1, area.bottom() + 10);
+        if (target.y() > bottom) target.setY(area.top() - height() - 10);
+        if (target.y() < 4) target.setY(area.bottom() - height() - 8);
+    }
+    move(qBound(4, target.x(), right), qBound(4, target.y(), bottom));
+    raise();
+    m_edit->positionStyle(area);
+}
+
 void SnipToolbar::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() != Qt::LeftButton || !parentWidget()) return;

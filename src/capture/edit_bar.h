@@ -47,7 +47,6 @@ signals:
     void watermarkRemoved();
     void watermarkCancelled();
     void command(Command command);
-    void layoutChanged();
 
 private:
     class Button;
