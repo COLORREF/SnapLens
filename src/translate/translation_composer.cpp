@@ -467,13 +467,21 @@ void TranslationComposer::refreshSettings()
         m_preferImage = m_settings->ai_prefer_image;
         m_route->setCurrentIndex(m_allowed && m_preferImage ? 1 : 0);
     }
-    if (!sendsImage()) {
-        for (auto* picture : m_pictures)
-            if (picture->missingPacks && picture->ocr->document()->isEmpty()) queueRecognition(picture);
-        if (recognizing()) {
-            emit draftChanged();
-            runNext();
-        }
+    retryMissingLanguagePacks();
+}
+
+void TranslationComposer::retryMissingLanguagePacks()
+{
+    if (m_busy || sendsImage()) return;
+    bool queued = false;
+    for (auto* picture : m_pictures) {
+        if (!picture->missingPacks || !picture->ocr->document()->isEmpty()) continue;
+        queueRecognition(picture);
+        queued |= picture->pending;
+    }
+    if (queued) {
+        emit draftChanged();
+        runNext();
     }
 }
 

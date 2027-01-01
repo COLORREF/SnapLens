@@ -30,6 +30,7 @@ public:
     void setRecipient(const QString& destination, bool unknown);
     void setPromptEdited(bool edited);
     void refreshSettings();
+    void retryMissingLanguagePacks();
     void clear();
 
 signals:
