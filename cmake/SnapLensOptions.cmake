@@ -1,5 +1,11 @@
 # 构建入口的可覆盖路径和链接模式。更换 Qt 安装时请使用新的构建目录，
 # 避免 CMake 缓存中的 Qt6_DIR 继续指向旧版本。
+option(SNAPLENS_BUILD_DIAGNOSTICS "在应用中包含功能回归、界面自检和快照命令" ON)
+option(SNAPLENS_BUILD_TESTS "构建单元测试并注册应用回归测试" OFF)
+if(SNAPLENS_BUILD_TESTS AND NOT SNAPLENS_BUILD_DIAGNOSTICS)
+    message(FATAL_ERROR "应用回归测试需要自检命令。请设置 SNAPLENS_BUILD_DIAGNOSTICS=ON，或关闭 SNAPLENS_BUILD_TESTS。")
+endif()
+
 set(SNAPLENS_QT_LINKAGE "STATIC" CACHE STRING "Qt 链接方式：STATIC 或 SHARED")
 set_property(CACHE SNAPLENS_QT_LINKAGE PROPERTY STRINGS STATIC SHARED)
 set(SNAPLENS_OCR_LINKAGE "STATIC" CACHE STRING "Tesseract/Leptonica 链接方式：STATIC 或 SHARED")

@@ -1,12 +1,15 @@
 #include "application.h"
-#include "diagnostics/regression_checks.h"
-#include "diagnostics/visual_checks.h"
 #include "log/log_manager.h"
 #include "ui/theme/theme.h"
 #include "ui/styles/application_style.h"
 #include "ui/ela_widgets.h"
-#include <QDir>
 #include <QScreen>
+
+#ifdef SNAPLENS_BUILD_DIAGNOSTICS
+#include "diagnostics/regression_checks.h"
+#include "diagnostics/visual_checks.h"
+#include <QDir>
+#endif
 
 /** @brief 初始化日志、Qt 与主题，然后分派诊断模式或常规应用流程。 */
 int main(int argc, char *argv[])
@@ -15,12 +18,14 @@ int main(int argc, char *argv[])
     QApplication::setOrganizationName("SnapLens");
 
     LogOptions logOptions;
+#ifdef SNAPLENS_BUILD_DIAGNOSTICS
     for (int i = 1; i < argc; ++i) {
         if (QString::fromLocal8Bit(argv[i]) == "--regression-checks") {
             logOptions.filePath = QDir::current().filePath("regression-trace.log");
             logOptions.truncate = true;
         }
     }
+#endif
     // 在 QApplication 之前初始化、在其析构之后关闭，覆盖启动与退出诊断。
     LogSession logSession(logOptions);
     qInfo("startup: QApplication");
@@ -49,9 +54,10 @@ int main(int argc, char *argv[])
     }
     app.setQuitOnLastWindowClosed(false);
 
+#ifdef SNAPLENS_BUILD_DIAGNOSTICS
     if (app.arguments().contains("--regression-checks")) return runRegressionChecks(app);
-
     if (const auto result = runUiChecks(app)) return *result;
+#endif
 
     AppController controller(&app);
     return app.exec();
