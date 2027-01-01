@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "configurePresets": [
+    {
+      "name": "local-sdk",
+      "hidden": true,
+      "description": "Qt 和 OCR 可分别设为 STATIC 或 SHARED。路径留空时按 SDK 根目录查找，最后五项只用于动态 OCR。",
+      "cacheVariables": {
+        "SNAPLENS_QT_LINKAGE": "STATIC",
+        "SNAPLENS_OCR_LINKAGE": "STATIC",
+        "SNAPLENS_SDK_ROOT": "${sourceDir}/sdk",
+        "QT_ROOT": "",
+        "TESSERACT_SDK_DIR": "",
+        "ELA_WIDGETTOOLS_DIR": "",
+        "SNAPLENS_SPDLOG_DIR": "",
+        "SNAPLENS_TESSERACT_IMPORT_LIB": "",
+        "SNAPLENS_LEPTONICA_IMPORT_LIB": "",
+        "SNAPLENS_TESSERACT_DLL": "",
+        "SNAPLENS_LEPTONICA_DLL": "",
+        "SNAPLENS_OCR_DLL_DIR": ""
+      }
+    },
+    {
+      "name": "local-dev",
+      "displayName": "本机开发 · 带调试符号",
+      "inherits": ["local-sdk", "dev"]
+    },
+    {
+      "name": "local-release",
+      "displayName": "本机发布 · Release",
+      "inherits": ["local-sdk", "release"]
+    }
+  ],
+  "buildPresets": [
+    { "name": "local-dev", "inherits": "dev", "configurePreset": "local-dev" },
+    { "name": "local-release", "inherits": "release", "configurePreset": "local-release" }
+  ],
+  "testPresets": [
+    { "name": "local-dev", "inherits": "dev", "configurePreset": "local-dev" },
+    { "name": "local-release", "inherits": "release", "configurePreset": "local-release" },
+    { "name": "local-desktop", "inherits": "desktop", "configurePreset": "local-release" }
+  ]
+}

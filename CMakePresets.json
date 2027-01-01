@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "cmakeMinimumRequired": { "major": 3, "minor": 20, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "windows-x64",
+      "hidden": true,
+      "generator": "Ninja",
+      "architecture": { "value": "x64", "strategy": "external" },
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true,
+        "SNAPLENS_PREPARE_ASSETS": false,
+        "SNAPLENS_BUILD_DIAGNOSTICS": true,
+        "SNAPLENS_BUILD_TESTS": true
+      }
+    },
+    {
+      "name": "dev",
+      "displayName": "开发 · Windows x64 · 带调试符号",
+      "inherits": "windows-x64",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "SNAPLENS_DIST_DIR": "${sourceDir}/build/${presetName}/package"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "发布 · Windows x64 · Release",
+      "inherits": "windows-x64",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "SNAPLENS_DIST_DIR": "${sourceDir}/dist"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "release", "configurePreset": "release" }
+  ],
+  "testPresets": [
+    {
+      "name": "test-base",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "offscreen",
+      "hidden": true,
+      "inherits": "test-base",
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen",
+        "QT_QPA_FONTDIR": "$penv{WINDIR}/Fonts"
+      },
+      "filter": { "exclude": { "name": "^regression$" } }
+    },
+    { "name": "dev", "inherits": "offscreen", "configurePreset": "dev" },
+    { "name": "release", "inherits": "offscreen", "configurePreset": "release" },
+    {
+      "name": "desktop",
+      "displayName": "完整回归 · 需要可交互的 Windows 桌面",
+      "inherits": "test-base",
+      "configurePreset": "release",
+      "environment": { "QT_QPA_PLATFORM": "windows" }
+    }
+  ]
+}
