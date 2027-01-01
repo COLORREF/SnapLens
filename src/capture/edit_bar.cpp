@@ -285,16 +285,19 @@ void EditBar::apply(Style style)
 
 void EditBar::sync(const Editor& editor)
 {
+    const auto* selected = editor.selected();
     m_undo->setEnabled(editor.canUndo());
     m_redo->setEnabled(editor.canRedo());
-    m_delete->setEnabled(editor.selected());
+    m_delete->setEnabled(selected);
     if (const auto* value = editor.watermark()) m_watermark = *value;
     else m_watermark.reset();
     m_clear->setEnabled(!editor.marks().isEmpty() || m_watermark.has_value());
     const int opacity = editor.highlightOpacity();
     if (opacity >= 0) m_styles[int(Tool::Highlight)].size = opacity;
-    m_properties = editor.selected() ? editor.selected()->tool : m_tool;
-    m_current = editor.selected() ? editor.selected()->style : style();
+    m_properties = selected ? selected->tool : m_tool;
+    m_current = selected ? selected->style : style();
+    // 单个亮区只记录形状。样式面板中的不透明度始终取自当前图层栈。
+    if (m_properties == Tool::Highlight && opacity >= 0) m_current.size = opacity;
     syncEffect(m_properties);
     for (auto* button : m_tools) {
         button->setChecked(button->tool() == m_tool);
