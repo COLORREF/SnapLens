@@ -12,7 +12,7 @@ class CaptureOptions : public QObject
 public:
     CaptureOptions(Settings* settings, QObject* parent);
     QAction* hideAction() const { return m_hide; }
-    QString shortcut() const;
+    const QString& shortcut() const { return m_shortcut; }
     void refresh();
 
 signals:
@@ -21,4 +21,5 @@ signals:
 private:
     Settings* m_settings;
     QAction* m_hide;
+    QString m_shortcut;
 };

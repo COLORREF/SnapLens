@@ -11,6 +11,7 @@ using namespace SnapUi;
 CaptureOptions::CaptureOptions(Settings* settings, QObject* parent)
     : QObject(parent), m_settings(settings), m_hide(new QAction("截图时隐藏主窗口和结果窗口", this))
 {
+    m_shortcut = hotkeyText(settings->hotkey);
     m_hide->setObjectName("hideMainOnCapture");
     m_hide->setCheckable(true);
     m_hide->setChecked(settings->hide_main_on_capture);
@@ -26,13 +27,12 @@ CaptureOptions::CaptureOptions(Settings* settings, QObject* parent)
     });
 }
 
-QString CaptureOptions::shortcut() const
-{
-    return hotkeyText(m_settings->hotkey);
-}
-
 void CaptureOptions::refresh()
 {
+    // 菜单项也能即时修改。按上次展示的值同步，不能只比较设置表单保存前后的字段。
+    const auto key = hotkeyText(m_settings->hotkey);
+    if (m_shortcut == key && m_hide->isChecked() == m_settings->hide_main_on_capture) return;
+    m_shortcut = key;
     m_hide->setChecked(m_settings->hide_main_on_capture);
     emit changed();
 }

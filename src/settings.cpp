@@ -172,9 +172,6 @@ SettingsChanges Settings::changesSince(const Settings& previous) const
 {
     SettingsChanges changed;
     changed.hotkey = hotkey != previous.hotkey;
-    changed.capture = changed.hotkey || hide_main_on_capture != previous.hide_main_on_capture
-        || capture_output != previous.capture_output || ocr_capture_output != previous.ocr_capture_output
-        || translation_capture_output != previous.translation_capture_output;
     changed.startup = app_mode != previous.app_mode;
     changed.logging = log_debug_enabled != previous.log_debug_enabled || log_info_enabled != previous.log_info_enabled
         || log_warning_enabled != previous.log_warning_enabled || log_error_enabled != previous.log_error_enabled;

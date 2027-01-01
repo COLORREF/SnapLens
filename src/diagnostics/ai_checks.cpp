@@ -54,7 +54,7 @@ void checkSettingsPages(QStringList& failures)
         || draft.zoom_label_bg_alpha != 41 || draft.coord_label_text_alpha != 54
         || draft.color_label_bg_alpha != 69 || draft.save_format != "jpg"
         || draft.ai_target_lang != sample.ai_target_lang || draft.ai_stream_thinking
-        || !changes.logging || !changes.capture || !changes.translation || changes.ocr || changes.hotkey)
+        || !changes.logging || !changes.translation || changes.ocr || changes.hotkey)
         failures << "settings pages lost configured values or notified unrelated services";
 
     // 单页重置复用回填，不应影响其他页的草稿或留下空的必填路径。

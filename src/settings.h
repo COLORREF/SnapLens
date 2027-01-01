@@ -291,7 +291,6 @@ inline const QVector<SettingDef> SETTING_DEFS = {
 // 首次启动需要应用全部配置。之后只刷新实际依赖这些字段的运行中服务。
 struct SettingsChanges {
     bool hotkey = true;
-    bool capture = true; // 截图入口的提示、菜单和默认操作
     bool startup = true;
     bool logging = true;
     bool translation = true;
