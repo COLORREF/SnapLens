@@ -1,58 +1,13 @@
 #include "settings_view.h"
 #include "ai_provider_page.h"
-#include "ui/widgets/color_picker.h"
-#include "ui/snapkit.h"
-#include "settings.h"
+#include "application_settings_pages.h"
+#include "capture_settings_pages.h"
+#include "translation_settings_page.h"
 #include "notify/notify_manager.h"
-#include "ocr_lang_manager.h"
-#include "ocr/language_packs.h"
-#include "translate/model_capabilities.h"
-
-#include <QComboBox>
-#include <QCoreApplication>
-#include <QSignalBlocker>
-#include <utility>
-#include <QFileDialog>
-#include <QHBoxLayout>
-#include <QKeySequenceEdit>
-#include <QLineEdit>
-#include <QPlainTextEdit>
-#include <QPushButton>
 #include <QStackedWidget>
-#include <QVBoxLayout>
-#include <QDir>
+#include <utility>
 
 using namespace SnapUi;
-
-// ============================================================================
-// 局部辅助
-// ============================================================================
-
-namespace {
-
-SnapUi::TextLabel* makeNoteLabel(const QString& text, QWidget* parent)
-{
-    auto* label = new SnapUi::TextLabel(text, parent);
-    label->setTextPixelSize(12);
-    label->setWordWrap(true);
-    makeSecondaryText(label);
-    return label;
-}
-
-/// ElaToggleSwitch 程序化赋值：静默设置，避免把「回填/重置」误当成用户操作。
-void setToggle(ElaToggleSwitch* toggle, bool value)
-{
-    if (!toggle) return;
-    const bool blocked = toggle->blockSignals(true);
-    toggle->setIsToggled(value);
-    toggle->blockSignals(blocked);
-}
-
-} // namespace
-
-// ============================================================================
-// SettingsView — 外壳
-// ============================================================================
 
 SettingsView::SettingsView(Settings* settings, NotifyManager* notifyManager, QWidget* parent)
     : QWidget(parent)
@@ -60,8 +15,6 @@ SettingsView::SettingsView(Settings* settings, NotifyManager* notifyManager, QWi
     , m_notifyManager(notifyManager)
 {
     buildUi();
-    buildResetTable();
-    loadFromSettings();
 }
 
 void SettingsView::buildUi()
@@ -84,8 +37,7 @@ void SettingsView::buildUi()
         "管理应用偏好、共享服务与各工具的专属设置；修改在点击「保存设置」后生效。", head));
     root->addWidget(head);
 
-    m_body = buildBody();
-    root->addWidget(m_body, 1);
+    root->addWidget(buildBody(), 1);
 
     root->addWidget(separator(Qt::Horizontal, this));
 
@@ -110,18 +62,6 @@ void SettingsView::buildUi()
     actions->addWidget(revertBtn);
     actions->addWidget(saveBtn);
     root->addWidget(footer);
-
-    // 标题栏的主题按钮会绕过 applyThemeMode 直接改 ElaTheme，
-    // 这里订阅广播，保持「主题」下拉与实际外观一致。
-    connect(ThemeNotifier::instance(), &ThemeNotifier::themeModeChanged, this,
-            [this](ThemeMode mode) {
-                if (!m_themeCombo) return;
-                const int idx = m_themeCombo->findData(themeModeToString(mode));
-                if (idx < 0 || idx == m_themeCombo->currentIndex()) return;
-                const bool blocked = m_themeCombo->blockSignals(true);
-                m_themeCombo->setCurrentIndex(idx);
-                m_themeCombo->blockSignals(blocked);
-            });
 }
 
 QWidget* SettingsView::buildBody()
@@ -146,40 +86,58 @@ QWidget* SettingsView::buildBody()
     sidebarLayout->addWidget(m_nav);
     m_stack = new QStackedWidget(body);
 
-    struct PageDef {
-        const char* id;
-        const char* group;
-        const char* label;
-        std::function<QWidget*()> build;
-    };
-    const QList<PageDef> pages = {
-        {"general", "应用", "常规", [this] { return buildGeneralTab(); }},
-        {"storage", "应用", "存储", [this] { return buildStorageTab(); }},
-        {"ai", "共享服务", "AI 服务", [this] { return buildAiSettingsTab(); }},
-        {"ocr", "共享服务", "OCR 识别", [this] { return buildOcrTab(); }},
-        {"screenshot", "截图", "操作", [this] { return buildScreenshotTab(); }},
-        {"magnifier", "截图", "放大镜", [this] { return buildMagnifierTab(); }},
-        {"labels", "截图", "坐标与颜色", [this] { return buildLabelsTab(); }},
-        {"translate", "翻译", "翻译偏好", [this] { return buildTranslateTab(); }},
-    };
+    const auto& s = *m_settings;
+    m_general = new GeneralSettingsPage(s);
+    m_storage = new StorageSettingsPage(s);
+    m_aiProviders = new AiProviderPage(s.ai, m_notifyManager);
+    m_aiProviders->loadCatalog(s.ai);
+    m_aiProviders->setStreaming(s.ai_stream_thinking);
+    m_ocr = new OcrSettingsPage(s, m_notifyManager);
+    m_capture = new CaptureSettingsPage(s);
+    m_magnifier = new MagnifierSettingsPage(s);
+    m_colors = new ColorSettingsPage(s);
+    m_translation = new TranslationSettingsPage(s);
+
+    // 单页重置复用各页的回填逻辑，只改变草稿，保存时统一提交。
     QMap<QString, QString> groups;
-    for (const auto& def : pages) {
-        const QString group = QString::fromUtf8(def.group);
-        QString groupKey = groups.value(group);
+    const auto add = [this, &groups](SettingsPage* page, const QString& id, const QString& group,
+                                    const QString& label, const QString& scope,
+                                    std::function<void(const Settings&)> reset) {
+        auto groupKey = groups.value(group);
         if (groupKey.isEmpty()) {
             m_nav->addExpanderNode(group, groupKey);
             groups.insert(group, groupKey);
         }
-        auto* page = def.build();
-        const int index = m_stack->addWidget(page);
-        m_nav->addPageNode(QString::fromUtf8(def.label), page, groupKey);
+        appendPageReset(page, scope, std::move(reset));
+        m_categories.insert(id, m_stack->addWidget(page));
+        m_nav->addPageNode(label, page, groupKey);
         m_navPages.append(page->property("ElaPageKey").toString());
         m_navGroups.append(groupKey);
-        m_categories.insert(QString::fromUtf8(def.id), index);
-    }
+    };
+    add(m_general, "general", "应用", "常规", "常规页面",
+        [this](const Settings& d) { m_general->load(d, true); });
+    add(m_storage, "storage", "应用", "存储", "存储页面",
+        [this](const Settings& d) { m_storage->load(d); });
+    add(m_aiProviders, "ai", "共享服务", "AI 服务", "AI 服务（含所有供应商和密钥）",
+        [this](const Settings& d) {
+            m_aiProviders->loadCatalog(d.ai, true);
+            m_translation->clearDefaultModels();
+        });
+    add(m_ocr, "ocr", "共享服务", "OCR 识别", "OCR 识别页面",
+        [this](const Settings& d) { m_ocr->load(d); });
+    add(m_capture, "screenshot", "截图", "操作", "截图页面",
+        [this](const Settings& d) { m_capture->load(d); });
+    add(m_magnifier, "magnifier", "截图", "放大镜", "放大镜页面",
+        [this](const Settings& d) { m_magnifier->load(d); });
+    add(m_colors, "labels", "截图", "坐标与颜色", "坐标与颜色页面",
+        [this](const Settings& d) { m_colors->load(d); });
+    add(m_translation, "translate", "翻译", "翻译偏好", "翻译页面",
+        [this](const Settings& d) { m_translation->load(d, m_aiProviders->collect()); });
+
+    connect(m_translation, &TranslationSettingsPage::streamingChanged, m_aiProviders, &AiProviderPage::setStreaming);
     connect(m_stack, &QStackedWidget::currentChanged, this, [this](int index) {
         if (index == m_categories.value("translate"))
-            refreshDefaultModels(m_aiProviders->collect());
+            m_translation->refreshDefaultModels(m_aiProviders->collect());
     });
     for (const auto& key : groups) m_nav->expandNode(key);
     connect(m_nav, &ElaNavigationBar::navigationNodeClicked, this,
@@ -221,10 +179,10 @@ QWidget* SettingsView::buildBody()
 void SettingsView::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
-    syncWindowPreferences();
+    m_general->syncWindowPreferences(*m_settings);
     m_aiProviders->syncTranslationChoices();
     if (m_stack->currentIndex() == m_categories.value("translate"))
-        refreshDefaultModels(m_aiProviders->collect());
+        m_translation->refreshDefaultModels(m_aiProviders->collect());
 }
 
 void SettingsView::selectPage(int index)
@@ -242,972 +200,80 @@ void SettingsView::selectCategory(const QString& id)
 }
 int SettingsView::pageCount() const { return m_stack->count(); }
 
-// ============================================================================
-// 页面装配辅助
-// ============================================================================
-
-void SettingsView::appendPageReset(SettingsPage* page, const QString& tabId,
-                                   const QString& tabLabel)
+void SettingsView::appendPageReset(SettingsPage* page, const QString& scope,
+                                   std::function<void(const Settings&)> reset)
 {
     page->addSection("重置");
     auto* host = new QWidget(page);
     auto* layout = new QHBoxLayout(host);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(makeNoteLabel(
-        QStringLiteral("把本页的全部选项恢复为默认值（其他页面不受影响）。"), host));
+    auto* note = new TextLabel("把本页的全部选项恢复为默认值（其他页面不受影响）。", host);
+    note->setTextPixelSize(12);
+    note->setWordWrap(true);
+    makeSecondaryText(note);
+    layout->addWidget(note);
     layout->addStretch();
     auto* button = secondaryButton("恢复本页默认", host);
     layout->addWidget(button);
-    connect(button, &QPushButton::clicked, this,
-            [this, tabId, tabLabel] { resetTab(tabId, tabLabel); });
+    connect(button, &QPushButton::clicked, this, [this, scope, reset = std::move(reset)] {
+        if (confirmReset(scope)) reset(Settings(Settings::defaultsDict()));
+    });
     page->addBlock(host);
 }
 
-SettingsCard* SettingsView::colorRow(SettingsPage* page, const QString& title,
-                                     const QString& desc, const QString& hex,
-                                     ColorPickerButton** out)
-{
-    auto* picker = new ColorPickerButton(hex, page);
-    auto* card = row(title, desc, picker, page);
-    page->addBlock(card);
-    if (out) *out = picker;
-    return card;
-}
-
-// ============================================================================
-// 页面：截图
-// ============================================================================
-
-void SettingsView::loadCaptureOutputs(const Settings& s)
-{
-    m_captureOutput->setCurrentIndex(m_captureOutput->findData(s.capture_output));
-    m_ocrCaptureOutput->setCurrentIndex(m_ocrCaptureOutput->findData(s.ocr_capture_output));
-    m_translationCaptureOutput->setCurrentIndex(m_translationCaptureOutput->findData(s.translation_capture_output));
-}
-
-QWidget* SettingsView::buildScreenshotTab()
-{
-    auto* page = new SettingsPage("截图", "设置截图快捷键、确认操作和辅助线。");
-
-    page->addSection("快捷键与工具条");
-    m_hotkeyEdit = new ShortcutEdit(m_settings->hotkey, page);
-    page->addBlock(row("截图快捷键", "任意程序前台时均可触发", m_hotkeyEdit, page));
-    page->addBlock(sliderRow("工具条不透明度", "浮动工具条的不透明度",
-                             m_settings->toolbar_opacity, 1, 100, "%",
-                             &m_toolbarOpacity, page));
-
-    page->addSection("确认截图后", "点击主按钮、按回车或双击选区时生效。下拉菜单可临时改选，文件位置和格式在「存储」中设置。");
-    page->addBlock(comboRowData("普通截图", "从桌面、其他应用或托盘截图时执行",
-        {{"复制到剪贴板", "copy"}, {"保存到文件", "save"}, {"复制并保存", "both"}},
-        0, &m_captureOutput, page, ElaIconType::CameraViewfinder));
-    auto pageOutputs = [](const QString& only) -> QList<QPair<QString, QVariant>> {
-        return {{only, "none"}, {"跟随普通截图", "inherit"}, {"同时复制", "copy"},
-                {"同时保存", "save"}, {"同时复制并保存", "both"}};
-    };
-    page->addBlock(comboRowData("OCR 识别页", "在本页识别，可额外复制或保存截图",
-        pageOutputs("仅在本页识别"), 0, &m_ocrCaptureOutput, page, ElaIconType::Text));
-    page->addBlock(comboRowData("AI 翻译页", "插入当前草稿，可额外复制或保存截图",
-        pageOutputs("仅插入草稿"), 0, &m_translationCaptureOutput, page, ElaIconType::Language));
-    m_captureOutput->setObjectName("captureOutput");
-    m_ocrCaptureOutput->setObjectName("ocrCaptureOutput");
-    m_translationCaptureOutput->setObjectName("translationCaptureOutput");
-    loadCaptureOutputs(*m_settings);
-
-    page->addSection("全屏十字准星", "拖动截图时贯穿整屏的辅助线，用于对齐。");
-    auto* crosshairSwitch = toggleRow("显示全屏十字线", "关闭后只显示鼠标",
-                                      m_settings->crosshair_enabled,
-                                      &m_crosshairEnabled, page);
-    page->addBlock(crosshairSwitch);
-
-    // 控制项先于从属项，显隐切换时保持从上到下的依赖顺序。
-    auto* invertCard = toggleRow("反色十字线",
-                                 "用差值混合绘制，深浅背景都清晰",
-                                 m_settings->crosshair_invert, &m_crosshairInvert, page);
-    page->addBlock(invertCard);
-
-    auto* crosshairColorCard = colorRow(page, "十字线颜色", "深色背景下建议用亮色",
-                                        m_settings->crosshair_color, &m_crosshairColor);
-    auto* alphaCard = sliderRow("不透明度", "越低越不遮挡画面",
-                                m_settings->crosshair_alpha, 10, 100, "%",
-                                &m_crosshairAlpha, page);
-    page->addBlock(alphaCard);
-    auto* thicknessCard = sliderRow("线条粗细", "线条宽度（物理像素）",
-                                    m_settings->crosshair_thickness, 1, 10, " px",
-                                    &m_crosshairThickness, page);
-    page->addBlock(thicknessCard);
-
-    m_screenshotCrosshairRows = {crosshairColorCard, alphaCard, thicknessCard, invertCard};
-    m_screenshotCrosshairColorRows = {crosshairColorCard, alphaCard};
-    connect(m_crosshairEnabled, &ElaToggleSwitch::toggled, this,
-            [this](bool) { refreshScreenshotPage(); });
-    connect(m_crosshairInvert, &ElaToggleSwitch::toggled, this,
-            [this](bool) { refreshScreenshotPage(); });
-    refreshScreenshotPage();
-
-    page->addSection("鼠标光标");
-    page->addBlock(toggleRow("键盘微调准星", "每次按下移动 1 个屏幕物理像素，长按不连发",
-        m_settings->cursor_keyboard_enabled, &m_cursorKeyboardEnabled, page));
-    page->addBlock(comboRow("准星移动按键", "不按住 Ctrl、Shift 或 Alt 时生效",
-        {"方向键", "WASD", "方向键和 WASD"},
-        m_settings->cursor_keyboard_mode == "wasd" ? 1 : m_settings->cursor_keyboard_mode == "both" ? 2 : 0,
-        &m_cursorKeyboardMode, page));
-    m_cursorKeyboardEnabled->setObjectName("cursorKeyboardEnabled");
-    m_cursorKeyboardMode->setObjectName("cursorKeyboardMode");
-    m_cursorKeyboardMode->setEnabled(m_settings->cursor_keyboard_enabled);
-    connect(m_cursorKeyboardEnabled, &ElaToggleSwitch::toggled, this,
-        [this](bool enabled) { m_cursorKeyboardMode->setEnabled(enabled); });
-    page->addBlock(toggleRow("使用系统十字光标",
-                             "关闭后截图时隐藏光标，仅由十字准星定位",
-                             m_settings->cursor_enabled, &m_cursorEnabled, page));
-
-    appendPageReset(page, "screenshot", "截图页面");
-    return page;
-}
-
-// ============================================================================
-// 页面：放大镜
-// ============================================================================
-
-QWidget* SettingsView::buildMagnifierTab()
-{
-    auto* page = new SettingsPage("放大镜", "截图时跟随光标的像素级放大镜。");
-    QList<QWidget*> rows;   // 总开关关闭时隐藏从属卡片与分区标题。
-
-    page->addSection("基本");
-    auto* enableCard = toggleRow("启用像素放大镜",
-                                 "关闭后在光标旁改为显示坐标与色值标签",
-                                 m_settings->magnifier_enabled, &m_magnifierEnabled, page);
-    page->addBlock(enableCard);
-
-    auto* wheelZoomCard = toggleRow("允许滚轮实时调节倍率",
-                                    "截图过程中滚动滚轮即可缩放放大镜",
-                                    m_settings->magnifier_wheel_zoom, &m_magnifierWheelZoom, page);
-    page->addBlock(wheelZoomCard);
-    rows << wheelZoomCard;
-
-    auto* defaultZoomCard = decimalSliderRow(
-        "默认放大倍率", "开启滚轮调节时使用的初始倍率",
-        m_settings->magnifier_zoom, 4.0, 20.0, 1, "×", &m_magnifierZoom, page);
-    page->addBlock(defaultZoomCard);
-    rows << defaultZoomCard;
-
-    auto* fixedZoomCard = decimalSliderRow(
-        "固定放大镜倍率", "滚轮调节关闭时使用的倍率",
-        m_settings->magnifier_fixed_zoom, 4.0, 20.0, 1, "×", &m_magnifierFixedZoom, page);
-    page->addBlock(fixedZoomCard);
-    rows << fixedZoomCard;
-
-    auto* sizeCard = sliderRow("源区域半径",
-                               "从光标处向四周取样的像素范围；半径越大视野越广、倍率越低",
-                               m_settings->magnifier_size, 5, 30, " px",
-                               &m_magnifierSize, page);
-    page->addBlock(sizeCard);
-    rows << sizeCard;
-
-    rows << page->addSection("放大镜十字线", "标记放大区域正中心的像素。");
-    auto* magCrossInvertCard = toggleRow("反色十字线", {},
-                                         m_settings->magnifier_cross_invert,
-                                         &m_magCrossInvert, page);
-    page->addBlock(magCrossInvertCard);
-    auto* magCrossColorCard = colorRow(page, "十字线颜色", {},
-                                       m_settings->magnifier_cross_color, &m_magCrossColor);
-    auto* magCrossAlphaCard = sliderRow("不透明度", {},
-                                        m_settings->magnifier_cross_alpha, 30, 100, "%",
-                                        &m_magCrossAlpha, page);
-    page->addBlock(magCrossAlphaCard);
-    auto* magCrossThicknessCard = sliderRow("线条粗细", {},
-                                            m_settings->magnifier_cross_thickness, 1, 10, " px",
-                                            &m_magCrossThickness, page);
-    page->addBlock(magCrossThicknessCard);
-    m_magCrossColorRows = {magCrossColorCard, magCrossAlphaCard};
-    rows << magCrossColorCard << magCrossAlphaCard << magCrossThicknessCard << magCrossInvertCard;
-
-    rows << page->addSection("像素网格", "在放大镜上覆盖网格线，便于逐像素取色。");
-    auto* gridCard = toggleRow("绘制像素网格线", {},
-                               m_settings->grid_enabled, &m_gridEnabled, page);
-    page->addBlock(gridCard);
-    auto* gridColorCard = colorRow(page, "网格线颜色", {},
-                                   m_settings->grid_color, &m_gridColor);
-    auto* gridAlphaCard = sliderRow("网格线不透明度", {},
-                                    m_settings->grid_alpha, 1, 100, "%",
-                                    &m_gridAlpha, page);
-    page->addBlock(gridAlphaCard);
-    m_gridRows = {gridColorCard, gridAlphaCard};
-    rows << gridCard << gridColorCard << gridAlphaCard;
-
-    rows << page->addSection("屏幕边缘策略", "光标贴近屏幕边缘时如何填充放大镜。");
-    auto* edgeModeCard = comboRow("边缘处理", "裁剪：只显示屏幕内区域；填充：保持固定大小并补色",
-                                 {"裁剪到屏幕边缘", "保持固定大小（填充边缘）"},
-                                 m_settings->edge_mode == "crop" ? 0 : 1,
-                                 &m_edgeModeCombo, page);
-    page->addBlock(edgeModeCard);
-    rows << edgeModeCard;
-    auto* edgeColorCard = colorRow(page, "填充颜色", "边缘填充时使用的底色",
-                                   m_settings->edge_color, &m_edgeColor);
-    m_edgeColorRows = {edgeColorCard};
-    rows << edgeColorCard;
-
-    rows << page->addSection("倍率标签", "显示当前放大倍率的提示气泡。");
-    auto* zoomLabelCard = toggleRow("显示放大倍率标签", {},
-                                    m_settings->zoom_label_enabled,
-                                    &m_zoomLabelEnabled, page);
-    page->addBlock(zoomLabelCard);
-    auto* zlTextColorCard = colorRow(page, "文本颜色", {},
-                                     m_settings->zoom_label_text_color, &m_zoomLabelTextColor);
-    auto* zlTextAlphaCard = sliderRow("文本不透明度", {},
-                                      m_settings->zoom_label_text_alpha, 10, 100, "%",
-                                      &m_zoomLabelTextAlpha, page);
-    page->addBlock(zlTextAlphaCard);
-    auto* zlBgColorCard = colorRow(page, "背景颜色", {},
-                                   m_settings->zoom_label_bg_color, &m_zoomLabelBgColor);
-    auto* zlBgAlphaCard = sliderRow("背景不透明度", {},
-                                    m_settings->zoom_label_bg_alpha, 10, 100, "%",
-                                    &m_zoomLabelBgAlpha, page);
-    page->addBlock(zlBgAlphaCard);
-    m_zoomLabelRows = {zlTextColorCard, zlTextAlphaCard, zlBgColorCard, zlBgAlphaCard};
-    rows << zoomLabelCard << zlTextColorCard << zlTextAlphaCard
-         << zlBgColorCard << zlBgAlphaCard;
-
-    // 滚轮调节开启时显示默认倍率，否则显示固定倍率。
-    m_wheelZoomRows = {defaultZoomCard};
-    m_fixedZoomRows = {fixedZoomCard};
-    m_magnifierRows = rows;
-
-    connect(m_magnifierEnabled, &ElaToggleSwitch::toggled, this,
-            [this](bool) { refreshMagnifierPage(); });
-    connect(m_magnifierWheelZoom, &ElaToggleSwitch::toggled, this,
-            [this](bool) { refreshMagnifierPage(); });
-    connect(m_gridEnabled, &ElaToggleSwitch::toggled, this,
-            [this](bool) { refreshMagnifierPage(); });
-    connect(m_zoomLabelEnabled, &ElaToggleSwitch::toggled, this,
-            [this](bool) { refreshMagnifierPage(); });
-    connect(m_magCrossInvert, &ElaToggleSwitch::toggled, this,
-            [this](bool) { refreshMagnifierPage(); });
-    connect(m_edgeModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) { refreshMagnifierPage(); });
-    refreshMagnifierPage();
-
-    appendPageReset(page, "magnifier", "放大镜页面");
-    return page;
-}
-
-// ============================================================================
-// 页面：坐标与颜色
-// ============================================================================
-
-QWidget* SettingsView::buildLabelsTab()
-{
-    auto* page = new SettingsPage("坐标与颜色", "光标旁的坐标标签、像素色值标签与取色复制规则。");
-
-    page->addSection("屏幕坐标标签");
-    auto* coordCard = toggleRow("显示屏幕坐标标签", "显示光标的物理屏幕坐标",
-                                m_settings->coord_label_enabled, &m_coordLabelEnabled, page);
-    page->addBlock(coordCard);
-    auto* coordTextColorCard = colorRow(page, "文字颜色", {},
-                                        m_settings->coord_label_text_color, &m_coordTextColor);
-    auto* coordTextAlphaCard = sliderRow("文字不透明度", {},
-                                         m_settings->coord_label_text_alpha, 10, 100, "%",
-                                         &m_coordTextAlpha, page);
-    page->addBlock(coordTextAlphaCard);
-    auto* coordBgColorCard = colorRow(page, "背景颜色", {},
-                                      m_settings->coord_label_bg_color, &m_coordBgColor);
-    auto* coordBgAlphaCard = sliderRow("背景不透明度", {},
-                                       m_settings->coord_label_bg_alpha, 10, 100, "%",
-                                       &m_coordBgAlpha, page);
-    page->addBlock(coordBgAlphaCard);
-    m_coordLabelRows = {coordTextColorCard, coordTextAlphaCard,
-                        coordBgColorCard, coordBgAlphaCard};
-    connect(m_coordLabelEnabled, &ElaToggleSwitch::toggled, this,
-            [this](bool) { refreshLabelsPage(); });
-
-    page->addSection("像素颜色标签");
-    auto* colorCard = toggleRow("显示像素颜色标签", "显示光标所在像素的颜色",
-                                m_settings->color_label_enabled, &m_colorLabelEnabled, page);
-    page->addBlock(colorCard);
-    auto* colorTextColorCard = colorRow(page, "文字颜色", {},
-                                        m_settings->color_label_text_color, &m_colorTextColor);
-    auto* colorTextAlphaCard = sliderRow("文字不透明度", {},
-                                         m_settings->color_label_text_alpha, 10, 100, "%",
-                                         &m_colorTextAlpha, page);
-    page->addBlock(colorTextAlphaCard);
-    auto* colorBgColorCard = colorRow(page, "背景颜色", {},
-                                      m_settings->color_label_bg_color, &m_colorBgColor);
-    auto* colorBgAlphaCard = sliderRow("背景不透明度", {},
-                                       m_settings->color_label_bg_alpha, 10, 100, "%",
-                                       &m_colorBgAlpha, page);
-    page->addBlock(colorBgAlphaCard);
-    auto* formatCard = comboRow("颜色显示格式", "默认表示法；截图时可用下方设置的快捷键临时切换",
-                                {"RGB", "十六进制 (Hex)"},
-                                m_settings->color_format == "rgb" ? 0 : 1,
-                                &m_colorFormatCombo, page);
-    page->addBlock(formatCard);
-    page->addBlock(toggleRow("显示颜色方块", "色值左侧显示当前像素颜色，方块始终不透明",
-                             m_settings->color_swatch_enabled, &m_colorSwatchEnabled, page));
-    // 颜色格式同时决定「复制取色」的文本形式，因此始终显示。
-    m_colorLabelRows = {colorTextColorCard, colorTextAlphaCard, colorBgColorCard,
-                        colorBgAlphaCard};
-    connect(m_colorLabelEnabled, &ElaToggleSwitch::toggled, this,
-            [this](bool) { refreshLabelsPage(); });
-
-    page->addSection("取色复制", "截图状态下按快捷键即可把光标下的颜色放进剪贴板。");
-    m_copyColorKeyEdit = new ShortcutEdit(m_settings->copy_color_key, page);
-    page->addBlock(row("复制颜色快捷键", {}, m_copyColorKeyEdit, page));
-    page->addBlock(comboRow("切换颜色格式快捷键", "同步切换标签与复制格式（RGB / Hex）",
-        {"Shift（单独按下）", "自定义快捷键"}, m_settings->color_format_key == "Shift" ? 0 : 1,
-        &m_colorFormatKeyMode, page));
-    m_colorFormatKeyEdit = new ShortcutEdit(
-        m_settings->color_format_key == "Shift" ? QString() : m_settings->color_format_key, page);
-    auto* formatKeyRow = row("自定义切换快捷键", {}, m_colorFormatKeyEdit, page);
-    m_colorFormatKeyEdit->setObjectName("colorFormatKeyEdit");
-    m_colorFormatKeyMode->setObjectName("colorFormatKeyMode");
-    page->addBlock(formatKeyRow);
-    formatKeyRow->setVisible(m_colorFormatKeyMode->currentIndex() == 1);
-    connect(m_colorFormatKeyMode, &QComboBox::currentIndexChanged, formatKeyRow,
-        [formatKeyRow](int index) { formatKeyRow->setVisible(index == 1); });
-    page->addBlock(toggleRow("Hex 复制时带 # 号", "例如 #1A2B3C",
-                             m_settings->copy_hex_prefix, &m_copyHexPrefix, page));
-    page->addBlock(toggleRow("RGB 复制时带 rgb() 包裹", "例如 rgb(26, 43, 60)",
-                             m_settings->copy_rgb_prefix, &m_copyRgbPrefix, page));
-
-    refreshLabelsPage();
-    appendPageReset(page, "labels", "坐标与颜色页面");
-    return page;
-}
-
-// ============================================================================
-// 页面：存储
-// ============================================================================
-
-QWidget* SettingsView::buildStorageTab()
-{
-    auto* page = new SettingsPage("存储", "截图文件与配置文件的落盘位置、格式。");
-
-    page->addSection("截图文件");
-    auto* dirCard = pathRow("图片保存位置", "确认时自动保存和手动保存截图共用此目录",
-                            m_settings->save_dir, {}, {"浏览…"}, page);
-    page->addBlock(dirCard);
-    m_dirEdit = pathRowEdit(dirCard);
-    connect(pathRowButton(dirCard, 0), &QPushButton::clicked,
-            this, &SettingsView::browseSaveDir);
-
-    page->addBlock(comboRow("图片保存格式", "PNG 无损体积大，JPG 有损体积小，BMP 无压缩",
-                            {"png", "jpg", "bmp"},
-                            qMax(0, QStringList{"png", "jpg", "bmp"}
-                                        .indexOf(m_settings->save_format.toLower())),
-                            &m_formatCombo, page));
-
-    page->addSection("配置文件");
-    auto* configCard = pathRow("配置保存位置",
-                               "留空表示与程序同目录",
-                               m_settings->config_dir, "（程序所在目录）",
-                               {"浏览…", "默认"}, page);
-    page->addBlock(configCard);
-    m_configEdit = pathRowEdit(configCard);
-    connect(pathRowButton(configCard, 0), &QPushButton::clicked,
-            this, &SettingsView::browseConfigDir);
-    auto* defaultBtn = pathRowButton(configCard, 1);
-    defaultBtn->setToolTip("恢复为程序所在目录");
-    connect(defaultBtn, &QPushButton::clicked, this, &SettingsView::resetConfigDir);
-
-    appendPageReset(page, "storage", "存储页面");
-    return page;
-}
-
-// ============================================================================
-// 页面：OCR 识别
-// ============================================================================
-
-QWidget* SettingsView::buildOcrTab()
-{
-    auto* page = new SettingsPage("OCR 识别", "Tesseract 语言包管理与数据目录。");
-
-    page->addSection("语言包");
-    auto* panel = new PanelCard("已安装与可下载的语言",
-                                "勾选的语言会参与识别，语言越多速度越慢。", page);
-    m_ocrLangList = new OcrLangManager(m_settings->ai_ocr_langs,
-                                       m_settings->ocr_tessdata_dir,
-                                       m_notifyManager, this, panel);
-    panel->setContent(m_ocrLangList);
-    page->addBlock(panel, Dim::SectionGap - Dim::RowGap);
-
-    page->addSection("数据目录");
-    auto* tessdataCard = pathRow("语言包目录", "留空使用内置语言包和程序目录下的 tessdata。指定其他目录后只加载其中的语言包。",
-                                 m_settings->ocr_tessdata_dir, "程序所在目录下的 tessdata",
-                                 {"浏览…"}, page);
-    page->addBlock(tessdataCard);
-    m_ocrTessdataEdit = pathRowEdit(tessdataCard);
-    connect(pathRowButton(tessdataCard, 0), &QPushButton::clicked, this, [this] {
-        const auto current = LanguagePacks::directory(m_ocrTessdataEdit->text());
-        const auto selected = QFileDialog::getExistingDirectory(this, "选择语言包目录",
-            QDir(current).exists() ? current : QCoreApplication::applicationDirPath());
-        if (selected.isEmpty()) return;
-        // 选择默认位置时保持配置留空，移动程序后仍能跟随 EXE。
-        m_ocrTessdataEdit->setText(QDir(selected) == QDir(LanguagePacks::directory()) ? QString() : selected);
-        m_ocrLangList->reload(m_ocrLangList->getSelectedLangs(), m_ocrTessdataEdit->text());
-    });
-
-    connect(m_ocrTessdataEdit, &QLineEdit::editingFinished, this, [this] {
-        m_ocrLangList->reload(m_ocrLangList->getSelectedLangs(), m_ocrTessdataEdit->text());
-    });
-    appendPageReset(page, "ocr", "OCR 识别页面");
-    return page;
-}
-
-// ============================================================================
-// 页面：AI 服务与翻译
-// ============================================================================
-
-QWidget* SettingsView::buildAiSettingsTab()
-{
-    m_aiProviders = new AiProviderPage(m_settings->ai, m_notifyManager);
-    appendPageReset(m_aiProviders, "ai_settings", "AI 服务（含所有供应商和密钥）");
-    return m_aiProviders;
-}
-
-void SettingsView::buildDefaultModels(SettingsPage* page)
-{
-    page->addSection("默认模型", "选择固定模型后，翻译页临时切换只影响本次草稿。");
-    using Mode = TranslationMode;
-    const auto add = [this, page](Mode mode, const QString& label, const QString& name) {
-        auto* card = new SettingsCard(label, {}, page);
-        card->setControlStretch(1);
-        auto* combo = new ElaComboBox(card);
-        combo->setAccessibleName(label);
-        combo->setObjectName(name);
-        combo->setMinimumWidth(170);
-        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        card->addControl(combo);
-        page->addBlock(card);
-        m_modeDefaults[mode] = combo;
-        connect(combo, &QComboBox::currentIndexChanged, this, [this, mode, combo](int index) {
-            if (index == 0) m_defaultModels.remove(mode);
-            if (index > 0) m_defaultModels[mode] = {combo->currentData().toString(),
-                                                       combo->currentData(Qt::UserRole + 1).toString()};
-        });
-    };
-    add(Mode::Text, "纯文字", "aiDefaultText");
-    add(Mode::Ocr, "本地 OCR 后翻译", "aiDefaultOcr");
-    add(Mode::Image, "发送原图", "aiDefaultImage");
-}
-
-void SettingsView::refreshDefaultModels(const AiCatalog& catalog)
-{
-    for (auto it = m_modeDefaults.cbegin(); it != m_modeDefaults.cend(); ++it) {
-        auto* combo = it.value();
-        const QSignalBlocker blocker(combo);
-        combo->clear();
-        combo->addItem("跟随最近选择");
-        const auto ref = m_defaultModels.value(it.key());
-        int selected = 0;
-        for (const auto& p : catalog.providers) {
-            if (!p.enabled) continue;
-            bool first = true;
-            for (const auto& id : p.models()) {
-                if (it.key() == TranslationMode::Image) {
-                    const auto meta = ModelCapabilities::cachedModel(p.metadata, p.base, id);
-                    if (ModelCapabilities::suggestions(meta, p.base, id).imageInput == false) continue;
-                }
-                if (first && combo->count() > 1) combo->insertSeparator(combo->count());
-                first = false;
-                combo->addItem(p.name + " · " + p.modelDisplayName(id), p.id);
-                const int index = combo->count() - 1;
-                combo->setItemData(index, id, Qt::UserRole + 1);
-                combo->setItemData(index, p.modelToolTip(id), Qt::ToolTipRole);
-                if (ref == AiModelRef{p.id, id}) selected = index;
-            }
-        }
-        if (!selected && m_defaultModels.contains(it.key())) {
-            selected = combo->count();
-            combo->addItem("不可用，请重新选择 · " + ref.model, ref.providerId);
-            combo->setItemData(selected, ref.model, Qt::UserRole + 1);
-        }
-        combo->setCurrentIndex(selected);
-    }
-}
-
-QWidget* SettingsView::buildTranslateTab()
-{
-    auto* page = new SettingsPage("翻译", "默认目标语言、翻译行为与提示词模板。");
-
-    buildDefaultModels(page);
-    page->addSection("默认行为");
-    auto* langCard = new SettingsCard("默认目标语言", "AI 翻译页面和截图工具栏弹窗预选的语言", page);
-    m_aiTargetLangCombo = new ElaComboBox(langCard);
-    m_aiTargetLangCombo->setEditable(true);
-    m_aiTargetLangCombo->addItems({
-        "简体中文", "繁体中文（台湾）", "繁体中文（香港）",
-        "英语", "日语", "韩语", "法语", "德语",
-        "西班牙语", "葡萄牙语", "俄语", "阿拉伯语",
-        "泰语", "越南语",
-    });
-    const int tli = m_aiTargetLangCombo->findText(m_settings->ai_target_lang);
-    if (tli >= 0) m_aiTargetLangCombo->setCurrentIndex(tli);
-    else m_aiTargetLangCombo->setCurrentText(m_settings->ai_target_lang);
-    m_aiTargetLangCombo->setMinimumWidth(190);
-    langCard->addControl(m_aiTargetLangCombo);
-    page->addBlock(langCard);
-
-    page->addBlock(toggleRow("图片翻译优先发送原图",
-                             "发送完整图片前需手动确认。模型明确不支持图片时，自动切换为发送 OCR 文字。",
-                             m_settings->ai_prefer_image, &m_aiPreferImage, page));
-    m_aiPreferImage->setObjectName("aiPreferImage");
-    page->addBlock(toggleRow("截图工具栏翻译前确认",
-                             "关闭后，工具栏弹窗可自动识别并发送文字。主页选图和直接发图始终需手动确认。",
-                             m_settings->ai_confirm_before_translate,
-                             &m_aiConfirmBefore, page));
-    page->addBlock(toggleRow("流式显示译文与思考过程",
-                             "生成过程中更新译文，模型返回思考内容时可展开查看",
-                             m_settings->ai_stream_thinking,
-                             &m_aiStreamThinking, page));
-    connect(m_aiStreamThinking, &ElaToggleSwitch::toggled, m_aiProviders, &AiProviderPage::setStreaming);
-
-    page->addSection("提示词", "占位符会在翻译时被替换，可按需微调语气与术语偏好。");
-    {
-        auto* panel = new PanelCard("图文翻译提示词",
-                                    "本地 OCR 和发送原图共用，原文按编辑顺序单独发送。可用 {target_lang} 和 {scenario}", page);
-        m_aiPromptEdit = new ElaPlainTextEdit(panel);
-        m_aiPromptEdit->setPlainText(m_settings->ai_translation_prompt);
-        m_aiPromptEdit->setPlaceholderText(DEFAULT_TRANSLATION_PROMPT);
-        m_aiPromptEdit->setMinimumHeight(140);
-        panel->setContent(m_aiPromptEdit);
-        page->addBlock(panel, Dim::SectionGap - Dim::RowGap);
-    }
-    {
-        auto* panel = new PanelCard(
-            "文本翻译提示词",
-            "占位符：{source_text} 原文、{target_lang} 目标语言、{scenario} 翻译场景", page);
-        m_textPromptEdit = new ElaPlainTextEdit(panel);
-        m_textPromptEdit->setPlainText(m_settings->text_translation_prompt);
-        m_textPromptEdit->setPlaceholderText(DEFAULT_TEXT_TRANSLATION_PROMPT);
-        m_textPromptEdit->setMinimumHeight(140);
-        panel->setContent(m_textPromptEdit);
-        page->addBlock(panel, Dim::SectionGap - Dim::RowGap);
-    }
-
-    appendPageReset(page, "translate", "翻译页面");
-    return page;
-}
-
-// ============================================================================
-// 页面：常规
-// ============================================================================
-
-QWidget* SettingsView::buildGeneralTab()
-{
-    auto* page = new SettingsPage("常规", "外观主题、启动方式、关闭行为、通知与日志级别。");
-
-    page->addSection("外观");
-    auto* themeCard = new SettingsCard("主题", "默认跟随系统的深浅色设置", page);
-    m_themeCombo = new ElaComboBox(themeCard);
-    m_themeCombo->addItem("跟随系统", QStringLiteral("system"));
-    m_themeCombo->addItem("浅色",     QStringLiteral("light"));
-    m_themeCombo->addItem("深色",     QStringLiteral("dark"));
-    const int themeIdx = m_themeCombo->findData(m_settings->theme_mode);
-    if (themeIdx >= 0) m_themeCombo->setCurrentIndex(themeIdx);
-    m_themeCombo->setMinimumWidth(190);
-    themeCard->addControl(m_themeCombo);
-    page->addBlock(themeCard);
-    // 主题即时生效（便于边看边调），实际取值随「保存设置」落盘。
-    connect(m_themeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) {
-                applyThemeMode(themeModeFromString(
-                    m_themeCombo->currentData().toString()));
-            });
-
-    page->addSection("启动与关闭");
-    page->addBlock(comboRowData("启动方式",
-                            "选择启动时打开工具箱或在后台运行",
-                            {{"打开工具箱首页", QStringLiteral("translate")},
-                             {"后台运行（系统托盘）", QStringLiteral("screenshot")}},
-                            m_settings->app_mode == "translate" ? 0 : 1,
-                            &m_appModeCombo, page));
-    m_appModeCombo->setObjectName("startupMode");
-    connect(m_appModeCombo, &QComboBox::currentIndexChanged, this, [this] { m_appModeEdited = true; });
-
-    auto* closeCard = new SettingsCard("关闭主窗口时",
-                                       "选择「每次询问」会在关闭时确认", page);
-    m_closeToTrayCombo = new ElaComboBox(closeCard);
-    m_closeToTrayCombo->setObjectName("closeToTray");
-    m_closeToTrayCombo->addItems({"每次询问", "后台运行（最小化到托盘）", "退出程序"});
-    connect(m_closeToTrayCombo, &QComboBox::currentIndexChanged, this, [this] { m_closeToTrayEdited = true; });
-    m_closeToTrayCombo->setMinimumWidth(190);
-    closeCard->addControl(m_closeToTrayCombo);
-    page->addBlock(closeCard);
-
-    page->addSection("通知", "关闭后不再弹出系统通知（日志不受影响）");
-    page->addBlock(toggleRow("复制到剪贴板", {}, m_settings->notify_copy,
-                             &m_notifyCopy, page));
-    page->addBlock(toggleRow("截图保存成功", {}, m_settings->notify_save_success,
-                             &m_notifySaveSuccess, page));
-    page->addBlock(toggleRow("截图保存失败", {}, m_settings->notify_save_fail,
-                             &m_notifySaveFail, page));
-    page->addBlock(toggleRow("屏幕抓取失败", {}, m_settings->notify_capture_fail,
-                             &m_notifyCaptureFail, page));
-    page->addBlock(toggleRow("快捷键注册失败", {}, m_settings->notify_hotkey_fail,
-                             &m_notifyHotkeyFail, page));
-    page->addBlock(toggleRow("AI 翻译成功", {}, m_settings->notify_translate_success,
-                             &m_notifyTransSuccess, page));
-    page->addBlock(toggleRow("AI 翻译失败", {}, m_settings->notify_translate_fail,
-                             &m_notifyTransFail, page));
-    page->addBlock(toggleRow("OCR 识别失败", {}, m_settings->notify_ocr_fail,
-                             &m_notifyOcrFail, page));
-    page->addBlock(toggleRow("语言包下载结果", {}, m_settings->notify_lang_download,
-                             &m_notifyLangDownload, page));
-
-    page->addSection("日志级别", "勾选即启用，保存后立即生效");
-    page->addBlock(toggleRow("DEBUG 调试信息", "包含每次操作细节，日志量最大",
-                             m_settings->log_debug_enabled, &m_logDebugEnabled, page));
-    page->addBlock(toggleRow("INFO 一般信息", "关键流程与结果",
-                             m_settings->log_info_enabled, &m_logInfoEnabled, page));
-    page->addBlock(toggleRow("WARNING 警告", "可恢复的异常情况",
-                             m_settings->log_warning_enabled, &m_logWarningEnabled, page));
-    page->addBlock(toggleRow("ERROR 错误", "失败与异常，建议始终开启",
-                             m_settings->log_error_enabled, &m_logErrorEnabled, page));
-
-    appendPageReset(page, "general", "常规页面");
-    return page;
-}
-
-// ============================================================================
-// 联动：从属设置不适用时隐藏卡片，保留值供再次启用。
-//
-// 每个 refresh* 都从控件当前状态完整重算一遍，而不是「按事件增量改状态」——
-// 后者在多个开关互相影响时会因执行顺序不同留下错误状态。
-// 空指针防护保证页面构建过程中的提前调用安全。
-// ============================================================================
-
-namespace {
-/** @brief 同步从属卡片的可见性，不修改控件值或持久化设置。 */
-void setRowsVisible(const QList<QWidget*>& rows, bool on)
-{
-    for (QWidget* row : rows) {
-        if (row) row->setVisible(on);
-    }
-}
-} // namespace
-
-void SettingsView::refreshScreenshotPage()
-{
-    if (!m_crosshairEnabled || !m_crosshairInvert) return;
-    const bool master = m_crosshairEnabled->getIsToggled();
-    const bool invert = m_crosshairInvert->getIsToggled();
-    setRowsVisible(m_screenshotCrosshairRows, master);
-    // 反色仍使用线宽，但不使用自定义颜色和不透明度。
-    setRowsVisible(m_screenshotCrosshairColorRows, master && !invert);
-}
-
-void SettingsView::refreshMagnifierPage()
-{
-    if (!m_magnifierEnabled || !m_magnifierWheelZoom || !m_gridEnabled
-        || !m_zoomLabelEnabled || !m_magCrossInvert || !m_edgeModeCombo) {
-        return;
-    }
-    const bool master = m_magnifierEnabled->getIsToggled();
-    setRowsVisible(m_magnifierRows, master);
-
-    // 倍率行互斥：滚轮调节开启时用「默认倍率」，否则用「固定倍率」
-    const bool wheel = m_magnifierWheelZoom->getIsToggled();
-    setRowsVisible(m_wheelZoomRows, master && wheel);
-    setRowsVisible(m_fixedZoomRows, master && !wheel);
-
-    // 子分组的从属行
-    setRowsVisible(m_gridRows, master && m_gridEnabled->getIsToggled());
-    setRowsVisible(m_zoomLabelRows, master && m_zoomLabelEnabled->getIsToggled());
-    setRowsVisible(m_magCrossColorRows, master && !m_magCrossInvert->getIsToggled());
-
-    // 边缘填充色仅在选择「填充」策略时才有意义
-    const bool pad = (m_edgeModeCombo->currentIndex() == 1);
-    for (QWidget* row : m_edgeColorRows) {
-        if (row) row->setVisible(master && pad);
-    }
-}
-
-void SettingsView::refreshLabelsPage()
-{
-    if (m_coordLabelEnabled)
-        setRowsVisible(m_coordLabelRows, m_coordLabelEnabled->getIsToggled());
-    if (m_colorLabelEnabled)
-        setRowsVisible(m_colorLabelRows, m_colorLabelEnabled->getIsToggled());
-}
-
-// ============================================================================
-// 浏览辅助
-// ============================================================================
-
-void SettingsView::browseSaveDir()
-{
-    QString d = QFileDialog::getExistingDirectory(this, "选择图片保存目录", m_dirEdit->text());
-    if (!d.isEmpty()) m_dirEdit->setText(d);
-}
-
-void SettingsView::browseConfigDir()
-{
-    QString d = QFileDialog::getExistingDirectory(this, "选择配置保存目录", m_configEdit->text());
-    if (!d.isEmpty()) m_configEdit->setText(d);
-}
-
-void SettingsView::resetConfigDir()
-{
-    m_configEdit->clear();
-    m_configEdit->setPlaceholderText("（程序所在目录）");
-}
-
-// ============================================================================
-// 数据流：控件 ↔ 配置
-// ============================================================================
-
 bool SettingsView::saveToSettings()
 {
-    const QString formatKey = m_colorFormatKeyMode->currentIndex() == 0 ? QStringLiteral("Shift")
-        : m_colorFormatKeyEdit->keySequence().toString(QKeySequence::PortableText);
-    if (formatKey.isEmpty() || formatKey == "Esc"
-        || (formatKey != "Shift" && QKeySequence(formatKey) == m_copyColorKeyEdit->keySequence())) {
-        if (m_notifyManager) m_notifyManager->warn("设置", "请选择颜色格式切换快捷键，且不能与复制颜色或 Esc 取消键相同。", this);
+    for (const auto& error : {m_colors->validationError(), m_capture->validationError(), m_storage->validationError()}) {
+        if (error.isEmpty()) continue;
+        if (m_notifyManager) m_notifyManager->warn("设置", error, this);
         return false;
     }
-    if (m_hotkeyEdit->keySequence().isEmpty()) {
-        if (m_notifyManager) m_notifyManager->warn("设置", "请先录入截图快捷键。", this);
-        return false;
-    }
-    if (m_dirEdit->text().trimmed().isEmpty()) {
-        if (m_notifyManager) m_notifyManager->warn("设置", "保存目录不能为空。", this);
-        return false;
-    }
-    const auto& catalog = m_aiProviders->collect();
+
+    // 从即时配置复制，确保各页只覆盖自己负责的字段。
+    Settings draft = *m_settings;
+    draft.ai = m_aiProviders->collect();
     if (!m_aiProviders->validateCatalog()) {
         selectCategory("ai");
         return false;
     }
-    Settings draft = *m_settings;
-    draft.ai = catalog;
-    draft.ai.defaults = m_defaultModels;
+    m_capture->collect(draft);
+    m_magnifier->collect(draft);
+    m_colors->collect(draft);
+    m_storage->collect(draft);
+    m_ocr->collect(draft);
+    m_translation->collect(draft);
+    m_general->collect(draft);
+    return persist(draft);
+}
 
-    draft.hotkey = m_hotkeyEdit->keySequence().toString(QKeySequence::PortableText);
-    draft.toolbar_opacity = m_toolbarOpacity->value();
-    draft.capture_output = m_captureOutput->currentData().toString();
-    draft.ocr_capture_output = m_ocrCaptureOutput->currentData().toString();
-    draft.translation_capture_output = m_translationCaptureOutput->currentData().toString();
-    draft.crosshair_color = m_crosshairColor->color();
-    draft.crosshair_alpha = m_crosshairAlpha->value();
-    draft.crosshair_thickness = m_crosshairThickness->value();
-    draft.crosshair_invert = m_crosshairInvert->getIsToggled();
-    draft.crosshair_enabled = m_crosshairEnabled->getIsToggled();
-    draft.cursor_enabled = m_cursorEnabled->getIsToggled();
-    draft.cursor_keyboard_enabled = m_cursorKeyboardEnabled->getIsToggled();
-    draft.cursor_keyboard_mode = QStringList{"arrows", "wasd", "both"}.at(m_cursorKeyboardMode->currentIndex());
-
-    draft.magnifier_enabled = m_magnifierEnabled->getIsToggled();
-    draft.magnifier_zoom = m_magnifierZoom->value() / 10.0;
-    draft.magnifier_fixed_zoom = m_magnifierFixedZoom->value() / 10.0;
-    draft.magnifier_wheel_zoom = m_magnifierWheelZoom->getIsToggled();
-    draft.magnifier_size = m_magnifierSize->value();
-    draft.magnifier_cross_color = m_magCrossColor->color();
-    draft.magnifier_cross_alpha = m_magCrossAlpha->value();
-    draft.magnifier_cross_thickness = m_magCrossThickness->value();
-    draft.magnifier_cross_invert = m_magCrossInvert->getIsToggled();
-    draft.grid_enabled = m_gridEnabled->getIsToggled();
-    draft.grid_color = m_gridColor->color();
-    draft.grid_alpha = m_gridAlpha->value();
-    draft.edge_mode = m_edgeModeCombo->currentIndex() == 0 ? "crop" : "pad";
-    draft.edge_color = m_edgeColor->color();
-    draft.zoom_label_enabled = m_zoomLabelEnabled->getIsToggled();
-    draft.zoom_label_text_color = m_zoomLabelTextColor->color();
-    draft.zoom_label_text_alpha = m_zoomLabelTextAlpha->value();
-    draft.zoom_label_bg_color = m_zoomLabelBgColor->color();
-    draft.zoom_label_bg_alpha = m_zoomLabelBgAlpha->value();
-
-    draft.coord_label_enabled = m_coordLabelEnabled->getIsToggled();
-    draft.coord_label_text_color = m_coordTextColor->color();
-    draft.coord_label_text_alpha = m_coordTextAlpha->value();
-    draft.coord_label_bg_color = m_coordBgColor->color();
-    draft.coord_label_bg_alpha = m_coordBgAlpha->value();
-    draft.color_label_enabled = m_colorLabelEnabled->getIsToggled();
-    draft.color_label_text_color = m_colorTextColor->color();
-    draft.color_label_text_alpha = m_colorTextAlpha->value();
-    draft.color_label_bg_color = m_colorBgColor->color();
-    draft.color_label_bg_alpha = m_colorBgAlpha->value();
-    draft.color_format = m_colorFormatCombo->currentIndex() == 0 ? "rgb" : "hex";
-    draft.copy_color_key = m_copyColorKeyEdit->keySequence().toString(QKeySequence::PortableText);
-    draft.color_format_key = formatKey;
-    draft.color_swatch_enabled = m_colorSwatchEnabled->getIsToggled();
-    draft.copy_hex_prefix = m_copyHexPrefix->getIsToggled();
-    draft.copy_rgb_prefix = m_copyRgbPrefix->getIsToggled();
-
-    draft.save_dir = m_dirEdit->text().trimmed();
-    draft.save_format = m_formatCombo->currentText();
-    draft.config_dir = m_configEdit->text().trimmed();
-
-    draft.ai_ocr_langs = m_ocrLangList->getSelectedLangs();
-    draft.ocr_tessdata_dir = m_ocrTessdataEdit->text().trimmed();
-
-    draft.ai_target_lang = m_aiTargetLangCombo->currentText();
-    draft.ai_prefer_image = m_aiPreferImage->getIsToggled();
-    draft.ai_confirm_before_translate = m_aiConfirmBefore->getIsToggled();
-    draft.ai_stream_thinking = m_aiStreamThinking->getIsToggled();
-    draft.ai_translation_prompt = m_aiPromptEdit->toPlainText().trimmed();
-    draft.text_translation_prompt = m_textPromptEdit->toPlainText().trimmed();
-
-    draft.theme_mode = m_themeCombo->currentData().toString();
-    if (m_appModeEdited) draft.app_mode = m_appModeCombo->currentData().toString();
-    if (m_closeToTrayEdited) {
-        const int index = m_closeToTrayCombo->currentIndex();
-        draft.close_to_tray = index == 0 ? QVariant() : QVariant(index == 1);
-    }
-
-    draft.notify_copy = m_notifyCopy->getIsToggled();
-    draft.notify_save_success = m_notifySaveSuccess->getIsToggled();
-    draft.notify_save_fail = m_notifySaveFail->getIsToggled();
-    draft.notify_capture_fail = m_notifyCaptureFail->getIsToggled();
-    draft.notify_hotkey_fail = m_notifyHotkeyFail->getIsToggled();
-    draft.notify_translate_success = m_notifyTransSuccess->getIsToggled();
-    draft.notify_translate_fail = m_notifyTransFail->getIsToggled();
-    draft.notify_ocr_fail = m_notifyOcrFail->getIsToggled();
-    draft.notify_lang_download = m_notifyLangDownload->getIsToggled();
-    draft.log_debug_enabled = m_logDebugEnabled->getIsToggled();
-    draft.log_info_enabled = m_logInfoEnabled->getIsToggled();
-    draft.log_warning_enabled = m_logWarningEnabled->getIsToggled();
-    draft.log_error_enabled = m_logErrorEnabled->getIsToggled();
-
+bool SettingsView::persist(Settings& draft)
+{
     if (!draft.save()) {
         if (m_notifyManager) m_notifyManager->warn("保存失败", "无法写入配置文件或配置目录指向，请检查目录权限。", this);
         return false;
     }
     m_lastChanges = draft.changesSince(*m_settings);
     *m_settings = std::move(draft);
-    m_appModeEdited = m_closeToTrayEdited = false;
-    syncWindowPreferences();
     return true;
-}
-
-// 托盘和关闭对话框也能即时保存这两项。只同步用户还未在设置页修改的值。
-void SettingsView::syncWindowPreferences()
-{
-    if (!m_appModeEdited) {
-        const QSignalBlocker block(m_appModeCombo);
-        m_appModeCombo->setCurrentIndex(m_appModeCombo->findData(m_settings->app_mode));
-    }
-    if (!m_closeToTrayEdited) {
-        const QSignalBlocker block(m_closeToTrayCombo);
-        const auto& value = m_settings->close_to_tray;
-        m_closeToTrayCombo->setCurrentIndex(value.isNull() ? 0 : value.toBool() ? 1 : 2);
-    }
 }
 
 void SettingsView::loadFromSettings()
 {
-    if (!m_settings) return;
-    const Settings& s = *m_settings;
-
-    // 截图
-    m_hotkeyEdit->setKeySequence(QKeySequence(s.hotkey));
-    m_toolbarOpacity->setValue(s.toolbar_opacity);
-    loadCaptureOutputs(s);
-    m_crosshairColor->setColor(s.crosshair_color);
-    m_crosshairAlpha->setValue(s.crosshair_alpha);
-    m_crosshairThickness->setValue(s.crosshair_thickness);
-    setToggle(m_crosshairInvert, s.crosshair_invert);
-    setToggle(m_crosshairEnabled, s.crosshair_enabled);
-    setToggle(m_cursorEnabled, s.cursor_enabled);
-    setToggle(m_cursorKeyboardEnabled, s.cursor_keyboard_enabled);
-    m_cursorKeyboardMode->setEnabled(s.cursor_keyboard_enabled);
-    m_cursorKeyboardMode->setCurrentIndex(s.cursor_keyboard_mode == "wasd" ? 1 : s.cursor_keyboard_mode == "both" ? 2 : 0);
-
-    // 放大镜
-    setToggle(m_magnifierEnabled, s.magnifier_enabled);
-    m_magnifierZoom->setValue(static_cast<int>(s.magnifier_zoom * 10));
-    m_magnifierFixedZoom->setValue(static_cast<int>(s.magnifier_fixed_zoom * 10));
-    setToggle(m_magnifierWheelZoom, s.magnifier_wheel_zoom);
-    m_magnifierSize->setValue(s.magnifier_size);
-    m_magCrossColor->setColor(s.magnifier_cross_color);
-    m_magCrossAlpha->setValue(s.magnifier_cross_alpha);
-    m_magCrossThickness->setValue(s.magnifier_cross_thickness);
-    setToggle(m_magCrossInvert, s.magnifier_cross_invert);
-    setToggle(m_gridEnabled, s.grid_enabled);
-    m_gridColor->setColor(s.grid_color);
-    m_gridAlpha->setValue(s.grid_alpha);
-    m_edgeModeCombo->setCurrentIndex(s.edge_mode == "crop" ? 0 : 1);
-    m_edgeColor->setColor(s.edge_color);
-    setToggle(m_zoomLabelEnabled, s.zoom_label_enabled);
-    m_zoomLabelTextColor->setColor(s.zoom_label_text_color);
-    m_zoomLabelTextAlpha->setValue(s.zoom_label_text_alpha);
-    m_zoomLabelBgColor->setColor(s.zoom_label_bg_color);
-    m_zoomLabelBgAlpha->setValue(s.zoom_label_bg_alpha);
-
-    // 坐标与颜色
-    setToggle(m_coordLabelEnabled, s.coord_label_enabled);
-    m_coordTextColor->setColor(s.coord_label_text_color);
-    m_coordTextAlpha->setValue(s.coord_label_text_alpha);
-    m_coordBgColor->setColor(s.coord_label_bg_color);
-    m_coordBgAlpha->setValue(s.coord_label_bg_alpha);
-    setToggle(m_colorLabelEnabled, s.color_label_enabled);
-    m_colorTextColor->setColor(s.color_label_text_color);
-    m_colorTextAlpha->setValue(s.color_label_text_alpha);
-    m_colorBgColor->setColor(s.color_label_bg_color);
-    m_colorBgAlpha->setValue(s.color_label_bg_alpha);
-    m_colorFormatCombo->setCurrentIndex(s.color_format == "rgb" ? 0 : 1);
-    m_copyColorKeyEdit->setKeySequence(QKeySequence(s.copy_color_key));
-    m_colorFormatKeyMode->setCurrentIndex(s.color_format_key == "Shift" ? 0 : 1);
-    m_colorFormatKeyEdit->setKeySequence(s.color_format_key == "Shift" ? QKeySequence() : QKeySequence(s.color_format_key));
-    setToggle(m_colorSwatchEnabled, s.color_swatch_enabled);
-    setToggle(m_copyHexPrefix, s.copy_hex_prefix);
-    setToggle(m_copyRgbPrefix, s.copy_rgb_prefix);
-
-    // 存储
-    m_dirEdit->setText(s.save_dir);
-    const int fmtIdx = m_formatCombo->findText(s.save_format.toLower());
-    if (fmtIdx >= 0) m_formatCombo->setCurrentIndex(fmtIdx);
-    m_configEdit->setText(s.config_dir);
-    if (s.config_dir.isEmpty()) m_configEdit->setPlaceholderText("（程序所在目录）");
-
-    // OCR
-    m_ocrLangList->reload(s.ai_ocr_langs, s.ocr_tessdata_dir);
-    m_ocrTessdataEdit->setText(s.ocr_tessdata_dir);
-
+    const auto& s = *m_settings;
+    m_capture->load(s);
+    m_magnifier->load(s);
+    m_colors->load(s);
+    m_storage->load(s);
+    m_ocr->load(s);
     m_aiProviders->loadCatalog(s.ai);
-    m_aiProviders->setStreaming(s.ai_stream_thinking);
-    m_defaultModels = s.ai.defaults;
-    refreshDefaultModels(s.ai);
-
-    // 翻译
-    const int tli = m_aiTargetLangCombo->findText(s.ai_target_lang);
-    if (tli >= 0) m_aiTargetLangCombo->setCurrentIndex(tli);
-    else m_aiTargetLangCombo->setCurrentText(s.ai_target_lang);
-    setToggle(m_aiPreferImage, s.ai_prefer_image);
-    setToggle(m_aiConfirmBefore, s.ai_confirm_before_translate);
-    setToggle(m_aiStreamThinking, s.ai_stream_thinking);
-    m_aiPromptEdit->setPlainText(s.ai_translation_prompt);
-    m_textPromptEdit->setPlainText(s.text_translation_prompt);
-
-    // 常规（主题放最后：它会触发全局重绘）
-    const int themeIdx = m_themeCombo->findData(s.theme_mode);
-    if (themeIdx >= 0) m_themeCombo->setCurrentIndex(themeIdx);
-    m_appModeEdited = m_closeToTrayEdited = false;
-    syncWindowPreferences();
-
-    setToggle(m_notifyCopy, s.notify_copy);
-    setToggle(m_notifySaveSuccess, s.notify_save_success);
-    setToggle(m_notifySaveFail, s.notify_save_fail);
-    setToggle(m_notifyCaptureFail, s.notify_capture_fail);
-    setToggle(m_notifyHotkeyFail, s.notify_hotkey_fail);
-    setToggle(m_notifyTransSuccess, s.notify_translate_success);
-    setToggle(m_notifyTransFail, s.notify_translate_fail);
-    setToggle(m_notifyOcrFail, s.notify_ocr_fail);
-    setToggle(m_notifyLangDownload, s.notify_lang_download);
-    setToggle(m_logDebugEnabled, s.log_debug_enabled);
-    setToggle(m_logInfoEnabled, s.log_info_enabled);
-    setToggle(m_logWarningEnabled, s.log_warning_enabled);
-    setToggle(m_logErrorEnabled, s.log_error_enabled);
-
-    refreshToggleStates();
+    m_translation->load(s, s.ai);
+    m_general->load(s);
 }
-
-// ============================================================================
-// 动作
-// ============================================================================
 
 void SettingsView::onSave()
 {
     if (!saveToSettings()) return;
+    m_general->markSaved(*m_settings);
     m_aiProviders->markSaved();
     emit settingsSaved();
     ElaMessageBar::success(ElaMessageBarType::TopRight,
@@ -1228,161 +294,16 @@ void SettingsView::onResetAll()
     Settings defaults(Settings::defaultsDict());
     defaults.config_dir = draft.config_dir;
     draft.updateFromDict(defaults.toDict());
-    if (!draft.save()) {
-        if (m_notifyManager) m_notifyManager->warn("恢复失败", "配置无法保存，请检查目录权限。", this);
-        return;
-    }
-    m_lastChanges = draft.changesSince(*m_settings);
-    *m_settings = std::move(draft);
+    if (!persist(draft)) return;
     loadFromSettings();
     emit settingsSaved();
     ElaMessageBar::success(ElaMessageBarType::TopRight,
                            "已恢复默认", "全部设置已恢复为出厂默认值。", 2600, this);
 }
 
-// ============================================================================
-// 重置
-// ============================================================================
-
 bool SettingsView::confirmReset(const QString& scope) {
     NotifyManager fallback;
     NotifyManager* notify = m_notifyManager ? m_notifyManager : &fallback;
     return notify->confirm("恢复默认设置",
         QString("确定要将%1设置恢复为默认值吗？\n\n此操作不可撤销。").arg(scope), this);
-}
-
-// ================================================================ 表驱动重置
-// 对齐 Python `_reset_map`：一张表 (tab → 重置动作) 驱动所有"恢复本页默认"。
-// 新增设置项只需在 buildResetTable() 加一行，重置自动生效，无需再写 reset 方法。
-
-void SettingsView::buildResetTable() {
-    m_resetItems = {
-        // ---- 截图 ----
-        {"screenshot", [this](const Settings& d){ m_hotkeyEdit->setKeySequence(QKeySequence(d.hotkey)); }},
-        {"screenshot", [this](const Settings& d){ m_toolbarOpacity->setValue(d.toolbar_opacity); }},
-        {"screenshot", [this](const Settings& d){ loadCaptureOutputs(d); }},
-        {"screenshot", [this](const Settings& d){ m_crosshairColor->setColor(d.crosshair_color); }},
-        {"screenshot", [this](const Settings& d){ m_crosshairAlpha->setValue(d.crosshair_alpha); }},
-        {"screenshot", [this](const Settings& d){ m_crosshairThickness->setValue(d.crosshair_thickness); }},
-        {"screenshot", [this](const Settings& d){ setToggle(m_crosshairInvert, d.crosshair_invert); }},
-        {"screenshot", [this](const Settings& d){ setToggle(m_crosshairEnabled, d.crosshair_enabled); }},
-        {"screenshot", [this](const Settings& d){ setToggle(m_cursorEnabled, d.cursor_enabled); }},
-        {"screenshot", [this](const Settings& d){
-            setToggle(m_cursorKeyboardEnabled, d.cursor_keyboard_enabled);
-            m_cursorKeyboardMode->setEnabled(d.cursor_keyboard_enabled);
-            m_cursorKeyboardMode->setCurrentIndex(d.cursor_keyboard_mode == "wasd" ? 1 : d.cursor_keyboard_mode == "both" ? 2 : 0);
-        }},
-
-        // ---- 放大镜 ----
-        {"magnifier", [this](const Settings& d){ setToggle(m_magnifierEnabled, d.magnifier_enabled); }},
-        {"magnifier", [this](const Settings& d){ m_magnifierZoom->setValue(static_cast<int>(d.magnifier_zoom * 10)); }},
-        {"magnifier", [this](const Settings& d){ m_magnifierFixedZoom->setValue(static_cast<int>(d.magnifier_fixed_zoom * 10)); }},
-        {"magnifier", [this](const Settings& d){ setToggle(m_magnifierWheelZoom, d.magnifier_wheel_zoom); }},
-        {"magnifier", [this](const Settings& d){ m_magnifierSize->setValue(d.magnifier_size); }},
-        {"magnifier", [this](const Settings& d){ m_magCrossColor->setColor(d.magnifier_cross_color); }},
-        {"magnifier", [this](const Settings& d){ m_magCrossAlpha->setValue(d.magnifier_cross_alpha); }},
-        {"magnifier", [this](const Settings& d){ m_magCrossThickness->setValue(d.magnifier_cross_thickness); }},
-        {"magnifier", [this](const Settings& d){ setToggle(m_magCrossInvert, d.magnifier_cross_invert); }},
-        {"magnifier", [this](const Settings& d){ setToggle(m_gridEnabled, d.grid_enabled); }},
-        {"magnifier", [this](const Settings& d){ m_gridColor->setColor(d.grid_color); }},
-        {"magnifier", [this](const Settings& d){ m_gridAlpha->setValue(d.grid_alpha); }},
-        {"magnifier", [this](const Settings& d){ m_edgeModeCombo->setCurrentIndex(d.edge_mode == "crop" ? 0 : 1); }},
-        {"magnifier", [this](const Settings& d){ m_edgeColor->setColor(d.edge_color); }},
-        {"magnifier", [this](const Settings& d){ setToggle(m_zoomLabelEnabled, d.zoom_label_enabled); }},
-        {"magnifier", [this](const Settings& d){ m_zoomLabelTextColor->setColor(d.zoom_label_text_color); }},
-        {"magnifier", [this](const Settings& d){ m_zoomLabelTextAlpha->setValue(d.zoom_label_text_alpha); }},
-        {"magnifier", [this](const Settings& d){ m_zoomLabelBgColor->setColor(d.zoom_label_bg_color); }},
-        {"magnifier", [this](const Settings& d){ m_zoomLabelBgAlpha->setValue(d.zoom_label_bg_alpha); }},
-
-        // ---- 坐标与颜色 ----
-        {"labels", [this](const Settings& d){ setToggle(m_coordLabelEnabled, d.coord_label_enabled); }},
-        {"labels", [this](const Settings& d){ m_coordTextColor->setColor(d.coord_label_text_color); }},
-        {"labels", [this](const Settings& d){ m_coordTextAlpha->setValue(d.coord_label_text_alpha); }},
-        {"labels", [this](const Settings& d){ m_coordBgColor->setColor(d.coord_label_bg_color); }},
-        {"labels", [this](const Settings& d){ m_coordBgAlpha->setValue(d.coord_label_bg_alpha); }},
-        {"labels", [this](const Settings& d){ setToggle(m_colorLabelEnabled, d.color_label_enabled); }},
-        {"labels", [this](const Settings& d){ m_colorTextColor->setColor(d.color_label_text_color); }},
-        {"labels", [this](const Settings& d){ m_colorTextAlpha->setValue(d.color_label_text_alpha); }},
-        {"labels", [this](const Settings& d){ m_colorBgColor->setColor(d.color_label_bg_color); }},
-        {"labels", [this](const Settings& d){ m_colorBgAlpha->setValue(d.color_label_bg_alpha); }},
-        {"labels", [this](const Settings& d){ m_colorFormatCombo->setCurrentIndex(d.color_format == "rgb" ? 0 : 1); }},
-        {"labels", [this](const Settings& d){ m_copyColorKeyEdit->setKeySequence(QKeySequence(d.copy_color_key)); }},
-        {"labels", [this](const Settings& d){
-            m_colorFormatKeyMode->setCurrentIndex(d.color_format_key == "Shift" ? 0 : 1);
-            m_colorFormatKeyEdit->setKeySequence(d.color_format_key == "Shift" ? QKeySequence() : QKeySequence(d.color_format_key));
-            setToggle(m_colorSwatchEnabled, d.color_swatch_enabled);
-        }},
-        {"labels", [this](const Settings& d){ setToggle(m_copyHexPrefix, d.copy_hex_prefix); }},
-        {"labels", [this](const Settings& d){ setToggle(m_copyRgbPrefix, d.copy_rgb_prefix); }},
-
-        // ---- 存储 ----
-        {"storage", [this](const Settings&){ m_dirEdit->setText(QString()); }},          // save_dir 动态默认，清空由用户重选
-        {"storage", [this](const Settings&){ m_formatCombo->setCurrentIndex(0); }},      // 默认 png
-        {"storage", [this](const Settings&){ m_configEdit->clear(); m_configEdit->setPlaceholderText("（程序所在目录）"); }},
-
-        // ---- OCR ----
-        {"ocr", [this](const Settings& d){ m_ocrLangList->reload(d.ai_ocr_langs, d.ocr_tessdata_dir); m_ocrTessdataEdit->clear(); }},
-
-        {"ai_settings", [this](const Settings& d){
-            m_aiProviders->loadCatalog(d.ai, true);
-            m_defaultModels.clear();
-            refreshDefaultModels(d.ai);
-        }},
-
-        // ---- 翻译 ----
-        {"translate", [this](const Settings&){
-            m_defaultModels.clear();
-            refreshDefaultModels(m_aiProviders->collect());
-        }},
-        {"translate", [this](const Settings& d){
-            int idx = m_aiTargetLangCombo->findText(d.ai_target_lang);
-            if (idx >= 0) m_aiTargetLangCombo->setCurrentIndex(idx);
-        }},
-        {"translate", [this](const Settings& d){ setToggle(m_aiPreferImage, d.ai_prefer_image); }},
-        {"translate", [this](const Settings& d){ setToggle(m_aiConfirmBefore, d.ai_confirm_before_translate); }},
-        {"translate", [this](const Settings& d){
-            setToggle(m_aiStreamThinking, d.ai_stream_thinking);
-            m_aiProviders->setStreaming(d.ai_stream_thinking);
-        }},
-        {"translate", [this](const Settings& d){ m_aiPromptEdit->setPlainText(d.ai_translation_prompt); }},
-        {"translate", [this](const Settings& d){ m_textPromptEdit->setPlainText(d.text_translation_prompt); }},
-
-        // ---- 常规 ----
-        {"general", [this](const Settings& d){
-            int idx = m_themeCombo->findData(d.theme_mode);
-            if (idx >= 0) m_themeCombo->setCurrentIndex(idx);
-        }},
-        {"general", [this](const Settings& d){
-            m_appModeCombo->setCurrentIndex(m_appModeCombo->findData(d.app_mode));
-            m_closeToTrayCombo->setCurrentIndex(0);
-            m_appModeEdited = m_closeToTrayEdited = true;
-        }},
-        {"general", [this](const Settings& d){ setToggle(m_notifyCopy, d.notify_copy); }},
-        {"general", [this](const Settings& d){ setToggle(m_notifySaveSuccess, d.notify_save_success); }},
-        {"general", [this](const Settings& d){ setToggle(m_notifySaveFail, d.notify_save_fail); }},
-        {"general", [this](const Settings& d){ setToggle(m_notifyCaptureFail, d.notify_capture_fail); }},
-        {"general", [this](const Settings& d){ setToggle(m_notifyHotkeyFail, d.notify_hotkey_fail); }},
-        {"general", [this](const Settings& d){ setToggle(m_notifyTransSuccess, d.notify_translate_success); }},
-        {"general", [this](const Settings& d){ setToggle(m_notifyTransFail, d.notify_translate_fail); }},
-        {"general", [this](const Settings& d){ setToggle(m_notifyOcrFail, d.notify_ocr_fail); }},
-        {"general", [this](const Settings& d){ setToggle(m_notifyLangDownload, d.notify_lang_download); }},
-        {"general", [this](const Settings& d){ setToggle(m_logDebugEnabled, d.log_debug_enabled); }},
-        {"general", [this](const Settings& d){ setToggle(m_logInfoEnabled, d.log_info_enabled); }},
-        {"general", [this](const Settings& d){ setToggle(m_logWarningEnabled, d.log_warning_enabled); }},
-        {"general", [this](const Settings& d){ setToggle(m_logErrorEnabled, d.log_error_enabled); }},
-    };
-}
-
-void SettingsView::resetTab(const QString& tab, const QString& scope) {
-    if (!confirmReset(scope)) return;
-    Settings d(Settings::defaultsDict());
-    for (const auto& item : m_resetItems)
-        if (item.tab == tab) item.apply(d);
-    refreshToggleStates();
-}
-
-void SettingsView::refreshToggleStates() {
-    refreshScreenshotPage();
-    refreshMagnifierPage();
-    refreshLabelsPage();
 }

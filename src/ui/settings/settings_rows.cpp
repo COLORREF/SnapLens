@@ -2,10 +2,17 @@
 #include "ui/snapkit.h"
 #include "ui/widgets/settings_slider.h"
 #include <QComboBox>
+#include <QSignalBlocker>
 #include <QLineEdit>
 #include <cmath>
 
 namespace SnapUi {
+
+void setToggle(ElaToggleSwitch* toggle, bool value)
+{
+    const QSignalBlocker block(toggle);
+    toggle->setIsToggled(value);
+}
 
 // 行首图标的兜底推断：按标题关键字选一个语义相近的字形。
 // 调用方传入显式图标时以显式为准，因此这里只需要覆盖高频词。

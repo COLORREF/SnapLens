@@ -6,6 +6,9 @@
 
 namespace SnapUi {
 
+/// 程序化回填开关，避免将初始化或重置误判为用户操作。
+void setToggle(ElaToggleSwitch* toggle, bool value);
+
 SettingsCard* row(const QString& title, const QString& description,
                   QWidget* control, QWidget* parent = nullptr,
                   ElaIconType::IconName icon = ElaIconType::None);

@@ -1,45 +1,21 @@
-#ifndef SNAPLENS_UI_SETTINGS_VIEW_H
-#define SNAPLENS_UI_SETTINGS_VIEW_H
+#pragma once
 
-// ============================================================================
-// SettingsView — 应用内嵌的设置页
-//
-// 设置不再是独立弹窗，而是主窗口里的一页（由 MainWindow 挂到页脚「设置」节点）。
-// 页面结构：左侧分类导航 + 右侧分区/设置行 + 底部操作栏。
-//
-// 交互语义与旧弹窗保持一致：
-//   · 保存设置 —— 校验并落盘，成功后 emit settingsSaved()
-//   · 放弃修改 —— 从已保存的配置回填所有控件（等价于旧弹窗的「取消」）
-//   · 恢复全部默认 —— 重置为出厂默认并立即落盘
-// ============================================================================
-
-#include "ui/snapkit.h"
 #include "settings.h"
-
-#include <QMap>
-#include <QString>
-#include <QStringList>
-#include <QVariant>
-#include <QVector>
+#include "ui/snapkit.h"
 #include <functional>
 
-class QComboBox;
-class QKeySequenceEdit;
-class QLabel;
-class QLineEdit;
-class QPlainTextEdit;
-class QPushButton;
-class QSlider;
 class QStackedWidget;
-class QVBoxLayout;
-class QProgressBar;
 class NotifyManager;
-class ColorPickerButton;
 class AiProviderPage;
+class CaptureSettingsPage;
+class ColorSettingsPage;
+class GeneralSettingsPage;
+class MagnifierSettingsPage;
+class OcrSettingsPage;
+class StorageSettingsPage;
+class TranslationSettingsPage;
 
-// ============================================================================
-class OcrLangManager;
-
+// 负责设置导航、跨页联动和一次性保存。每页独立管理自己的控件和字段。
 class SettingsView : public QWidget {
     Q_OBJECT
 public:
@@ -68,60 +44,17 @@ private:
     // ---- 装配 ----
     void buildUi();
     QWidget* buildBody();
-    QWidget* buildScreenshotTab();
-    QWidget* buildMagnifierTab();
-    QWidget* buildLabelsTab();
-    QWidget* buildStorageTab();
-    QWidget* buildOcrTab();
-    QWidget* buildAiSettingsTab();
-    QWidget* buildTranslateTab();
-    QWidget* buildGeneralTab();
-
-    /// 在页面末尾追加「恢复本页默认」按钮行。
-    void appendPageReset(SnapUi::SettingsPage* page, const QString& tabId,
-                         const QString& tabLabel);
-    /// 颜色行。
-    SnapUi::SettingsCard* colorRow(SnapUi::SettingsPage* page, const QString& title,
-                                   const QString& desc, const QString& hex,
-                                   ColorPickerButton** out);
-
-    // ---- 数据流 ----
-    /// 控件 → 配置；校验失败返回 false（并已提示）。
-    bool saveToSettings();
-    /// 配置 → 控件（「放弃修改」与初始化共用）。
-    void loadFromSettings();
-    void syncWindowPreferences();
-
-    // ---- 联动（从属设置不适用时隐藏整张卡片，保留控件值）----
-    // 每个刷新方法都从控件当前状态重新计算，避免"多个开关互相覆盖"的状态机 bug。
-    void refreshScreenshotPage();
-    void refreshMagnifierPage();
-    void refreshLabelsPage();
-
-    // ---- 表驱动重置（对齐 Python `_reset_map`）----
-    struct ResetItem {
-        QString                              tab;
-        std::function<void(const Settings&)> apply;  // 参数为默认值 Settings
-    };
-
+    void appendPageReset(SnapUi::SettingsPage* page, const QString& scope,
+                         std::function<void(const Settings&)> reset);
     bool confirmReset(const QString& scope);
-    void resetTab(const QString& tab, const QString& scope);
-    void buildResetTable();
-    void refreshToggleStates();
+    bool saveToSettings();
+    bool persist(Settings& draft);
+    void loadFromSettings();
 
-    // ---- 浏览辅助 ----
-    void browseSaveDir();
-    void browseConfigDir();
-    void resetConfigDir();
-
-    Settings*      m_settings      = nullptr;
+    Settings* m_settings;
     SettingsChanges m_lastChanges;
-    NotifyManager* m_notifyManager = nullptr;
+    NotifyManager* m_notifyManager;
 
-    QVector<ResetItem> m_resetItems;  // 表驱动重置注册表
-
-    // ---- 页面骨架 ----
-    QWidget*        m_body = nullptr;    // 导航 + 内容卡片
     /// @brief 使用与主窗口相同的 Ela 导航；页面键对应右侧堆叠页索引。
     ElaNavigationBar* m_nav = nullptr;
     QStringList m_navPages;
@@ -130,117 +63,12 @@ private:
     QMap<QString, int> m_categories;
     QStackedWidget* m_stack = nullptr;
 
-    // ---- 截图页 ----
-    QKeySequenceEdit*  m_hotkeyEdit        = nullptr;
-    QSlider*           m_toolbarOpacity    = nullptr;
-    QComboBox*         m_captureOutput     = nullptr;
-    QComboBox*         m_ocrCaptureOutput  = nullptr;
-    QComboBox*         m_translationCaptureOutput = nullptr;
-    void loadCaptureOutputs(const Settings& settings);
-    ColorPickerButton* m_crosshairColor    = nullptr;
-    QSlider*           m_crosshairAlpha    = nullptr;
-    QSlider*           m_crosshairThickness = nullptr;
-    ElaToggleSwitch*   m_crosshairInvert   = nullptr;
-    ElaToggleSwitch*   m_crosshairEnabled  = nullptr;
-    ElaToggleSwitch* m_cursorKeyboardEnabled = nullptr;
-    QComboBox* m_cursorKeyboardMode = nullptr;
-    ElaToggleSwitch*   m_cursorEnabled     = nullptr;
-    QList<QWidget*>    m_screenshotCrosshairRows;
-    QList<QWidget*>    m_screenshotCrosshairColorRows;
-
-    // ---- 放大镜页 ----
-    ElaToggleSwitch*   m_magnifierEnabled  = nullptr;
-    QSlider*           m_magnifierZoom     = nullptr;
-    QSlider*           m_magnifierFixedZoom = nullptr;
-    ElaToggleSwitch*   m_magnifierWheelZoom = nullptr;
-    QSlider*           m_magnifierSize     = nullptr;
-    ColorPickerButton* m_magCrossColor     = nullptr;
-    QSlider*           m_magCrossAlpha     = nullptr;
-    QSlider*           m_magCrossThickness = nullptr;
-    ElaToggleSwitch*   m_magCrossInvert    = nullptr;
-    ElaToggleSwitch*   m_gridEnabled       = nullptr;
-    ColorPickerButton* m_gridColor         = nullptr;
-    QSlider*           m_gridAlpha         = nullptr;
-    QComboBox*         m_edgeModeCombo     = nullptr;
-    ColorPickerButton* m_edgeColor         = nullptr;
-    ElaToggleSwitch*   m_zoomLabelEnabled  = nullptr;
-    ColorPickerButton* m_zoomLabelTextColor = nullptr;
-    QSlider*           m_zoomLabelTextAlpha = nullptr;
-    ColorPickerButton* m_zoomLabelBgColor  = nullptr;
-    QSlider*           m_zoomLabelBgAlpha  = nullptr;
-
-    QList<QWidget*>    m_magnifierRows;      // 放大镜页全部从属行
-    QList<QWidget*>    m_wheelZoomRows;
-    QList<QWidget*>    m_fixedZoomRows;
-    QList<QWidget*>    m_gridRows;
-    QList<QWidget*>    m_edgeColorRows;
-    QList<QWidget*>    m_zoomLabelRows;
-    QList<QWidget*>    m_magCrossColorRows;
-
-    // ---- 坐标与颜色页 ----
-    ElaToggleSwitch*   m_coordLabelEnabled = nullptr;
-    ColorPickerButton* m_coordTextColor    = nullptr;
-    QSlider*           m_coordTextAlpha    = nullptr;
-    ColorPickerButton* m_coordBgColor      = nullptr;
-    QSlider*           m_coordBgAlpha      = nullptr;
-    ElaToggleSwitch*   m_colorLabelEnabled = nullptr;
-    ColorPickerButton* m_colorTextColor    = nullptr;
-    QSlider*           m_colorTextAlpha    = nullptr;
-    ColorPickerButton* m_colorBgColor      = nullptr;
-    QSlider*           m_colorBgAlpha      = nullptr;
-    QComboBox*         m_colorFormatCombo  = nullptr;
-    QKeySequenceEdit*  m_copyColorKeyEdit  = nullptr;
-    QComboBox* m_colorFormatKeyMode = nullptr;
-    QKeySequenceEdit* m_colorFormatKeyEdit = nullptr;
-    ElaToggleSwitch* m_colorSwatchEnabled = nullptr;
-    ElaToggleSwitch*   m_copyHexPrefix     = nullptr;
-    ElaToggleSwitch*   m_copyRgbPrefix     = nullptr;
-
-    QList<QWidget*>    m_coordLabelRows;
-    QList<QWidget*>    m_colorLabelRows;
-
-    // ---- 存储页 ----
-    QLineEdit*         m_dirEdit           = nullptr;
-    QComboBox*         m_formatCombo       = nullptr;
-    QLineEdit*         m_configEdit        = nullptr;
-
-    // ---- OCR 页 ----
-    OcrLangManager*    m_ocrLangList       = nullptr;
-    QLineEdit*         m_ocrTessdataEdit   = nullptr;
-
+    GeneralSettingsPage* m_general = nullptr;
+    StorageSettingsPage* m_storage = nullptr;
     AiProviderPage* m_aiProviders = nullptr;
-
-    // ---- 翻译页 ----
-    QMap<TranslationMode, AiModelRef> m_defaultModels;
-    QMap<TranslationMode, QComboBox*> m_modeDefaults;
-    void buildDefaultModels(SnapUi::SettingsPage* page);
-    void refreshDefaultModels(const AiCatalog& catalog);
-    QComboBox*         m_aiTargetLangCombo = nullptr;
-    ElaToggleSwitch*   m_aiPreferImage = nullptr;
-    ElaToggleSwitch*   m_aiConfirmBefore   = nullptr;
-    ElaToggleSwitch*   m_aiStreamThinking  = nullptr;
-    QPlainTextEdit*    m_aiPromptEdit      = nullptr;
-    QPlainTextEdit*    m_textPromptEdit    = nullptr;
-
-    // ---- 常规页 ----
-    QComboBox*         m_themeCombo        = nullptr;
-    QComboBox*         m_appModeCombo      = nullptr;
-    QComboBox*         m_closeToTrayCombo  = nullptr;
-    bool m_appModeEdited = false;
-    bool m_closeToTrayEdited = false;
-    ElaToggleSwitch*   m_notifyCopy        = nullptr;
-    ElaToggleSwitch*   m_notifySaveSuccess = nullptr;
-    ElaToggleSwitch*   m_notifySaveFail    = nullptr;
-    ElaToggleSwitch*   m_notifyCaptureFail = nullptr;
-    ElaToggleSwitch*   m_notifyHotkeyFail  = nullptr;
-    ElaToggleSwitch*   m_notifyTransSuccess = nullptr;
-    ElaToggleSwitch*   m_notifyTransFail   = nullptr;
-    ElaToggleSwitch*   m_notifyOcrFail     = nullptr;
-    ElaToggleSwitch*   m_notifyLangDownload = nullptr;
-    ElaToggleSwitch*   m_logDebugEnabled   = nullptr;
-    ElaToggleSwitch*   m_logInfoEnabled    = nullptr;
-    ElaToggleSwitch*   m_logWarningEnabled = nullptr;
-    ElaToggleSwitch*   m_logErrorEnabled   = nullptr;
+    OcrSettingsPage* m_ocr = nullptr;
+    CaptureSettingsPage* m_capture = nullptr;
+    MagnifierSettingsPage* m_magnifier = nullptr;
+    ColorSettingsPage* m_colors = nullptr;
+    TranslationSettingsPage* m_translation = nullptr;
 };
-
-#endif // SNAPLENS_UI_SETTINGS_VIEW_H
