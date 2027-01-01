@@ -33,7 +33,7 @@ void checkAnnotationToolbar(QStringList& failures)
     };
 
     // 按实际键盘顺序核对快捷键、当前工具、效果按钮和可访问名称。
-    const QString keys = QStringLiteral("VROLAPHTNMGW");
+    const QString keys = QStringLiteral("VROLAPHTNMBGW");
     for (const auto& def : Capture::annotationTools) {
         const auto shortcut = keys.mid(int(def.tool), 1);
         if (shortcut.isEmpty()) { failures << "Missing annotation shortcut expectation"; continue; }

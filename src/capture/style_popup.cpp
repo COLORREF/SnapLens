@@ -1,4 +1,5 @@
 #include "style_popup.h"
+#include "style_preview.h"
 #include "style_color_editor.h"
 #include "rendering/annotations.h"
 #include "ui/theme/theme.h"
@@ -19,12 +20,13 @@ constexpr int panelWidth = 280;
 constexpr int margin = 14;
 constexpr int inner = panelWidth - 2 * margin;
 constexpr int choiceRow = 44;
-constexpr int angleRow = 54;
+constexpr int secondaryRow = 54;
 
 QString sizeTitle(Tool tool)
 {
     if (tool == Tool::Highlight) return "遮罩不透明度";
     if (tool == Tool::Mosaic) return "色块大小";
+    if (tool == Tool::Blur) return "模糊半径";
     if (tool == Tool::Text || tool == Tool::Number) return "字号";
     return "粗细";
 }
@@ -36,7 +38,7 @@ QString sizeText(Tool tool, int value)
 
 bool hasColor(Tool tool)
 {
-    return tool != Tool::Mosaic && tool != Tool::Highlight;
+    return !isFilterTool(tool) && tool != Tool::Highlight;
 }
 
 void drawHighlightIcon(QPainter& painter, const QRectF& bounds, bool ellipse, const QColor& ink)
@@ -72,6 +74,11 @@ public:
             setText(m_alternate ? "渐粗" : "标准");
             setToolTip(m_alternate ? "渐粗箭头 · 尾部细，向前逐渐加宽" : "标准箭头 · 箭身等宽");
             setAccessibleName(text() + "箭头");
+        } else if (isFilterTool(tool)) {
+            setObjectName(m_alternate ? "styleFilterBrush" : "styleFilterBox");
+            setText(m_alternate ? "画笔" : "框选");
+            setToolTip(m_alternate ? "按住鼠标左键涂抹，单击可点涂" : "拖动框选范围，可缩放和旋转");
+            setAccessibleName(text());
         } else if (tool == Tool::Highlight) {
             setObjectName(m_alternate ? "styleHighlightEllipse" : "styleHighlightRectangle");
             setText(m_alternate ? "椭圆" : "矩形");
@@ -91,6 +98,7 @@ public:
     void sync(const Style& style)
     {
         const bool alternate = m_tool == Tool::Arrow ? style.arrow == ArrowStyle::Tapered :
+                               isFilterTool(m_tool) ? style.brush :
                                m_tool == Tool::Highlight ? style.ellipse : style.filled;
         setChecked(m_alternate == alternate);
     }
@@ -108,6 +116,16 @@ public:
             drawArrow(p, Mark{Tool::Arrow, {ink, 3, arrow}, {15, 16}, {65, 16}}, 1.);
         } else if (m_tool == Tool::Highlight) {
             drawHighlightIcon(p, {30, 7, 22, 18}, m_alternate, ink);
+        } else if (isFilterTool(m_tool)) {
+            if (m_alternate) {
+                p.setPen(QPen(ink, 3., Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                QPainterPath stroke(QPointF(31, 20));
+                stroke.cubicTo(38, 2, 43, 30, 51, 12);
+                p.drawPath(stroke);
+            } else {
+                p.setPen(QPen(ink, 1.5, Qt::DashLine));
+                p.drawRoundedRect(QRectF(31, 9, 20, 14), 2, 2);
+            }
         } else if (m_tool == Tool::Number) {
             Mark icon{Tool::Number, {ink, 12}, {41, 15}};
             icon.style.filled = m_alternate;
@@ -139,6 +157,13 @@ StylePopup::StylePopup(QWidget* toolbar)
         auto* choice = new StyleChoice(alternate, this);
         choice->move(margin + (choice->width() + 8) * m_choices.size(), 12);
         connect(choice, &QToolButton::clicked, this, [this, alternate] {
+            if (isFilterTool(m_tool)) {
+                m_style.brush = alternate;
+                m_style.angle = 0;
+                arrange();
+                emit filterModeSelected(m_style);
+                return;
+            }
             if (m_tool == Tool::Arrow) {
                 m_style.arrow = alternate ? ArrowStyle::Tapered : ArrowStyle::Standard;
             } else if (m_tool == Tool::Highlight) {
@@ -164,8 +189,13 @@ StylePopup::StylePopup(QWidget* toolbar)
     m_angle->setAccessibleName("旋转角度");
     m_angle->setRange(-180, 180);
     m_angle->setSingleStep(1);
+    m_brushWidth = new SnapUi::SettingsSlider(this, SnapUi::SettingsSlider::Appearance::CaptureOverlay);
+    m_brushWidth->setObjectName("styleBrushWidth");
+    m_brushWidth->setAccessibleName("画笔粗细");
+    m_brushWidth->setRange(BrushWidthRange.minimum, BrushWidthRange.maximum);
+    m_sample = new FilterPreview(this);
     // 拖动时同步画布和样例，松开后只提交一次。
-    for (auto* slider : {m_slider, m_angle}) {
+    for (auto* slider : {m_slider, m_angle, m_brushWidth}) {
         slider->setFocusPolicy(Qt::NoFocus);
         slider->installEventFilter(this);
         connect(slider, &QSlider::sliderReleased, this, [this, slider] {
@@ -199,10 +229,12 @@ void StylePopup::open(QWidget* anchor, Tool tool, Style style, const QRect& sele
     const auto range = sizeRange(tool);
     const QSignalBlocker block(m_slider);
     const QSignalBlocker blockAngle(m_angle);
+    const QSignalBlocker blockWidth(m_brushWidth);
     m_slider->setRange(range.minimum, range.maximum);
     m_slider->setValue(style.size);
     m_slider->setAccessibleName(sizeTitle(tool));
     m_angle->setValue(style.angle);
+    m_brushWidth->setValue(style.brushWidth);
     arrange();
     show();
     raise();
@@ -232,17 +264,24 @@ void StylePopup::editColor(bool on)
 void StylePopup::reposition()
 {
     const int header = choiceOffset() + (hasColor(m_tool) ? 68 : 0);
-    const int controls = m_tool == Tool::Highlight ? 68 : 62 + (m_tool == Tool::Text ? angleRow : 0);
-    const int sample = m_tool == Tool::Highlight ? 0 :
+    const bool filter = isFilterTool(m_tool);
+    const int extra = m_tool == Tool::Text || (filter && m_style.brush) ? secondaryRow : 0;
+    const int controls = m_tool == Tool::Highlight ? 68 : 62 + extra;
+    const int sample = filter ? 72 : m_tool == Tool::Highlight ? 0 :
         m_tool == Tool::Text || m_tool == Tool::Number ? 80 :
         m_tool == Tool::Marker || m_tool == Tool::Arrow ? 68 : 48;
-    const bool scalable = m_tool == Tool::Arrow || m_tool == Tool::Number || m_tool == Tool::Text;
+    const bool scalable = filter || m_tool == Tool::Arrow || m_tool == Tool::Number || m_tool == Tool::Text;
     const int required = qMax(header + controls + (scalable ? 40 : sample), hasColor(m_tool) ? m_custom->height() : 0);
     const int desired = custom() ? m_custom->height() : solidShape() ? header : header + controls + sample;
     place({panelWidth, desired}, required);
     const int bottomRow = height() - 36;
-    m_slider->setGeometry(margin - 7, bottomRow - (m_tool == Tool::Text ? angleRow : 0), inner + 14, 28);
+    m_slider->setGeometry(margin - 7, bottomRow - extra, inner + 14, 28);
     m_angle->setGeometry(margin - 7, bottomRow, inner + 14, 28);
+    m_brushWidth->setGeometry(m_angle->geometry());
+    if (filter) {
+        const int top = choiceOffset() + 34;
+        m_sample->setGeometry(margin, top, inner, m_slider->y() - top - 3);
+    }
 }
 
 bool StylePopup::handleKey(QKeyEvent* event)
@@ -254,7 +293,9 @@ bool StylePopup::handleKey(QKeyEvent* event)
         return true;
     }
     if (key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Left || key == Qt::Key_Down) {
-        auto* slider = m_angle->isVisible() && m_angle->underMouse() ? m_angle : m_slider;
+        auto* slider = m_slider;
+        for (auto* other : {m_angle, m_brushWidth})
+            if (other->isVisible() && other->underMouse()) slider = other;
         if (slider->isVisible()) {
             const int delta = event->modifiers().testFlag(Qt::ShiftModifier) ? 5 : 1;
             slider->setValue(slider->value() + (key == Qt::Key_Right || key == Qt::Key_Up ? delta : -delta));
@@ -267,7 +308,7 @@ bool StylePopup::handleKey(QKeyEvent* event)
 bool StylePopup::eventFilter(QObject* watched, QEvent* event)
 {
     // 点击轨道时 QSlider 会在 sliderPressed 前先更改数值，按下起就合并这次拖动。
-    if ((watched == m_slider || watched == m_angle) && event->type() == QEvent::MouseButtonPress
+    if (event->type() == QEvent::MouseButtonPress
         && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton)
         m_dragging = static_cast<QSlider*>(watched);
     return QWidget::eventFilter(watched, event);
@@ -276,19 +317,40 @@ bool StylePopup::eventFilter(QObject* watched, QEvent* event)
 void StylePopup::adjustSlider(QSlider* slider, int value)
 {
     if (m_dragging == slider) {
-        if (slider == m_angle) emit anglePreview(value);
-        else emit sizePreview(value);
-        update();
+        previewSlider(slider, value);
         return;
     }
-    int& current = slider == m_angle ? m_style.angle : m_style.size;
+    int& current = sliderValue(slider);
     if (current == value) return;
     current = value;
     apply();
 }
 
+int& StylePopup::sliderValue(QSlider* slider)
+{
+    if (slider == m_angle) return m_style.angle;
+    if (slider == m_brushWidth) return m_style.brushWidth;
+    return m_style.size;
+}
+
+void StylePopup::previewSlider(QSlider* slider, int value)
+{
+    if (slider == m_angle) emit anglePreview(value);
+    else if (slider == m_brushWidth) emit brushWidthPreview(value);
+    else emit sizePreview(value);
+    syncSample();
+    update();
+}
+
+void StylePopup::syncSample()
+{
+    if (isFilterTool(m_tool))
+        m_sample->setFilter(m_tool, m_slider->sliderPosition(), m_style.brush ? m_brushWidth->sliderPosition() : 0);
+}
+
 void StylePopup::apply()
 {
+    syncSample();
     refreshChoices();
     update();
     emit changed(m_style);
@@ -300,7 +362,10 @@ void StylePopup::refreshChoices()
     m_colors->setColor(m_style.color);
 }
 
-int StylePopup::choiceOffset() const { return m_tool == Tool::Arrow || m_tool == Tool::Highlight || canFill(m_tool) ? choiceRow : 0; }
+int StylePopup::choiceOffset() const
+{
+    return isFilterTool(m_tool) || m_tool == Tool::Arrow || m_tool == Tool::Highlight || canFill(m_tool) ? choiceRow : 0;
+}
 bool StylePopup::solidShape() const { return isAreaShape(m_tool) && m_style.filled; }
 
 void StylePopup::arrange()
@@ -313,6 +378,9 @@ void StylePopup::arrange()
     refreshChoices();
     m_slider->setVisible(size);
     m_angle->setVisible(!custom() && m_tool == Tool::Text);
+    m_brushWidth->setVisible(isFilterTool(m_tool) && m_style.brush);
+    m_sample->setVisible(isFilterTool(m_tool));
+    syncSample();
     reposition();
     update();
 }
@@ -324,9 +392,8 @@ void StylePopup::hideEvent(QHideEvent* event)
         m_dragging = nullptr;
         const QSignalBlocker block(slider);
         slider->setSliderDown(false);
-        slider->setValue(slider == m_angle ? m_style.angle : m_style.size);
-        if (slider == m_angle) emit anglePreview(m_style.angle);
-        else emit sizePreview(m_style.size);
+        slider->setValue(sliderValue(slider));
+        previewSlider(slider, sliderValue(slider));
     }
     QWidget::hideEvent(event);
 }
@@ -351,22 +418,19 @@ void StylePopup::paintEvent(QPaintEvent*)
     p.setPen(accent);
     p.drawText(QRect(margin, y, inner, 21), Qt::AlignRight | Qt::AlignVCenter, sizeText(m_tool, size));
     if (m_tool == Tool::Highlight) return;
-    if (m_tool == Tool::Text) {
-        const QRect label(margin, m_angle->y() - 22, inner, 21);
+    if (m_tool == Tool::Text || (isFilterTool(m_tool) && m_style.brush)) {
+        const bool angle = m_tool == Tool::Text;
+        auto* slider = angle ? m_angle : m_brushWidth;
+        const QRect label(margin, slider->y() - 22, inner, 21);
         p.setPen(Qt::white);
-        p.drawText(label, Qt::AlignVCenter, "旋转角度");
+        p.drawText(label, Qt::AlignVCenter, slider->accessibleName());
         p.setPen(accent);
-        p.drawText(label, Qt::AlignRight | Qt::AlignVCenter, QString::number(m_angle->sliderPosition()) + "°");
+        const QString unit = angle ? "°" : " px";
+        p.drawText(label, Qt::AlignRight | Qt::AlignVCenter, QString::number(slider->sliderPosition()) + unit);
     }
+    if (isFilterTool(m_tool)) return;
     const QRect area(margin, y + 23, inner, m_slider->y() - y - 24);
     p.setClipRect(area);
-    if (m_tool == Tool::Mosaic) {
-        for (int col = 0; col * size < area.width(); ++col)
-            for (int row = 0; row * size < area.height(); ++row)
-                p.fillRect(area.x() + col * size, area.y() + row * size, size, size,
-                           (col + row) % 2 ? QColor("#758695") : QColor("#b4cedf"));
-        return;
-    }
     const bool marker = m_tool == Tool::Marker;
     const bool dark = qGray(m_style.color.rgb()) < 80;
     if (dark) SnapUi::paintPanel(p, area, 5, QColor("#eeeeee"), Qt::transparent);
@@ -409,12 +473,7 @@ void StylePopup::paintEvent(QPaintEvent*)
         return;
     }
     p.setPen(QPen(ink, size, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    const auto center = QRectF(area).center();
-    const qreal span = area.width() / 2. - size / 2. - 4;
-    const qreal bend = qMin(33., qMax(0., (area.height() - size - 2) * 1.6));
-    QPainterPath stroke(center - QPointF(span, 0));
-    stroke.cubicTo(center - QPointF(.4 * span, bend), center + QPointF(.4 * span, bend), center + QPointF(span, 0));
-    p.drawPath(stroke);
+    p.drawPath(previewStroke(area, size));
 }
 
 bool StylePopup::dismiss()

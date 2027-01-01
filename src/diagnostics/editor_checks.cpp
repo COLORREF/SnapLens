@@ -1690,11 +1690,21 @@ void checkEffectMenu(QStringList& failures)
     arrow->click();
     auto* menu = overlay.findChild<QWidget*>("captureEffectMenu");
     auto* mosaic = overlay.findChild<QPushButton*>("effectMosaic");
+    auto* blur = overlay.findChild<QPushButton*>("effectBlur");
     auto* light = overlay.findChild<QPushButton*>("effectHighlight");
-    if (!menu || !mosaic || !light || !menu->isVisible() || panel->isVisible() || !mosaic->isChecked()) {
+    if (!menu || !mosaic || !blur || !light || !menu->isVisible() || panel->isVisible() || !mosaic->isChecked()) {
         failures << "Missing effects menu or wrong default";
         return;
     }
+    key(Qt::Key_Down);
+    if (!blur->isChecked() || !blur->isVisible()) failures << "Blur missing after mosaic in keyboard navigation";
+    key(Qt::Key_Return);
+    if (menu->isVisible() || arrow->isChecked() || edit->tool() != Tool::Blur || !main->isChecked()
+        || main->objectName() != "mark_blur" || !panel->isVisible())
+        failures << "Blur menu selection did not activate the shared effects button";
+    arrow->click();
+    if (!blur->isChecked() || panel->isVisible()) failures << "Effects menu forgot blur";
+    overlay.grab().save("regression/blur-menu.png");
     key(Qt::Key_Down);
     key(Qt::Key_Return);
     auto* rect = overlay.findChild<QToolButton*>("styleHighlightRectangle");
@@ -1741,10 +1751,16 @@ void checkEffectMenu(QStringList& failures)
     if (!actionMenu || !actionMenu->isVisible() || menu->isVisible()) failures << "Competing effects menu";
     arrow->click();
     mosaic->click();
-    if (edit->tool() != Tool::Mosaic || !panel->isVisible() || slider->value() != 14 || ellipse->isVisible())
+    // 同一组模式按钮会按当前工具复用，检查当前语义而非旧按钮指针的可见性。
+    auto* filter = panel->findChild<QToolButton*>("styleFilterBox");
+    if (edit->tool() != Tool::Mosaic || !panel->isVisible() || slider->value() != 14
+        || !filter || !filter->isChecked() || panel->findChild<QToolButton*>("styleHighlightEllipse"))
         failures << "Mosaic settings mixed with highlight";
     key(Qt::Key_G);
     if (edit->tool() != Tool::Highlight || panel->isVisible()) failures << "Highlight shortcut";
+    key(Qt::Key_B);
+    if (edit->tool() != Tool::Blur || panel->isVisible() || main->objectName() != "mark_blur")
+        failures << "Blur shortcut";
     key(Qt::Key_M);
     if (edit->tool() != Tool::Mosaic || panel->isVisible()) failures << "Mosaic shortcut";
     for (const auto pos : {QPoint(), QPoint(overlay.width() - bar->width(), overlay.height() - bar->height())}) {

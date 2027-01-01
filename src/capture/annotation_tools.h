@@ -36,7 +36,8 @@ inline constexpr AnnotationTool annotationTools[] = {
     {Tool::Marker, Qt::Key_H, ElaIconType::Highlighter, "mark_marker", "荧光笔"},
     {Tool::Text, Qt::Key_T, ElaIconType::T, "mark_text", "文字", "点击输入，拖动边框移动，拖动圆形手柄旋转"},
     {Tool::Number, Qt::Key_N, ElaIconType::Circle1, "mark_number", "自动编号", "点击递增，可选空心或填充"},
-    {Tool::Mosaic, Qt::Key_M, ElaIconType::None, "mark_mosaic", "马赛克", "色块大小", "effectMosaic"},
+    {Tool::Mosaic, Qt::Key_M, ElaIconType::None, "mark_mosaic", "马赛克", "框选或画笔 · 色块大小", "effectMosaic"},
+    {Tool::Blur, Qt::Key_B, ElaIconType::None, "mark_blur", "模糊", "框选或画笔 · 模糊半径", "effectBlur"},
     {Tool::Highlight, Qt::Key_G, ElaIconType::None, "mark_highlight", "高亮", "形状和遮罩不透明度", "effectHighlight"},
     {Tool::Watermark, Qt::Key_W, ElaIconType::None, "mark_watermark", "水印", "在选区内平铺文字", "effectWatermark"}
 };

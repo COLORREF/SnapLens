@@ -7,11 +7,33 @@
 
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QInputMethod>
 #include <QGuiApplication>
 
 using Capture::EditorInteraction;
 using Capture::Tool;
+
+namespace {
+QCursor filterBrushCursor(int width, qreal scale)
+{
+    // 使用系统光标承载实际笔宽，悬停时无需重绘整张截图，成图也不会带出指示圈。
+    const int diameter = qMax(1, qRound(width * scale));
+    const int extent = diameter + 6;
+    QPixmap image(extent, extent);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF circle(3., 3., diameter, diameter);
+    painter.setPen(QPen(QColor(0, 0, 0, 185), 3.));
+    painter.drawEllipse(circle);
+    painter.setPen(QPen(Qt::white, 1.));
+    painter.drawEllipse(circle);
+    painter.end();
+    image.setDevicePixelRatio(scale);
+    return QCursor(image);
+}
+} // namespace
 
 void SnipOverlay::showToolbar()
 {
@@ -42,7 +64,16 @@ void SnipOverlay::syncEditor()
 
 void SnipOverlay::updateEditCursor()
 {
-    const auto shape = m_editor.cursor(m_cursorPixel, m_toolbar->editBar()->tool());
+    const auto* tools = m_toolbar->editBar();
+    const auto shape = m_editor.cursor(m_cursorPixel, tools->tool());
+    if (shape == Qt::CrossCursor && Capture::isFilterTool(tools->tool()) && tools->style().brush) {
+        const int width = tools->style().brushWidth;
+        if (cursor().shape() != Qt::BitmapCursor || m_cursorBrushWidth != width) {
+            m_cursorBrushWidth = width;
+            setCursor(filterBrushCursor(width, dpr()));
+        }
+        return;
+    }
     if (cursor().shape() != shape) setCursor(shape);
 }
 

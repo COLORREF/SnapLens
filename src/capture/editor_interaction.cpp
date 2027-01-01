@@ -20,6 +20,14 @@ EditorInteraction::EditorInteraction(Editor& editor, SnipToolbar& toolbar)
         m_editor.previewAngle(angle);
         emit previewChanged();
     });
+    connect(&m_tools, &EditBar::brushWidthPreview, this, [this](int width) {
+        m_editor.previewBrushWidth(width, m_tools.tool());
+        emit previewChanged();
+    });
+    connect(&m_tools, &EditBar::filterModeChanged, this, [this] {
+        m_editor.deselect();
+        emit changed();
+    });
     connect(&m_tools, &EditBar::styleChanged, this, [this](Style style) {
         m_editor.setStyle(style, m_tools.tool());
         emit changed();

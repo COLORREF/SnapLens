@@ -11,7 +11,7 @@
 
 namespace Capture {
 
-enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic, Highlight, Watermark, Blur };
+enum class Tool { Select, Rectangle, Ellipse, Line, Arrow, Pen, Marker, Text, Number, Mosaic, Blur, Highlight, Watermark };
 enum class ArrowStyle { Standard, Tapered };
 // 图层类型只决定如何绘制。叠放位置由 LayerStack 统一管理。
 enum class LayerKind { Annotation, Mosaic, Blur, Fill, Highlight, Watermark };

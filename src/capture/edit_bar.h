@@ -41,6 +41,8 @@ signals:
     void styleOpening();
     void sizePreview(int size);
     void anglePreview(int angle);
+    void brushWidthPreview(int width);
+    void filterModeChanged();
     void styleChanged(Style style);
     void watermarkPreviewed(Watermark value);
     void watermarkAccepted(Watermark value);

@@ -22,6 +22,14 @@ void drawEffectIcon(QPainter& painter, Tool tool, QPointF center, QColor ink)
     if (tool == Tool::Highlight) {
         shape.addEllipse(QPointF(), 4, 4);
         painter.fillPath(shape, ink);
+    } else if (tool == Tool::Blur) {
+        QRadialGradient soft(QPointF(), 9);
+        soft.setColorAt(0., ink);
+        ink.setAlpha(190);
+        soft.setColorAt(.45, ink);
+        ink.setAlpha(0);
+        soft.setColorAt(1., ink);
+        painter.fillRect(QRectF(-9, -9, 18, 18), soft);
     } else if (tool == Tool::Watermark) {
         painter.setClipPath(shape, Qt::IntersectClip);
         painter.setPen(QPen(ink, 1.6));
@@ -71,7 +79,9 @@ public:
         m_tool = def.tool;
         setObjectName(def.buttonName);
         setGlyph(def.icon, def.title());
-        if (isBoxTool(m_tool))
+        if (isFilterTool(m_tool))
+            setToolTip(toolTip() + "\n框选后可移动、缩放和旋转，画笔可连续涂抹\n按 V 选择并移动已有笔画");
+        else if (isBoxTool(m_tool))
             setToolTip(toolTip() + "\n拖动框内或虚线边缘移动，绘制时按住空格平移"
                                   "\n拖动圆形手柄旋转，按住 Shift 每 15° 对齐");
     }
@@ -144,7 +154,7 @@ EditBar::EditBar(QWidget* parent) : QWidget(parent)
         tools->addWidget(button);
         m_tools.append(button);
     }
-    m_effectArrow = new Button(ElaIconType::None, "选择马赛克、高亮或水印", this);
+    m_effectArrow = new Button(ElaIconType::None, "选择马赛克、模糊、高亮或水印", this);
     m_effectArrow->setObjectName("captureEffectArrow");
     m_effectArrow->setCheckable(true);
     m_effectArrow->setFixedWidth(18);
@@ -217,6 +227,14 @@ void EditBar::activate(Tool tool)
         connect(m_popup, &StylePopup::changed, this, &EditBar::apply);
         connect(m_popup, &StylePopup::sizePreview, this, &EditBar::sizePreview);
         connect(m_popup, &StylePopup::anglePreview, this, &EditBar::anglePreview);
+        connect(m_popup, &StylePopup::brushWidthPreview, this, &EditBar::brushWidthPreview);
+        connect(m_popup, &StylePopup::filterModeSelected, this, [this](Style style) {
+            // 框与笔画的几何不同。选择绘制模式只影响下一次落笔，保留打开的面板。
+            m_tool = m_properties;
+            m_current = style;
+            m_styles[int(m_tool)] = style;
+            emit filterModeChanged();
+        });
     }
     for (auto* button : m_tools) {
         if (button->tool() == tool) {
@@ -298,6 +316,8 @@ void EditBar::sync(const Editor& editor)
     m_current = selected ? selected->style : style();
     // 单个亮区只记录形状。样式面板中的不透明度始终取自当前图层栈。
     if (m_properties == Tool::Highlight && opacity >= 0) m_current.size = opacity;
+    if (isFilterTool(m_properties) && !m_current.brush)
+        m_current.brushWidth = m_styles[int(m_properties)].brushWidth;
     syncEffect(m_properties);
     for (auto* button : m_tools) {
         button->setChecked(button->tool() == m_tool);

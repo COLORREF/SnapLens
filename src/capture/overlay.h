@@ -111,6 +111,7 @@ private:
     Capture::SceneCache m_sceneCache;
     Capture::TextInput* m_text = nullptr;
     bool m_selectingText = false;
+    int m_cursorBrushWidth = 0;
     SnipToolbar* m_toolbar = nullptr;
     Capture::EditorInteraction* m_interaction = nullptr;
 
